@@ -1,0 +1,26 @@
+# Rust (keep Cargo.lock committed)
+/target/
+**/target/
+
+# Node / Vite
+node_modules/
+**/node_modules/
+dist/
+**/dist/
+.vite/
+**/.vite/
+
+# Secrets & local environment
+.env
+.env.*
+!.env.example
+
+# Local databases, logs & tooling
+*.sqlite
+*.sqlite3
+*.db
+*.log
+.DS_Store
+*.swp
+.idea/
+.vscode/
