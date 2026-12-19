@@ -1,0 +1,98 @@
+services:
+  postgres:
+    image: postgres:17-alpine
+    container_name: p0a-skeleton-postgres
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:55432:5432"
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: laravel
+    volumes:
+      - p0a-skeleton-pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d laravel"]
+      interval: 2s
+      timeout: 3s
+      retries: 15
+      start_period: 5s
+
+  app:
+    build:
+      context: .
+      target: runtime
+    image: p0a-skeleton:0.4.0
+    container_name: p0a-skeleton-app
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:18001:8000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      APP_ENV: production
+      APP_DEBUG: "false"
+      APP_KEY: ${APP_KEY:-base64:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=}
+      APP_URL: http://127.0.0.1:18001
+      DB_CONNECTION: postgres
+      DATABASE_URL: postgres://postgres:postgres@postgres:5432/laravel
+      SESSION_DRIVER: database
+      CACHE_STORE: database
+      QUEUE_CONNECTION: database
+      LOG_CHANNEL: stderr
+
+  # Profiled example services — opt in with `--profile workers`.
+  #
+  # `reverb:start` is deliberately absent: the default skeleton builds
+  # `laravel-rust` with only `database-postgres`, `redis` and `sqs`. The
+  # Reverb server ships behind the optional `reverb` Cargo feature, so a
+  # `reverb:start` service requires adding `"reverb"` to the
+  # `laravel-rust` feature list in `Cargo.toml` first.
+  worker:
+    profiles: ["workers"]
+    image: p0a-skeleton:0.4.0
+    container_name: p0a-skeleton-worker
+    command: ["queue:work"]
+    healthcheck:
+      disable: true
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      APP_ENV: production
+      APP_DEBUG: "false"
+      APP_KEY: ${APP_KEY:-base64:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=}
+      APP_URL: http://127.0.0.1:18001
+      DB_CONNECTION: postgres
+      DATABASE_URL: postgres://postgres:postgres@postgres:5432/laravel
+      SESSION_DRIVER: database
+      CACHE_STORE: database
+      QUEUE_CONNECTION: database
+      LOG_CHANNEL: stderr
+
+  scheduler:
+    profiles: ["workers"]
+    image: p0a-skeleton:0.4.0
+    container_name: p0a-skeleton-scheduler
+    command: ["schedule:work"]
+    healthcheck:
+      disable: true
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      APP_ENV: production
+      APP_DEBUG: "false"
+      APP_KEY: ${APP_KEY:-base64:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=}
+      APP_URL: http://127.0.0.1:18001
+      DB_CONNECTION: postgres
+      DATABASE_URL: postgres://postgres:postgres@postgres:5432/laravel
+      SESSION_DRIVER: database
+      CACHE_STORE: database
+      QUEUE_CONNECTION: database
+      LOG_CHANNEL: stderr
+
+volumes:
+  p0a-skeleton-pgdata:
+    name: p0a-skeleton-pgdata
