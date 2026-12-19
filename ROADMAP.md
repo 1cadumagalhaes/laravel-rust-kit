@@ -6,34 +6,34 @@ See PRODUCT.md and ARCHITECTURE.md. These are dependency-ordered continuous deli
 
 ## Phase 0 — Validate foundation
 
-- [ ] Pin the current Laravel Rust version (`0.4.0` at snapshot); check release notes and relevant upstream PRs.
-- [ ] Build the official skeleton with PostgreSQL; run native tests and verify Docker deployability with Rust dependency caching (e.g., `cargo-chef`).
-- [ ] Evaluate the Vue community starter, shadcn/UI SDK choices and official PHP template conventions.
-- [ ] Define the boundary between versioned reusable crates and source-owned scaffold files; prototype two modules with separate migrations, routes, services, page contracts and navigation in one application, plus additive post-generation installation.
-- [ ] Audit verified `^0.4` crates for security, Postgres support and migration ownership: `laravel-fortify 0.7.0` + `laravel-passkey 0.5.0`, `spatie-laravel-permission`, `spatie-laravel-activitylog`, `laravel-cashier`, `laravel-sanctum` and `laravel-mcp`.
-- [ ] Validate Rust-to-TypeScript Inertia prop contract generation (and Wayfinder status if applicable).
-- [ ] Validate the unified `Account` schema with UUIDv7 IDs and test whether PostgreSQL RLS (`SET LOCAL`) works reliably with connection pooling and non-transactional ORM reads.
-- [ ] Prototype a custom GCS storage driver approach (V4 signed URLs and private access) and recheck localization, API/OpenAPI and MCP gaps upstream.
-- [ ] Record decisions (including project license) and measured cold/cached build times, test runtime and runtime image size.
+- [x] Pin the current Laravel Rust version (`0.4.0` at snapshot); check release notes and relevant upstream PRs.
+- [x] Build the official skeleton with PostgreSQL; run native tests and verify Docker deployability with Rust dependency caching (e.g., `cargo-chef`).
+- [x] Evaluate the Vue community starter, shadcn/UI SDK choices and official PHP template conventions.
+- [x] Define the boundary between versioned reusable crates and source-owned scaffold files; prototype two modules with separate migrations, routes, services, page contracts and navigation in one application, plus additive post-generation installation.
+- [x] Audit verified `^0.4` crates for security, Postgres support and migration ownership: `laravel-fortify 0.7.0` + `laravel-passkey 0.5.0`, `spatie-laravel-permission`, `spatie-laravel-activitylog`, `laravel-cashier`, `laravel-sanctum` and `laravel-mcp`.
+- [x] Validate Rust-to-TypeScript Inertia prop contract generation (and Wayfinder status if applicable).
+- [x] Validate the unified `Account` schema with UUIDv7 IDs and test whether PostgreSQL RLS (`SET LOCAL`) works reliably with connection pooling and non-transactional ORM reads.
+- [x] Prototype a custom GCS storage driver approach (V4 signed URLs and private access) and recheck localization, API/OpenAPI and MCP gaps upstream.
+- [x] Record decisions (including project license) and measured cold/cached build times, test runtime and runtime image size.
 
-Exit: working minimal module prototype, audited dependency set, crate-vs-scaffold and Rust→TS contract decisions, GCS approach, selected Vue UI stack and measured build/image baselines.
+Exit: completed and merged to `main` (`docs/phase-0/00-synthesis.md` — GO for Phase 1).
 
 ## Phase 1 — Core application (v0.1 wave)
 
-- [ ] Source-owned generator and Vue/Inertia shell with layout, settings, navigation, design tokens and typed Rust→TS page contracts.
-- [ ] Module dependency registration, application-level configuration and core extension hooks/traits (navigation, audit and privacy).
-- [ ] Unified `Account` schema supporting personal, organizations or both (hiding org UI in personal-only mode) with UUIDv7 IDs and tenant context propagation.
-- [ ] Full configurable Authentication: email/password, social login (native), magic links, passkeys (WebAuthn), TOTP MFA, verification, password reset and session management, plus a configurable transactional auth mail driver abstraction.
-- [ ] Membership/invitations, default and code-defined roles and module permissions.
-- [ ] Billing domain with independent entitlements, provider-specific payer/tax metadata support and 1 pilot payment provider validated end-to-end.
+- [ ] Source-owned generator and Vue/Inertia shell (`shadcn-vue@2.9.0` + `reka-ui@2.12.0` + Tailwind v4) with layout, settings, navigation, design tokens and typed Rust→TS (`ts-rs 12.0.1`) page contracts.
+- [ ] Module dependency registration, application-level configuration and core extension hooks/traits (navigation, audit and privacy) using native `ServiceProvider`.
+- [ ] Unified `Account` schema supporting personal, organizations or both (hiding org UI in personal-only mode) with UUIDv7 IDs, tenant context propagation and Conditional-Go PostgreSQL RLS invariants.
+- [ ] Full configurable Authentication: email/password, social login (native), magic links, passkeys (`webauthn-rs`, UUIDv7), TOTP MFA, verification, password reset and session management, plus `AuthMailer` supporting `log`/`resend`/`ses` and `kit-mail-smtp` (`lettre` pure-Rust TLS).
+- [ ] Membership/invitations, default and code-defined roles and module permissions (`spatie-laravel-permission` with custom UUIDv7 models and app-side membership checks).
+- [ ] Billing domain with independent entitlements, `billing_webhook_events` (`UNIQUE (provider, environment, dedup_key)`), provider-specific payer/tax metadata support and **Stripe + AbacatePay v2** thin in-house adapters validated end-to-end.
 - [ ] Localization and locale/time-zone preferences, baseline observability (`tracing`/`opentelemetry`) and Inertia/Reverb security hygiene (CSRF/CSP).
-- [ ] Integration tests proving tenant isolation, authorization and billing pilot flows; basic dev docs, CI checks and cached container deployment.
+- [ ] Integration tests proving tenant isolation, authorization and Stripe/AbacatePay billing flows; basic dev docs, CI checks and hardened cached container deployment (`/ready`).
 
-Exit: a real, usable Vue full-stack starter base with complete auth, unified accounts, permissions and a validated billing contract, ready for parallel SaaS module fan-out.
+Exit: a real, usable Vue full-stack starter base with complete auth, unified accounts, permissions and validated Stripe + AbacatePay v2 billing contracts, ready for parallel SaaS module fan-out.
 
 ## Phase 2 — SaaS capabilities (v0.2 wave — parallelizable modules)
 
-- [ ] Remaining 3 payment providers (bringing Stripe, Polar.sh, AbacatePay and Woovi to individually selectable status, with provider-specific payer/tax metadata, webhook verification/deduplication/reconciliation and multi-provider coexistence).
+- [ ] Remaining 2 payment providers (**Polar.sh** and **Woovi**, bringing Stripe, Polar.sh, AbacatePay and Woovi to individually selectable status, with provider-specific payer/tax metadata, webhook verification/deduplication/reconciliation and multi-provider coexistence).
 - [ ] External OAuth account connection infrastructure with key-rotation-safe token encryption and connection adapters (no generic business API clients).
 - [ ] Separate native Inertia Platform Administration area and admin-restricted audit events (`spatie-laravel-activitylog` where audited).
 - [ ] In-app notification center, preferences, real-time Reverb delivery and external channel extension point; no required external delivery adapter.
@@ -66,14 +66,10 @@ Exit: starter has documented, reproducible creation, installation, testing and d
 
 | Question | When |
 |---|---|
-| UI library choice | Phase 0, compare existing libraries |
-| Versioned crate vs scaffold boundary and Rust→TS contract tooling | Phase 0 prototype |
-| Project license and template distribution / package versioning model | Phase 0 (license), Phase 4 (distribution) |
-| Pilot billing provider, initial billing models and provider capability matrix | Phase 0–1, before billing implementation |
-| Transactional auth mail driver defaults | Phase 1 |
-| PostgreSQL RLS viability with pooling and non-transactional ORM reads | Phase 0–1 |
+| Initial billing models and pricing catalog scope | Phase 1–2, before expanding beyond base plans/one-time/recurring |
 | Exact privacy and retention operations | Phase 2, feasibility and product requirements |
 | Upstream API/OpenAPI, MCP and Wayfinder status | Recheck upstream before corresponding module implementation |
+| Template distribution and long-term package versioning details | Phase 4 and real project usage |
 
 Deferred: generic AI SDK, outgoing webhook system, generic metering and quotas, enterprise SSO, tenant-facing role editor, product-specific onboarding and future Laravel Go implementation. These are not outstanding launch blockers.
 

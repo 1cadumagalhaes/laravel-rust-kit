@@ -1,6 +1,6 @@
 # Phase 0 — Captain Synthesis & Phase 1 Readiness Decisions
 
-Date: 2026-12-19 | Branch: `main` | Status: **GO for Phase 1 (`v0.1` wave)**, pending 4 operator sign-offs below.
+Date: 2026-12-19 | Branch: `main` | Status: **GO for Phase 1 (`v0.1` wave)** — all 4 operator decisions approved (2026-12-19).
 
 All four parallel Phase 0 validation workstreams completed in isolated worktrees, passed cross-family reviews (DeepSeek Flash ↔ Gemini Helium), complied with `AGENTS.md` model governance, and were merged cleanly into local `main` via `--no-ff` with zero conflicts. No `.env` secrets are tracked (only `prototypes/skeleton/.env.example`); all five `Cargo.lock` files are committed.
 
@@ -50,11 +50,11 @@ All four parallel Phase 0 validation workstreams completed in isolated worktrees
 
 ---
 
-## 4. Four Operator Decisions Required Before Phase 1 Launch
+## 4. Approved Operator Decisions for Phase 1 (`2026-12-19`)
 
-| # | Decision | Recommended Option | Alternative |
+| # | Decision | Approved Choice | Notes |
 |---|---|---|---|
-| 1 | **Project license** | **MIT** (matches `laravel-rust` and all audited crates) | Apache-2.0 |
-| 2 | **Vue UI stack** | **`shadcn-vue@2.9.0` + `reka-ui@2.12.0` + Tailwind v4** (29/30, MIT, source-owned, React/Svelte parity) | Evaluate alternative / `@ui-sdk/*` post-1.0 |
-| 3 | **Phase 1 pilot billing provider** | **Stripe** (best sandbox/CLI, global + BR Pix/Pix Automático, thin in-house adapter) | **AbacatePay v2** (BR-first, no-KYC `devMode` sandbox) |
-| 4 | **Self-hosted SMTP in Phase 1** | Start with **`log` + `resend`/`ses`** behind `AuthMailer` and defer custom `lettre` SMTP `Transport` to Phase 2 | Include custom `lettre` SMTP/STARTTLS `Transport` in Phase 1 |
+| 1 | **Project license** | **MIT** | Matches `laravel-rust` and all audited crates; add root `LICENSE` in `P1-Core` |
+| 2 | **Vue UI stack** | **`shadcn-vue@2.9.0` + `reka-ui@2.12.0` + Tailwind v4** | 29/30 score, MIT, source-owned, React/Svelte parity |
+| 3 | **Phase 1 billing providers** | **Stripe + AbacatePay v2** | Both implemented in Phase 1 (`v0.1`) via thin in-house adapters behind `BillingProvider`; Polar.sh and Woovi follow in Phase 2 (`v0.2`) |
+| 4 | **Transactional auth mail & SMTP** | **`AuthMailer` (`log`, `resend`, `ses`) + `kit-mail-smtp` (`lettre` + rustls)** | Included in Phase 1 as a thin pure-Rust `Transport` crate (zero OpenSSL/native-tls) for local Mailpit and self-hosted SMTP |
