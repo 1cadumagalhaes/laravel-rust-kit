@@ -1,0 +1,62 @@
+[workspace]
+resolver = "3"
+members = ["crates/kit-core", "crates/kit-mail-smtp"]
+exclude = [
+    "prototypes/skeleton",
+    "prototypes/crates-audit",
+    "prototypes/module-spike",
+    "prototypes/tenancy-gcs/tenancy-rls",
+    "prototypes/tenancy-gcs/gcs-storage",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.99"
+license = "MIT"
+publish = false
+
+[workspace.dependencies]
+kit-core = { path = "crates/kit-core" }
+kit-mail-smtp = { path = "crates/kit-mail-smtp" }
+
+# `laravel-rust` re-exports the `laravel` runtime. Do not enable `database`
+# here: the workspace dependency must build without a DB driver for crates such
+# as `kit-mail-smtp`; `kit-core` enables `laravel-rust/database-postgres`
+# through its own default `postgres` feature.
+laravel-rust = { version = "=0.4.0", default-features = false, features = ["inertia"] }
+
+ts-rs = "12.0.1"
+uuid = { version = "1", features = ["v7", "serde"] }
+jiff = { version = "1", features = ["serde"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+async-trait = "0.1"
+tracing = "0.1"
+tokio = { version = "1", features = ["macros", "rt", "rt-multi-thread", "sync", "time", "net", "io-util"] }
+bytes = "1"
+futures-util = { version = "0.3", default-features = false, features = ["std"] }
+http = "1"
+sha2 = "0.11"
+hex = "0.4"
+
+# Pure-Rust SMTP with rustls + aws-lc-rs: zero native-tls, zero OpenSSL, zero
+# deprecated ring, and shares laravel-rust's crypto provider.
+lettre = { version = "0.11.26", default-features = false, features = ["smtp-transport", "pool", "tokio1", "tokio1-rustls", "webpki-roots", "aws-lc-rs", "hostname"] }
+
+tempfile = "3"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+cast_lossless = "warn"
+cloned_instead_of_copied = "warn"
+inefficient_to_string = "warn"
+missing_errors_doc = "warn"
+needless_pass_by_value = "warn"
+redundant_clone = "warn"
+return_self_not_must_use = "warn"
+unnecessary_wraps = "warn"
+
+[workspace.lints.rust]
+missing_debug_implementations = "warn"

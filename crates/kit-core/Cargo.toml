@@ -1,0 +1,38 @@
+[package]
+name = "kit-core"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Versioned module, tenancy, billing, mail, storage, and page contracts for laravel-rust kits."
+
+[features]
+default = ["postgres"]
+# Enables the Postgres driver for `laravel-rust` when this crate is built on its own.
+postgres = ["laravel-rust/database-postgres"]
+# Enables the SQLite driver for `laravel-rust` when this crate is built on its own.
+sqlite = ["laravel-rust/database-sqlite"]
+
+[lints]
+workspace = true
+
+[dependencies]
+laravel-rust = { workspace = true }
+ts-rs = { workspace = true }
+uuid = { workspace = true }
+jiff = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+async-trait = { workspace = true }
+tracing = { workspace = true }
+bytes = { workspace = true }
+futures-util = { workspace = true }
+http = { workspace = true }
+sha2 = { workspace = true }
+hex = { workspace = true }
+
+[dev-dependencies]
+tokio = { workspace = true }
+tempfile = { workspace = true }
