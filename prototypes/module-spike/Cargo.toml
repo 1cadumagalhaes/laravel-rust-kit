@@ -1,0 +1,32 @@
+[workspace]
+resolver = "3"
+members = [
+    "crates/kit-core",
+    "crates/kit-mod-notes",
+    "crates/kit-mod-bookmarks",
+    "app",
+    "tools/kit-cli",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.99"
+license = "MIT"
+publish = false
+
+[workspace.dependencies]
+kit-core = { path = "crates/kit-core" }
+kit-mod-notes = { path = "crates/kit-mod-notes" }
+kit-mod-bookmarks = { path = "crates/kit-mod-bookmarks" }
+
+# `laravel-rust` re-exports its runtime `laravel`. Modules opt into the Postgres
+# driver through their own `postgres` feature so each crate builds standalone.
+laravel-rust = { version = "0.4.0", default-features = false, features = ["inertia", "database"] }
+
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+uuid = { version = "1", features = ["v7", "serde"] }
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "sync"] }
+ts-rs = "12.0.1"
+tracing = "0.1"
