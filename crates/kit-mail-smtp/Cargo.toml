@@ -1,0 +1,21 @@
+[package]
+name = "kit-mail-smtp"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Pure-Rust SMTP transport (lettre + rustls + aws-lc-rs) for the kit's auth mailer."
+
+[lints]
+workspace = true
+
+[dependencies]
+laravel-rust = { workspace = true }
+lettre = { workspace = true }
+serde = { workspace = true }
+thiserror = { workspace = true }
+
+[dev-dependencies]
+kit-core = { workspace = true }
+tokio = { workspace = true }
