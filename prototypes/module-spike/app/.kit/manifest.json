@@ -1,0 +1,22 @@
+{
+  "schemaVersion": 1,
+  "kitVersion": "0.1.0-spike",
+  "frontend": "vue",
+  "installedModules": [
+    "bookmarks",
+    "notes"
+  ],
+  "managedFiles": {
+    "src/modules/registered.rs": "457dc8b06f2c6ebb7fb177861a2382e309d4259b77820fa159c47f1ef6eccfae"
+  },
+  "scaffoldFiles": {
+    "bookmarks": [
+      "frontend/src/Pages/Bookmarks/Index.vue",
+      "src/policies/bookmarks.rs"
+    ],
+    "notes": [
+      "frontend/src/Pages/Notes/Index.vue",
+      "src/policies/notes.rs"
+    ]
+  }
+}

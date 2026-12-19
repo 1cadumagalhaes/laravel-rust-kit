@@ -1,0 +1,25 @@
+[package]
+name = "kit-core"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Versioned module, navigation, permission, and page-contract contracts for laravel-rust kits."
+
+[features]
+default = ["postgres"]
+# Enables the Postgres driver for `laravel-rust` when this crate is built on its own.
+postgres = ["laravel-rust/database-postgres"]
+
+[dependencies]
+laravel-rust = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+ts-rs = { workspace = true }
+
+[dev-dependencies]
+# Contract comparison only. Never a runtime dependency.
+specta = { version = "2.0.0-rc.29", features = ["derive"] }
+specta-serde = "0.0.16"
+specta-typescript = "0.0.16"
