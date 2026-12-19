@@ -1,0 +1,32 @@
+# Build artifacts
+target/
+node_modules/
+public/build/
+bootstrap/ssr/
+
+# Local environment / secrets
+.env
+.env.*
+!.env.example
+
+# Version control & tooling metadata
+.git
+.gitignore
+.agents/
+.github/
+.idea/
+.vscode/
+
+# Runtime state
+storage/logs/*
+storage/app/*
+
+# Local databases
+*.db
+*.sqlite
+*.sqlite3
+*.sqlite3-journal
+
+# Editor / OS noise
+*.swp
+.DS_Store
