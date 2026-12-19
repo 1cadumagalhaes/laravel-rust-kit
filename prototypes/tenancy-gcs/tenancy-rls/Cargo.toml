@@ -1,0 +1,19 @@
+[package]
+name = "tenancy-rls"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.99"
+description = "Phase 0 prototype: unified Account schema (UUIDv7), tenant context propagation, and PostgreSQL 17 RLS with laravel-rust 0.4.0"
+publish = false
+
+[dependencies]
+laravel-rust = { version = "=0.4.0", default-features = false, features = ["database-postgres"] }
+uuid = { version = "1", features = ["v7", "serde"] }
+tokio = { version = "1", features = ["macros", "rt", "rt-multi-thread", "sync", "time"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+
+[dev-dependencies]
+anyhow = "1"
+futures-util = "0.3"

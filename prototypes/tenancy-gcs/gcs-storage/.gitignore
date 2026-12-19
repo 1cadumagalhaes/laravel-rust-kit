@@ -1,0 +1,6 @@
+/target
+/storage
+
+# The option probes are measurement fixtures, not crates to ship.
+/comparison-probe/*/Cargo.lock
+/comparison-probe/target-*/
