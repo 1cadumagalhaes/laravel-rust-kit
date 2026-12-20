@@ -81,8 +81,12 @@
   }
 
   function isSafeHttpUrl(raw: string): boolean {
+    const trimmed = raw.trim();
+    if (trimmed === '' || trimmed.includes('\\') || trimmed.startsWith('//')) {
+      return false;
+    }
     try {
-      const parsed = new URL(raw);
+      const parsed = new URL(trimmed);
       return parsed.protocol === 'https:' || parsed.protocol === 'http:';
     } catch {
       return false;

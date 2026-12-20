@@ -164,11 +164,12 @@
                 maxlength={120}
                 placeholder={t('projects.fields.namePlaceholder')}
                 aria-invalid={createForm.errors.name ? 'true' : undefined}
+                aria-describedby={createForm.errors.name ? 'project-name-error' : undefined}
                 disabled={createForm.processing}
                 required
               />
               {#if createForm.errors.name}
-                <p role="alert" class="text-sm font-medium text-destructive">
+                <p id="project-name-error" role="alert" class="text-sm font-medium text-destructive">
                   {createForm.errors.name}
                 </p>
               {/if}
@@ -183,10 +184,15 @@
                 maxlength={500}
                 placeholder={t('projects.fields.descriptionPlaceholder')}
                 aria-invalid={createForm.errors.description ? 'true' : undefined}
+                aria-describedby={createForm.errors.description ? 'project-description-error' : undefined}
                 disabled={createForm.processing}
               />
               {#if createForm.errors.description}
-                <p role="alert" class="text-sm font-medium text-destructive">
+                <p
+                  id="project-description-error"
+                  role="alert"
+                  class="text-sm font-medium text-destructive"
+                >
                   {createForm.errors.description}
                 </p>
               {/if}

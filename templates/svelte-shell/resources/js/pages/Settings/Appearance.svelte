@@ -240,8 +240,7 @@
           onValueChange={onThemeChange}
         >
           {#each themeOptions as option (option.value)}
-            <!-- svelte-ignore const_tag_deprecated -->
-            {@const OptionIcon = option.icon}
+            {const OptionIcon = $derived(option.icon)}
             <RadioGroup.Item
               value={option.value}
               class={cn(
@@ -260,8 +259,7 @@
           {/each}
         </RadioGroup.Root>
         {#if themeState.theme === 'system'}
-          <!-- svelte-ignore const_tag_deprecated -->
-          {@const ResolvedIcon = themeState.resolvedTheme === 'dark' ? Moon : Sun}
+          {const ResolvedIcon = $derived(themeState.resolvedTheme === 'dark' ? Moon : Sun)}
           <p class="flex items-center gap-2 text-sm text-muted-foreground">
             <ResolvedIcon class="size-4 shrink-0" aria-hidden="true" />
             <span>{t('common.theme.current', { theme: resolvedThemeLabel })}</span>
@@ -284,8 +282,7 @@
             onValueChange={onPresetChange}
           >
             {#each themeState.presets as entry (entry.id)}
-              <!-- svelte-ignore const_tag_deprecated -->
-              {@const swatches = swatchesFor(entry)}
+              {const swatches = $derived(swatchesFor(entry))}
               <RadioGroup.Item
                 value={entry.id}
                 aria-label={t(entry.labelKey)}

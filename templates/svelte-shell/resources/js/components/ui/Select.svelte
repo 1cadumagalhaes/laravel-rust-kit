@@ -13,6 +13,8 @@
     name?: string;
     disabled?: boolean;
     ariaLabel?: string;
+    'aria-invalid'?: boolean | 'true' | 'false';
+    'aria-describedby'?: string;
     class?: string;
   }
 
@@ -25,6 +27,8 @@
     name = undefined,
     disabled = false,
     ariaLabel = undefined,
+    'aria-invalid': ariaInvalid = undefined,
+    'aria-describedby': ariaDescribedBy = undefined,
     class: className = undefined,
   }: Props = $props();
 </script>
@@ -40,8 +44,10 @@
   <Select.Trigger
     {id}
     aria-label={ariaLabel}
+    aria-invalid={ariaInvalid}
+    aria-describedby={ariaDescribedBy}
     class={cn(
-      'flex min-h-10 w-full items-center justify-between gap-2 rounded-md border border-input bg-background px-3 py-2 text-sm text-foreground shadow-sm transition-colors data-[placeholder]:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background disabled:cursor-not-allowed disabled:opacity-50',
+      'flex min-h-10 w-full items-center justify-between gap-2 rounded-md border border-input bg-background px-3 py-2 text-sm text-foreground shadow-sm transition-colors data-[placeholder]:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background disabled:cursor-not-allowed disabled:opacity-50 aria-[invalid=true]:border-destructive',
       className,
     )}
   >

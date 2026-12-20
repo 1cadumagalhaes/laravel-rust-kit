@@ -208,6 +208,8 @@
                 name="role"
                 options={roleOptions}
                 disabled={inviteForm.processing}
+                aria-invalid={inviteForm.errors.role ? 'true' : undefined}
+                aria-describedby={inviteForm.errors.role ? 'invitation-role-error' : undefined}
               />
               {#if inviteForm.errors.role}
                 <p

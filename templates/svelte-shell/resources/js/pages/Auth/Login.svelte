@@ -58,6 +58,28 @@
     return `/auth/social/${encodeURIComponent(providerId)}/redirect`;
   }
 
+  function safeRedirectTarget(raw: unknown): string {
+    const fallback = '/dashboard';
+    if (typeof raw !== 'string') {
+      return fallback;
+    }
+    const trimmed = raw.trim();
+    if (
+      trimmed === '' ||
+      trimmed.startsWith('//') ||
+      !trimmed.startsWith('/') ||
+      trimmed.includes('\\')
+    ) {
+      return fallback;
+    }
+    try {
+      const resolved = new URL(trimmed, window.location.origin);
+      return resolved.origin === window.location.origin ? trimmed : fallback;
+    } catch {
+      return fallback;
+    }
+  }
+
   function submit(): void {
     form.post('/login', { preserveScroll: true });
   }
@@ -109,13 +131,13 @@
         return;
       }
 
-      const redirect =
+      const payloadRedirect =
         typeof verifyPayload === 'object' &&
         verifyPayload !== null &&
         typeof (verifyPayload as Record<string, unknown>).redirect === 'string'
-          ? ((verifyPayload as Record<string, unknown>).redirect as string)
-          : '/dashboard';
-      window.location.assign(redirect);
+          ? (verifyPayload as Record<string, unknown>).redirect
+          : null;
+      window.location.assign(safeRedirectTarget(payloadRedirect));
     } catch (error) {
       passkeyError = error instanceof Error ? error.message : 'Passkey sign-in failed.';
     } finally {

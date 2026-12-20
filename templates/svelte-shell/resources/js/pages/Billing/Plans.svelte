@@ -218,6 +218,18 @@
 
   let selectedProviderValue = $state(computeInitialProviderValue());
 
+  $effect(() => {
+    if (providers.length === 0) {
+      if (selectedProviderValue !== '') {
+        selectedProviderValue = '';
+      }
+      return;
+    }
+    if (!providers.some((entry) => providerKey(entry) === selectedProviderValue)) {
+      selectedProviderValue = computeInitialProviderValue();
+    }
+  });
+
   const providerOptions = $derived<SelectOption[]>(
     providers.map((entry) => ({
       value: providerKey(entry),
@@ -742,6 +754,7 @@
                   name="tax_id_type"
                   options={TAX_ID_TYPE_OPTIONS}
                   disabled={checkoutProcessing}
+                  aria-describedby="checkout-tax-hint"
                   onValueChange={setTaxIdType}
                 />
               </div>
@@ -756,6 +769,7 @@
                   autocomplete="off"
                   spellcheck="false"
                   class="font-mono tabular-nums"
+                  aria-describedby="checkout-tax-hint"
                   required={requiresPayerTaxFields}
                   oninput={(event) => {
                     checkoutForm.payer.taxId = event.currentTarget.value;
@@ -772,6 +786,7 @@
                   name="phone"
                   inputmode="tel"
                   autocomplete="tel"
+                  aria-describedby="checkout-tax-hint"
                   required={requiresPayerTaxFields}
                   oninput={(event) => {
                     checkoutForm.payer.phone = event.currentTarget.value;
@@ -788,6 +803,7 @@
                   autocomplete="country"
                   autocapitalize="characters"
                   class="uppercase tabular-nums"
+                  aria-describedby="checkout-tax-hint"
                   required={requiresPayerTaxFields}
                   oninput={(event) => {
                     checkoutForm.payer.country = event.currentTarget.value;

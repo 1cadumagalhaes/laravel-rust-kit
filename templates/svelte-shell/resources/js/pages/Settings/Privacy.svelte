@@ -708,7 +708,7 @@
       </CardHeader>
       <CardContent class="grid gap-5">
         {#if !allowSelfDeletion}
-          <Alert variant="default">
+          <Alert variant="default" role="note">
             <AlertDescription class="text-muted-foreground">
               {t('privacy.deletion.disabledNote')}
             </AlertDescription>

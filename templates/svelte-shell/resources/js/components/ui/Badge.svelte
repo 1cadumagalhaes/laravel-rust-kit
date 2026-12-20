@@ -1,6 +1,7 @@
 <script lang="ts">
   import { cva, type VariantProps } from 'class-variance-authority';
   import type { Snippet } from 'svelte';
+  import type { HTMLAttributes } from 'svelte/elements';
   import { cn } from '@/lib/utils';
 
   const badgeVariants = cva(
@@ -25,15 +26,15 @@
 
   type BadgeVariantProps = VariantProps<typeof badgeVariants>;
 
-  interface Props {
+  interface Props extends Omit<HTMLAttributes<HTMLSpanElement>, 'class'> {
     variant?: BadgeVariantProps['variant'];
     class?: string;
     children?: Snippet;
   }
 
-  let { variant = 'default', class: className = undefined, children }: Props = $props();
+  let { variant = 'default', class: className = undefined, children, ...rest }: Props = $props();
 </script>
 
-<span class={cn(badgeVariants({ variant }), className)}>
+<span {...rest} class={cn(badgeVariants({ variant }), className)}>
   {@render children?.()}
 </span>

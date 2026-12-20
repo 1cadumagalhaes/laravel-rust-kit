@@ -1,6 +1,7 @@
 <script lang="ts">
   import { cva, type VariantProps } from 'class-variance-authority';
   import type { Snippet } from 'svelte';
+  import type { HTMLAttributes } from 'svelte/elements';
   import { cn } from '@/lib/utils';
 
   const alertVariants = cva('relative flex w-full gap-3 rounded-lg border p-4 text-sm text-foreground', {
@@ -20,15 +21,15 @@
 
   type AlertVariantProps = VariantProps<typeof alertVariants>;
 
-  interface Props {
+  interface Props extends Omit<HTMLAttributes<HTMLDivElement>, 'class'> {
     variant?: AlertVariantProps['variant'];
     class?: string;
     children?: Snippet;
   }
 
-  let { variant = 'default', class: className = undefined, children }: Props = $props();
+  let { variant = 'default', class: className = undefined, children, ...rest }: Props = $props();
 </script>
 
-<div class={cn(alertVariants({ variant }), className)}>
+<div {...rest} class={cn(alertVariants({ variant }), className)}>
   {@render children?.()}
 </div>

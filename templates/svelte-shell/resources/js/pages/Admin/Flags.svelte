@@ -8,7 +8,7 @@
     LoaderCircle,
     Pencil,
     Plus,
-    Trash,
+    Trash2,
     X,
   } from '@lucide/svelte';
   import Alert from '@/components/ui/Alert.svelte';
@@ -781,7 +781,7 @@
                                 size="sm"
                                 onclick={() => askDeleteFlag(flag)}
                               >
-                                <Trash class="size-4" aria-hidden="true" />
+                                <Trash2 class="size-4" aria-hidden="true" />
                                 {t('admin.actions.delete')}
                                 <span class="sr-only">{flag.flagKey}</span>
                               </Button>
@@ -895,7 +895,7 @@
                                 size="sm"
                                 onclick={() => askDeleteExperiment(experiment)}
                               >
-                                <Trash class="size-4" aria-hidden="true" />
+                                <Trash2 class="size-4" aria-hidden="true" />
                                 {t('admin.actions.delete')}
                                 <span class="sr-only">{experiment.experimentKey}</span>
                               </Button>
@@ -1159,7 +1159,7 @@
                           </div>
                         {:else}
                           <Button variant="ghost" size="sm" onclick={() => askRemoveRule(rule.id)}>
-                            <Trash class="size-4" aria-hidden="true" />
+                            <Trash2 class="size-4" aria-hidden="true" />
                             {t('admin.flags.ruleRemove')}
                             <span class="sr-only">{scopeLabel(rule.scopeType)}</span>
                           </Button>
@@ -1402,7 +1402,7 @@
                 aria-label={`${t('admin.flags.removeVariant')} ${index + 1}`}
                 onclick={() => removeVariant(index)}
               >
-                <Trash class="size-4" aria-hidden="true" />
+                <Trash2 class="size-4" aria-hidden="true" />
               </Button>
             </div>
           {/each}

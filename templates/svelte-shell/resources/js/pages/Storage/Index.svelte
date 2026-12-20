@@ -238,7 +238,7 @@
       }
       const signed = payload as Partial<SignedUrlDto> | null;
       if (signed?.url && isSafeUrl(signed.url)) {
-        window.open(signed.url, '_blank', 'noopener,noreferrer');
+        window.open(signed.url.trim(), '_blank', 'noopener,noreferrer');
       } else {
         errorMessage = t('storage.errors.download');
       }
