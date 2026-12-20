@@ -2726,6 +2726,29 @@ dependencies = [
 ]
 
 [[package]]
+name = "kit-privacy"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "bytes",
+ "futures-util",
+ "hex",
+ "http",
+ "jiff 1.1.1",
+ "kit-core",
+ "laravel-rust",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+ "ts-rs",
+ "uuid",
+]
+
+[[package]]
 name = "kit-tenancy"
 version = "0.1.0"
 dependencies = [
