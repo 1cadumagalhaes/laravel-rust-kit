@@ -13,6 +13,8 @@ import {
   TriangleAlert,
   XCircle,
 } from 'lucide-vue-next';
+import Alert from '@/components/ui/Alert.vue';
+import AlertDescription from '@/components/ui/AlertDescription.vue';
 import Badge from '@/components/ui/Badge.vue';
 import Button from '@/components/ui/Button.vue';
 import Card from '@/components/ui/Card.vue';
@@ -28,6 +30,7 @@ import { useI18n } from '@/composables/useI18n';
 import type {
   BillingIntervalDto,
   BillingOverviewPageProps,
+  BillingProviderId,
   EntitlementDto,
   EntitlementSourceTypeDto,
   PaymentMethodKindDto,
@@ -35,6 +38,13 @@ import type {
   SubscriptionDto,
   SubscriptionStatusDto,
 } from '@/types/billing';
+
+const PROVIDER_LABELS: Record<BillingProviderId, string> = {
+  stripe: 'Stripe',
+  polar: 'Polar.sh',
+  abacate_pay: 'AbacatePay',
+  woovi: 'Woovi',
+};
 
 type BadgeVariant = 'default' | 'secondary' | 'destructive' | 'outline' | 'success' | 'warning' | 'info';
 
@@ -93,6 +103,7 @@ const portalForm = useForm({
   returnUrl: '',
 });
 const cancelOpen = ref(false);
+const cancelAtPeriodEndChoice = ref(true);
 
 const subscription = computed<SubscriptionDto | null>(() => {
   const preferred = props.subscriptions.find((sub) =>
@@ -120,21 +131,23 @@ const canCancelAtPeriodEnd = computed(() =>
 );
 const canCancel = computed(
   () =>
-    canCancelAtPeriodEnd.value &&
     subscription.value !== null &&
+    ACTIVE_SUBSCRIPTION_STATUSES.has(subscription.value.status) &&
     !subscription.value.cancelAtPeriodEnd,
 );
 
-function providerLabel(id: string): string {
-  return id
-    .split('_')
-    .filter((part) => part.length > 0)
-    .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
-    .join(' ');
+function providerLabel(id: BillingProviderId): string {
+  return PROVIDER_LABELS[id] ?? id;
 }
 
 function intervalLabel(interval: BillingIntervalDto): string {
   return t(`billing.interval.${interval}`);
+}
+
+function openCancelDialog(): void {
+  cancelForm.clearErrors();
+  cancelAtPeriodEndChoice.value = canCancelAtPeriodEnd.value;
+  cancelOpen.value = true;
 }
 
 function confirmCancel(): void {
@@ -145,7 +158,7 @@ function confirmCancel(): void {
   cancelForm.provider = current.provider;
   cancelForm.environment = current.environment;
   cancelForm.providerSubscriptionId = current.providerSubscriptionId;
-  cancelForm.atPeriodEnd = true;
+  cancelForm.atPeriodEnd = canCancelAtPeriodEnd.value ? cancelAtPeriodEndChoice.value : false;
   cancelForm.post('/billing/subscription/cancel', {
     preserveScroll: true,
     onSuccess: () => {
@@ -288,9 +301,13 @@ function entitlementState(entitlement: EntitlementDto): 'revoked' | 'expired' | 
             v-if="canCancel"
             variant="destructive"
             :disabled="cancelForm.processing"
-            @click="cancelOpen = true"
+            @click="openCancelDialog"
           >
-            Cancel subscription
+            {{
+              canCancelAtPeriodEnd
+                ? t('billing.subscription.cancelAction')
+                : t('billing.subscription.cancelImmediatelyAction')
+            }}
           </Button>
 
           <p
@@ -367,27 +384,91 @@ function entitlementState(entitlement: EntitlementDto): 'revoked' | 'expired' | 
 
       <Dialog
         v-model:open="cancelOpen"
-        title="Cancel subscription"
-        description="The subscription stays active until the end of the current billing period."
+        :title="
+          canCancelAtPeriodEnd && cancelAtPeriodEndChoice
+            ? t('billing.subscription.cancelDialogTitle')
+            : t('billing.subscription.cancelImmediateTitle')
+        "
+        :description="
+          canCancelAtPeriodEnd && cancelAtPeriodEndChoice
+            ? t('billing.subscription.cancelPeriodEndDescription')
+            : t('billing.subscription.cancelImmediateDescription')
+        "
+        :close-label="t('app.close')"
       >
-        <p class="text-sm text-muted-foreground">
-          <template v-if="subscription && subscription.currentPeriodEnd">
-            Access continues until
-            <span class="tabular-nums">{{ formatDate(subscription.currentPeriodEnd) }}</span
-            >. You can resubscribe later from the plans page.
-          </template>
-          <template v-else>
-            Access continues until the end of the current billing period. You can resubscribe later
-            from the plans page.
-          </template>
-        </p>
-        <p v-if="cancelForm.hasErrors" class="text-sm font-medium text-destructive" role="alert">
-          The subscription could not be canceled. Try again.
-        </p>
+        <div class="grid gap-4">
+          <fieldset v-if="canCancelAtPeriodEnd" class="grid gap-2">
+            <legend class="text-sm font-medium text-foreground">
+              {{ t('billing.subscription.cancelTimingLegend') }}
+            </legend>
+            <label
+              class="flex cursor-pointer items-start gap-2.5 rounded-lg border border-border p-3 text-sm"
+            >
+              <input
+                v-model="cancelAtPeriodEndChoice"
+                type="radio"
+                name="cancel_timing"
+                :value="true"
+                class="mt-0.5 size-4 accent-primary"
+              />
+              <span class="grid gap-0.5">
+                <span class="font-medium text-foreground">
+                  {{ t('billing.subscription.cancelAtPeriodEndOption') }}
+                </span>
+                <span class="text-xs text-muted-foreground">
+                  <template v-if="subscription && subscription.currentPeriodEnd">
+                    {{
+                      t('billing.subscription.accessContinuesUntil', {
+                        date: formatDate(subscription.currentPeriodEnd),
+                      })
+                    }}
+                  </template>
+                  <template v-else>
+                    {{ t('billing.subscription.cancelPeriodEndDescription') }}
+                  </template>
+                </span>
+              </span>
+            </label>
+            <label
+              class="flex cursor-pointer items-start gap-2.5 rounded-lg border border-border p-3 text-sm"
+            >
+              <input
+                v-model="cancelAtPeriodEndChoice"
+                type="radio"
+                name="cancel_timing"
+                :value="false"
+                class="mt-0.5 size-4 accent-destructive"
+              />
+              <span class="grid gap-0.5">
+                <span class="font-medium text-foreground">
+                  {{ t('billing.subscription.cancelImmediatelyOption') }}
+                </span>
+                <span class="text-xs text-muted-foreground">
+                  {{ t('billing.subscription.cancelImmediateDescription') }}
+                </span>
+              </span>
+            </label>
+          </fieldset>
+
+          <Alert v-if="!canCancelAtPeriodEnd || !cancelAtPeriodEndChoice" variant="warning" role="alert">
+            <TriangleAlert class="mt-0.5 size-4 shrink-0 text-warning" aria-hidden="true" />
+            <AlertDescription>
+              {{ t('billing.subscription.cancelImmediateWarning') }}
+            </AlertDescription>
+          </Alert>
+
+          <p v-if="cancelForm.hasErrors" class="text-sm font-medium text-destructive" role="alert">
+            {{ t('billing.subscription.cancelError') }}
+          </p>
+        </div>
         <template #footer>
           <Button variant="outline" @click="cancelOpen = false">{{ t('common.cancel') }}</Button>
           <Button variant="destructive" :disabled="cancelForm.processing" @click="confirmCancel">
-            Cancel subscription
+            {{
+              canCancelAtPeriodEnd && cancelAtPeriodEndChoice
+                ? t('billing.subscription.cancelAction')
+                : t('billing.subscription.cancelImmediatelyAction')
+            }}
           </Button>
         </template>
       </Dialog>

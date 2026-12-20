@@ -2,18 +2,26 @@
 import { computed, defineComponent, h, ref, watch, type Component, type PropType } from 'vue';
 import { Link } from '@inertiajs/vue3';
 import {
+  Bell,
   Building2,
   CreditCard,
+  Flag,
+  FolderKanban,
+  Gauge,
   Globe,
+  HardDrive,
   Home,
   KeyRound,
   LayoutDashboard,
   LayoutGrid,
+  Link as LinkIcon,
+  ListChecks,
   Mail,
   Menu,
   Moon,
   Palette,
   Receipt,
+  ScrollText,
   Settings,
   ShieldCheck,
   Sun,
@@ -58,13 +66,27 @@ const ICONS: Record<string, Component> = {
   key: KeyRound,
   'key-round': KeyRound,
   globe: Globe,
+  bell: Bell,
+  'hard-drive': HardDrive,
+  link: LinkIcon,
+  'folder-kanban': FolderKanban,
+  gauge: Gauge,
+  flag: Flag,
+  'scroll-text': ScrollText,
+  'list-checks': ListChecks,
 };
 
 const KNOWN_LABELS_BY_PATH: Readonly<Record<string, string>> = {
   '/dashboard': 'nav.dashboard',
+  '/projects': 'nav.projects',
+  '/notifications': 'nav.notifications',
+  '/storage': 'nav.storage',
   '/settings/profile': 'nav.profile',
   '/settings/security': 'nav.security',
   '/settings/appearance': 'nav.appearance',
+  '/settings/privacy': 'nav.privacy',
+  '/settings/connections': 'nav.connections',
+  '/settings/api-keys': 'nav.apiKeys',
   '/organizations/settings': 'nav.workspaceSettings',
   '/settings/account': 'nav.workspaceSettings',
   '/organizations/members': 'nav.members',
@@ -74,12 +96,27 @@ const KNOWN_LABELS_BY_PATH: Readonly<Record<string, string>> = {
   '/billing/plans': 'nav.plans',
   '/billing/subscription': 'nav.subscription',
   '/billing/payments': 'nav.payments',
+  '/admin': 'nav.admin.overview',
+  '/admin/users': 'nav.admin.users',
+  '/admin/accounts': 'nav.admin.accounts',
+  '/admin/billing': 'nav.admin.billing',
+  '/admin/flags': 'nav.admin.flags',
+  '/admin/audit': 'nav.admin.audit',
+  '/admin/jobs': 'nav.admin.jobs',
 };
 
 const PERSONAL_SETTINGS_PATHS: readonly string[] = [
   '/settings/profile',
   '/settings/security',
   '/settings/appearance',
+  '/settings/privacy',
+  '/settings/connections',
+  '/settings/api-keys',
+];
+const EXTRA_SETTINGS_PATHS: readonly string[] = [
+  '/settings/privacy',
+  '/settings/connections',
+  '/settings/api-keys',
 ];
 const WORKSPACE_SETTINGS_PATHS: readonly string[] = ['/organizations/settings', '/settings/account'];
 const MEMBERS_PATHS: readonly string[] = ['/organizations/members', '/settings/members'];
@@ -106,7 +143,15 @@ const props = withDefaults(
 
 const FALLBACK_ICON: Component = LayoutGrid;
 
-const { page, shell, user, activeAccount, showAccountSwitcher, sortedNavigation } = useShell();
+const {
+  page,
+  shell,
+  user,
+  activeAccount,
+  showAccountSwitcher,
+  sortedNavigation,
+  adminNavigation,
+} = useShell();
 const { t } = useI18n();
 const { resolvedTheme, toggleTheme } = useTheme();
 
@@ -163,6 +208,9 @@ function isActive(href: string): boolean {
       return true;
     }
     return !hasStandaloneInvitations.value && pathMatches(current, '/organizations/invitations');
+  }
+  if (target === '/admin') {
+    return current === '/admin';
   }
   return pathMatches(current, target);
 }
@@ -255,8 +303,30 @@ const settingsNav = computed<NavLinkItem[]>(() => {
     label: t('nav.appearance'),
     icon: Palette,
   });
+  for (const extraPath of EXTRA_SETTINGS_PATHS) {
+    const match = sortedNavigation.value.find(
+      (item) => normalizePath(item.href) === extraPath,
+    );
+    if (match) {
+      items.push({
+        id: `settings-${match.id}`,
+        href: match.href,
+        label: resolveItemLabel(match),
+        icon: resolveIcon(match.icon),
+      });
+    }
+  }
   return items;
 });
+
+const adminNavItems = computed<NavLinkItem[]>(() =>
+  adminNavigation.value.map((item) => ({
+    id: `admin-${item.id}`,
+    href: item.href,
+    label: resolveItemLabel(item),
+    icon: resolveIcon(item.icon),
+  })),
+);
 
 const navSections = computed<NavSection[]>(() => {
   const sections: NavSection[] = [{ id: 'primary', items: primaryNav.value }];
@@ -447,6 +517,48 @@ const surfaces = computed<
             </p>
             <ul class="grid gap-0.5">
               <li v-for="item in section.items" :key="item.id">
+                <Link
+                  :href="item.href"
+                  :aria-current="isActive(item.href) ? 'page' : undefined"
+                  :class="navLinkClass(isActive(item.href))"
+                >
+                  <span
+                    v-if="isActive(item.href)"
+                    class="absolute inset-y-2.5 start-0.5 w-[2.5px] rounded-full bg-primary"
+                    aria-hidden="true"
+                  />
+                  <component
+                    :is="item.icon"
+                    :class="
+                      cn(
+                        'size-4 shrink-0',
+                        isActive(item.href) ? 'text-primary' : 'text-muted-foreground',
+                      )
+                    "
+                    aria-hidden="true"
+                  />
+                  <span class="truncate">{{ item.label }}</span>
+                </Link>
+              </li>
+            </ul>
+          </div>
+
+          <div
+            v-if="adminNavItems.length > 0"
+            class="grid gap-1 border-t border-sidebar-border/80 pt-4"
+            data-testid="platform-admin-nav"
+          >
+            <p class="flex items-center gap-1.5 px-2.5 pb-1 text-xs font-medium text-muted-foreground">
+              <span
+                class="inline-flex size-4 shrink-0 items-center justify-center rounded bg-muted text-muted-foreground"
+                aria-hidden="true"
+              >
+                <ShieldCheck class="size-3" />
+              </span>
+              <span class="truncate">{{ t('nav.platformAdmin') }}</span>
+            </p>
+            <ul class="grid gap-0.5">
+              <li v-for="item in adminNavItems" :key="item.id">
                 <Link
                   :href="item.href"
                   :aria-current="isActive(item.href) ? 'page' : undefined"

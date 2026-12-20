@@ -6,14 +6,31 @@ import { useI18n } from '@/composables/useI18n';
 import { useShell } from '@/composables/useShell';
 import { cn } from '@/lib/utils';
 
-const { page } = useShell();
+const { page, sortedNavigation } = useShell();
 const { t } = useI18n();
 
-const links = computed(() => [
-  { href: '/settings/profile', label: t('nav.profile') },
-  { href: '/settings/security', label: t('nav.security') },
-  { href: '/settings/appearance', label: t('nav.appearance') },
-]);
+const EXTRA_SETTINGS_LINKS: ReadonlyArray<{ path: string; labelKey: string }> = [
+  { path: '/settings/privacy', labelKey: 'nav.privacy' },
+  { path: '/settings/connections', labelKey: 'nav.connections' },
+  { path: '/settings/api-keys', labelKey: 'nav.apiKeys' },
+];
+
+const links = computed(() => {
+  const items = [
+    { href: '/settings/profile', label: t('nav.profile') },
+    { href: '/settings/security', label: t('nav.security') },
+    { href: '/settings/appearance', label: t('nav.appearance') },
+  ];
+  for (const extra of EXTRA_SETTINGS_LINKS) {
+    const match = sortedNavigation.value.find(
+      (item) => normalizePath(item.href) === extra.path,
+    );
+    if (match) {
+      items.push({ href: match.href, label: t(extra.labelKey) });
+    }
+  }
+  return items;
+});
 
 function normalizePath(rawUrl: string): string {
   const path = rawUrl.split('?')[0] ?? '/';

@@ -27,6 +27,13 @@ export function useShell() {
     ),
   );
 
+  /** Platform admin navigation entries, kept strictly separate from `navigation`. */
+  const adminNavigation = computed<NavItemDto[]>(() =>
+    [...(shell.value.adminNavigation ?? [])].sort(
+      (left, right) => left.order - right.order || left.id.localeCompare(right.id),
+    ),
+  );
+
   const flash = computed(() => shell.value.flash);
 
   function hasPermission(key: string): boolean {
@@ -46,6 +53,7 @@ export function useShell() {
     accounts,
     showAccountSwitcher,
     sortedNavigation,
+    adminNavigation,
     flash,
     hasPermission,
     hasModule,

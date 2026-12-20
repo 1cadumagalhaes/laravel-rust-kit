@@ -11,8 +11,10 @@ import {
   Gift,
   MinusCircle,
   QrCode,
+  RefreshCw,
   Repeat,
   ShieldCheck,
+  Undo2,
 } from 'lucide-vue-next';
 import Alert from '@/components/ui/Alert.vue';
 import AlertDescription from '@/components/ui/AlertDescription.vue';
@@ -34,6 +36,7 @@ import type { SelectOption } from '@/components/ui';
 import type {
   BillingIntervalDto,
   BillingOverviewPageProps,
+  BillingProviderId,
   PaymentMethodKindDto,
   PlanDto,
   PlanPriceDto,
@@ -51,12 +54,14 @@ interface CapabilityFlag {
     | 'recurringCard'
     | 'pixOneTime'
     | 'pixAutomatico'
+    | 'pixManualRebilling'
     | 'freeTrials'
     | 'customerPortal'
+    | 'partialRefunds'
     | 'cancelAtPeriodEnd'
     | 'isMerchantOfRecord'
   >;
-  label: string;
+  labelKey: string;
   icon: Component;
 }
 
@@ -66,14 +71,23 @@ interface PlanCard {
 }
 
 const CAPABILITY_FLAGS: CapabilityFlag[] = [
-  { flag: 'recurringCard', label: 'Recurring card', icon: Repeat },
-  { flag: 'pixOneTime', label: 'One-time Pix', icon: QrCode },
-  { flag: 'pixAutomatico', label: 'Pix Automático', icon: CreditCard },
-  { flag: 'freeTrials', label: 'Free trials', icon: Gift },
-  { flag: 'customerPortal', label: 'Customer portal', icon: ExternalLink },
-  { flag: 'cancelAtPeriodEnd', label: 'Cancel at period end', icon: CalendarClock },
-  { flag: 'isMerchantOfRecord', label: 'Merchant of record', icon: Building2 },
+  { flag: 'recurringCard', labelKey: 'billing.capability.recurringCard', icon: Repeat },
+  { flag: 'pixOneTime', labelKey: 'billing.capability.pixOneTime', icon: QrCode },
+  { flag: 'pixAutomatico', labelKey: 'billing.capability.pixAutomatico', icon: CreditCard },
+  { flag: 'pixManualRebilling', labelKey: 'billing.capability.pixManualRebilling', icon: RefreshCw },
+  { flag: 'freeTrials', labelKey: 'billing.capability.freeTrials', icon: Gift },
+  { flag: 'customerPortal', labelKey: 'billing.capability.customerPortal', icon: ExternalLink },
+  { flag: 'partialRefunds', labelKey: 'billing.capability.partialRefunds', icon: Undo2 },
+  { flag: 'cancelAtPeriodEnd', labelKey: 'billing.capability.cancelAtPeriodEnd', icon: CalendarClock },
+  { flag: 'isMerchantOfRecord', labelKey: 'billing.capability.isMerchantOfRecord', icon: Building2 },
 ];
+
+const PROVIDER_LABELS: Record<BillingProviderId, string> = {
+  stripe: 'Stripe',
+  polar: 'Polar.sh',
+  abacate_pay: 'AbacatePay',
+  woovi: 'Woovi',
+};
 
 const PAYMENT_METHOD_LABELS: Record<PaymentMethodKindDto, string> = {
   card: 'Card',
@@ -105,17 +119,16 @@ const ACTIVE_SUBSCRIPTION_STATUSES = new Set([
 const props = defineProps<BillingOverviewPageProps>();
 const { t, formatMoney } = useI18n();
 
-function providerLabel(id: string): string {
-  return id
-    .split('_')
-    .filter((part) => part.length > 0)
-    .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
-    .join(' ');
+function providerLabel(id: BillingProviderId): string {
+  return PROVIDER_LABELS[id] ?? id;
 }
 
 function supportedMethods(capabilities: ProviderCapabilities): PaymentMethodKindDto[] {
   const methods: PaymentMethodKindDto[] = [];
-  if (capabilities.recurringCard || capabilities.oneTimeCheckout) {
+  if (
+    capabilities.recurringCard ||
+    (capabilities.oneTimeCheckout && !capabilities.pixOneTime && !capabilities.pixAutomatico)
+  ) {
     methods.push('card');
   }
   if (capabilities.pixAutomatico) {
@@ -363,6 +376,10 @@ function submitCheckout(): void {
                   <Building2 class="size-3.5 shrink-0" aria-hidden="true" />
                   {{ selectedProvider.environment }}
                 </Badge>
+                <Badge v-if="capabilities.isMerchantOfRecord" variant="info">
+                  <Building2 class="size-3.5 shrink-0" aria-hidden="true" />
+                  {{ t('billing.provider.merchantOfRecord') }}
+                </Badge>
                 <Badge variant="outline">
                   <ShieldCheck class="size-3.5 shrink-0" aria-hidden="true" />
                   {{ TAX_ID_POLICY_LABELS[taxIdPolicy] }}
@@ -374,6 +391,17 @@ function submitCheckout(): void {
                 </Badge>
               </div>
 
+              <Alert
+                v-if="selectedProvider.provider === 'polar' && capabilities.isMerchantOfRecord"
+                variant="info"
+                role="note"
+              >
+                <Building2 class="mt-0.5 size-4 shrink-0 text-info" aria-hidden="true" />
+                <AlertDescription>
+                  {{ t('billing.provider.polarBrazilNote') }}
+                </AlertDescription>
+              </Alert>
+
               <ul class="flex flex-wrap gap-2">
                 <li v-for="entry in CAPABILITY_FLAGS" :key="entry.flag">
                   <Badge :variant="capabilities[entry.flag] ? 'success' : 'outline'">
@@ -384,7 +412,7 @@ function submitCheckout(): void {
                     />
                     <component :is="entry.icon" class="size-3.5 shrink-0" aria-hidden="true" />
                     <span>
-                      {{ capabilities[entry.flag] ? '' : 'No ' }}{{ entry.label }}
+                      {{ capabilities[entry.flag] ? '' : `${t('billing.capability.noPrefix')} ` }}{{ t(entry.labelKey) }}
                     </span>
                   </Badge>
                 </li>
