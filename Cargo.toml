@@ -16,6 +16,8 @@ members = [
     "crates/kit-mcp",
     "crates/kit-notifications",
     "crates/kit-oauth",
+    "crates/kit-privacy",
+    "crates/kit-storage",
     "crates/kit-tenancy",
     "tools/kit-cli",
 ]
@@ -47,6 +49,8 @@ kit-mail-smtp = { path = "crates/kit-mail-smtp" }
 kit-mcp = { path = "crates/kit-mcp" }
 kit-notifications = { path = "crates/kit-notifications" }
 kit-oauth = { path = "crates/kit-oauth" }
+kit-privacy = { path = "crates/kit-privacy" }
+kit-storage = { path = "crates/kit-storage" }
 kit-tenancy = { path = "crates/kit-tenancy" }
 
 # `laravel-rust` re-exports the `laravel` runtime. Do not enable `database`
