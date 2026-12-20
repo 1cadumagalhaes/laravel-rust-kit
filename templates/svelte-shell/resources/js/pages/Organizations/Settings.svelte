@@ -3,6 +3,7 @@
   import { untrack } from 'svelte';
   import { TriangleAlert } from '@lucide/svelte';
   import AppLayout from '@/layouts/AppLayout.svelte';
+  import Badge from '@/components/ui/Badge.svelte';
   import Button from '@/components/ui/Button.svelte';
   import Card from '@/components/ui/Card.svelte';
   import CardContent from '@/components/ui/CardContent.svelte';
@@ -14,22 +15,12 @@
   import Input from '@/components/ui/Input.svelte';
   import Label from '@/components/ui/Label.svelte';
   import { useI18n } from '@/lib/i18n.svelte';
-  import type {
-    AccountMode,
-    AccountRole,
-    AccountSettingsPageProps,
-  } from '@/types/tenancy';
+  import type { AccountRole, AccountSettingsPageProps } from '@/types/tenancy';
 
   let { account, accountMode, canUpdate, canDelete }: AccountSettingsPageProps = $props();
 
   const i18n = useI18n();
   const t = i18n.t;
-
-  const ACCOUNT_MODE_LABELS: Record<AccountMode, string> = {
-    personal_only: 'Personal accounts only',
-    organizations_only: 'Organization accounts only',
-    both: 'Personal and organization accounts',
-  };
 
   function roleLabel(role: AccountRole): string {
     const key = `org.role.${role}`;
@@ -70,17 +61,11 @@
 
     <Card>
       <CardHeader>
-        <CardTitle as="h2">Organization profile</CardTitle>
-        <CardDescription>
-          {account.name}
-          <span
-            class="ms-1 inline-flex rounded-md border border-border px-2 py-0.5 text-xs font-semibold tabular-nums"
-          >
-            {roleLabel(account.role)}
-          </span>
-          <span class="ms-2 text-xs text-muted-foreground">
-            {ACCOUNT_MODE_LABELS[accountMode]}
-          </span>
+        <CardTitle as="h2">{t('org.settings.profileTitle')}</CardTitle>
+        <CardDescription class="flex flex-wrap items-center gap-2">
+          <span>{account.name}</span>
+          <Badge variant="outline">{roleLabel(account.role)}</Badge>
+          <span class="text-xs">{t(`org.settings.accountMode.${accountMode}`)}</span>
         </CardDescription>
       </CardHeader>
 
@@ -116,7 +101,7 @@
           </div>
 
           <div class="grid gap-2">
-            <Label for="organization-slug">Slug</Label>
+            <Label for="organization-slug">{t('org.settings.slugLabel')}</Label>
             <Input
               id="organization-slug"
               bind:value={profileForm.slug}
@@ -132,7 +117,7 @@
                 : 'organization-slug-hint'}
             />
             <p id="organization-slug-hint" class="text-sm text-muted-foreground">
-              Used in organization URLs. Changing it breaks existing links.
+              {t('org.settings.slugHint')}
             </p>
             {#if profileForm.errors.slug}
               <p
@@ -147,7 +132,7 @@
 
           {#if !canUpdate}
             <p class="text-sm text-muted-foreground">
-              Your role cannot change the organization profile.
+              {t('org.settings.cannotUpdate')}
             </p>
           {/if}
         </CardContent>
@@ -166,20 +151,19 @@
       <CardHeader>
         <CardTitle as="h2" class="flex items-center gap-2">
           <TriangleAlert class="size-5 shrink-0 text-destructive" aria-hidden="true" />
-          Danger zone
+          {t('org.settings.dangerZoneTitle')}
         </CardTitle>
         <CardDescription>
-          Deleting the organization removes its members, invitations, subscriptions and payment
-          history. This cannot be undone.
+          {t('org.settings.dangerZoneDescription')}
         </CardDescription>
       </CardHeader>
 
       <CardContent class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <p class="text-sm text-muted-foreground">
           {#if canDelete}
-            Permanently removes {account.name} and everything it owns.
+            {t('org.settings.deleteWarning', { name: account.name })}
           {:else}
-            Your role cannot delete this organization.
+            {t('org.settings.cannotDelete')}
           {/if}
         </p>
 
@@ -191,16 +175,15 @@
 
     <Dialog
       bind:open={deleteOpen}
-      title="Delete organization"
-      description="This permanently deletes the organization and all of its data."
+      title={t('org.settings.deleteDialogTitle')}
+      description={t('org.settings.deleteDialogDescription')}
     >
       <p class="text-sm text-muted-foreground">
-        Members lose access immediately and the organization slug becomes available to other
-        accounts. This action cannot be undone.
+        {t('org.settings.deleteDialogBody')}
       </p>
       {#if deleteForm.hasErrors}
         <p class="text-sm font-medium text-destructive" role="alert">
-          The organization could not be deleted. Try again.
+          {t('org.settings.deleteError')}
         </p>
       {/if}
       {#snippet footer()}

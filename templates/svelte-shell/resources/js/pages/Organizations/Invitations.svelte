@@ -40,14 +40,13 @@
   interface StatusAppearance {
     icon: LucideIcon;
     variant: BadgeVariant;
-    label: string;
   }
 
   const STATUS_APPEARANCE: Record<InvitationStatus, StatusAppearance> = {
-    pending: { icon: Clock, variant: 'warning', label: 'Pending' },
-    accepted: { icon: CircleCheck, variant: 'success', label: 'Accepted' },
-    revoked: { icon: Ban, variant: 'outline', label: 'Revoked' },
-    expired: { icon: XCircle, variant: 'destructive', label: 'Expired' },
+    pending: { icon: Clock, variant: 'warning' },
+    accepted: { icon: CircleCheck, variant: 'success' },
+    revoked: { icon: Ban, variant: 'outline' },
+    expired: { icon: XCircle, variant: 'destructive' },
   };
 
   /* Owner is never offered: an invitation cannot grant ownership. */
@@ -83,6 +82,10 @@
     const key = `org.role.${role}`;
     const label = t(key);
     return label === key ? role : label;
+  }
+
+  function statusLabel(status: InvitationStatus): string {
+    return t(`org.invitations.status.${status}`);
   }
 
   const roleOptions = $derived<SelectOption[]>(
@@ -142,10 +145,10 @@
   <title>{t('org.invitations.title')}</title>
 </svelte:head>
 
-{#snippet statusBadge(appearance: StatusAppearance, Icon: LucideIcon)}
+{#snippet statusBadge(appearance: StatusAppearance, Icon: LucideIcon, label: string)}
   <Badge variant={appearance.variant}>
     <Icon class="size-3.5 shrink-0" aria-hidden="true" />
-    {appearance.label}
+    {label}
   </Badge>
 {/snippet}
 
@@ -159,9 +162,9 @@
     {#if canInvite}
       <Card>
         <CardHeader>
-          <CardTitle as="h2">Invite someone</CardTitle>
+          <CardTitle as="h2">{t('org.invitations.inviteTitle')}</CardTitle>
           <CardDescription>
-            Send an invitation to join {account.name}.
+            {t('org.invitations.inviteDescription', { org: account.name })}
           </CardDescription>
         </CardHeader>
 
@@ -201,7 +204,7 @@
             </div>
 
             <div class="grid gap-2">
-              <Label for="invitation-role">Role</Label>
+              <Label for="invitation-role">{t('org.invitations.roleLabel')}</Label>
               <Select
                 id="invitation-role"
                 bind:value={inviteForm.role}
@@ -226,7 +229,7 @@
           <CardFooter>
             <Button type="submit" disabled={inviteForm.processing}>
               <Mail class="size-4" aria-hidden="true" />
-              Send invitation
+              {t('org.invitations.sendAction')}
             </Button>
           </CardFooter>
         </form>
@@ -235,10 +238,12 @@
 
     <Card>
       <CardHeader>
-        <CardTitle as="h2">Pending and past invitations</CardTitle>
+        <CardTitle as="h2">{t('org.invitations.listTitle')}</CardTitle>
         <CardDescription>
-          <span class="tabular-nums">{pendingCount}</span> pending of
-          <span class="tabular-nums">{pendingInvitations.length}</span> total.
+          {t('org.invitations.listDescription', {
+            pending: pendingCount,
+            total: pendingInvitations.length,
+          })}
         </CardDescription>
       </CardHeader>
 
@@ -248,24 +253,24 @@
             class="flex flex-col items-center gap-2 rounded-lg border border-dashed border-border px-6 py-10 text-center"
           >
             <ShieldQuestion class="size-6 text-muted-foreground" aria-hidden="true" />
-            <p class="text-sm font-medium">No invitations yet</p>
+            <p class="text-sm font-medium">{t('org.invitations.emptyTitle')}</p>
             <p class="text-sm text-muted-foreground">
               {#if canInvite}
-                Invite a teammate with the form above.
+                {t('org.invitations.emptyCanInvite')}
               {:else}
-                Nobody has been invited to this organization.
+                {t('org.invitations.emptyReadOnly')}
               {/if}
             </p>
           </div>
         {:else}
-          <Table caption="Organization invitations">
+          <Table caption={t('org.invitations.caption')}>
             <thead>
               <tr>
                 <th scope="col">{t('auth.email')}</th>
-                <th scope="col">Role</th>
-                <th scope="col">Status</th>
-                <th scope="col">Expires</th>
-                <th scope="col"><span class="sr-only">Actions</span></th>
+                <th scope="col">{t('org.invitations.colRole')}</th>
+                <th scope="col">{t('org.invitations.colStatus')}</th>
+                <th scope="col">{t('org.invitations.colExpires')}</th>
+                <th scope="col"><span class="sr-only">{t('org.invitations.colActions')}</span></th>
               </tr>
             </thead>
             <tbody>
@@ -274,7 +279,11 @@
                   <td class="font-medium break-all">{row.invitation.email}</td>
                   <td>{roleLabel(row.invitation.role)}</td>
                   <td>
-                    {@render statusBadge(row.appearance, row.appearance.icon)}
+                    {@render statusBadge(
+                      row.appearance,
+                      row.appearance.icon,
+                      statusLabel(invitationStatus(row.invitation)),
+                    )}
                   </td>
                   <td class="whitespace-nowrap tabular-nums">
                     {formatDate(row.invitation.expiresAt) || '—'}
@@ -297,27 +306,25 @@
 
     <Dialog
       bind:open={revokeOpen}
-      title="Revoke invitation"
-      description="The invitation link stops working immediately."
+      title={t('org.invitations.revokeDialogTitle')}
+      description={t('org.invitations.revokeDialogDescription')}
     >
       <p class="text-sm text-muted-foreground">
         {#if revokeTarget}
-          Revoke the pending invitation for {revokeTarget.email}?
+          {t('org.invitations.revokeDialogBody', { email: revokeTarget.email })}
         {:else}
-          Revoke one of the
-          <span class="tabular-nums">{revocableTargets.length}</span>
-          pending invitations?
+          {t('org.invitations.revokeDialogBodyFallback', { count: revocableTargets.length })}
         {/if}
       </p>
       {#if revokeForm.hasErrors}
         <p class="text-sm font-medium text-destructive" role="alert">
-          The invitation could not be revoked. Try again.
+          {t('org.invitations.revokeError')}
         </p>
       {/if}
       {#snippet footer()}
         <Button variant="outline" onclick={() => (revokeOpen = false)}>{t('common.cancel')}</Button>
         <Button variant="destructive" disabled={revokeForm.processing} onclick={confirmRevoke}>
-          Revoke
+          {t('org.invitations.revokeAction')}
         </Button>
       {/snippet}
     </Dialog>

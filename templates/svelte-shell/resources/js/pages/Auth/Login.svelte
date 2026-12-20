@@ -2,6 +2,9 @@
   import { Link, useForm } from '@inertiajs/svelte';
   import { CircleAlert, CircleCheck, KeyRound, LoaderCircle, Mail } from '@lucide/svelte';
   import AuthLayout from '@/layouts/AuthLayout.svelte';
+  import SocialProviderIcon, {
+    canonicalProviderLabel,
+  } from '@/components/auth/SocialProviderIcon.svelte';
   import Alert from '@/components/ui/Alert.svelte';
   import AlertDescription from '@/components/ui/AlertDescription.svelte';
   import AlertTitle from '@/components/ui/AlertTitle.svelte';
@@ -12,8 +15,10 @@
   import CardFooter from '@/components/ui/CardFooter.svelte';
   import CardHeader from '@/components/ui/CardHeader.svelte';
   import Input from '@/components/ui/Input.svelte';
+  import PasswordInput from '@/components/ui/PasswordInput.svelte';
   import Separator from '@/components/ui/Separator.svelte';
   import { useI18n } from '@/lib/i18n.svelte';
+  import { isValidEmail } from '@/lib/validation';
   import {
     csrfHeaders,
     extractErrorMessage,
@@ -42,6 +47,10 @@
   });
   const magicForm = useForm({ email: '' });
 
+  let dirty = $state({ email: false, password: false, magicEmail: false });
+  let submitAttempted = $state(false);
+  let magicSubmitAttempted = $state(false);
+
   let passkeyProcessing = $state(false);
   let passkeyError = $state<string | null>(null);
   let showMagicLink = $state(false);
@@ -49,10 +58,97 @@
 
   const hasAlternatives = $derived(socialProviders.length > 0 || canPasskey || canMagicLink);
 
+  const emailValid = $derived(form.email.trim() !== '' && isValidEmail(form.email));
+  const emailError = $derived.by<string | null>(() => {
+    if (!dirty.email && !submitAttempted) {
+      return null;
+    }
+    if (form.email.trim() === '') {
+      return t('validation.emailRequired');
+    }
+    if (!isValidEmail(form.email)) {
+      return t('validation.emailInvalid');
+    }
+    return null;
+  });
+  const passwordError = $derived.by<string | null>(() => {
+    if (!dirty.password && !submitAttempted) {
+      return null;
+    }
+    if (form.password.length === 0) {
+      return t('validation.passwordRequired');
+    }
+    return null;
+  });
+  const magicEmailValid = $derived(
+    magicForm.email.trim() !== '' && isValidEmail(magicForm.email),
+  );
+  const magicEmailError = $derived.by<string | null>(() => {
+    if (!dirty.magicEmail && !magicSubmitAttempted) {
+      return null;
+    }
+    if (magicForm.email.trim() === '') {
+      return t('validation.emailRequired');
+    }
+    if (!isValidEmail(magicForm.email)) {
+      return t('validation.emailInvalid');
+    }
+    return null;
+  });
+
+  const hasClientErrors = $derived(emailError !== null || passwordError !== null);
+
+  const emailDescribedBy = $derived.by<string>(() => {
+    const ids: string[] = [];
+    if (form.errors.email) {
+      ids.push('login-email-server-error');
+    } else if (emailError) {
+      ids.push('login-email-error');
+    } else if (dirty.email && emailValid) {
+      ids.push('login-email-valid');
+    } else {
+      ids.push('login-email-hint');
+    }
+    return ids.join(' ');
+  });
+
+  const passwordDescribedBy = $derived.by<string | undefined>(() => {
+    const ids: string[] = [];
+    if (form.errors.password) {
+      ids.push('login-password-server-error');
+    } else if (passwordError) {
+      ids.push('login-password-error');
+    }
+    return ids.length > 0 ? ids.join(' ') : undefined;
+  });
+
+  const magicEmailDescribedBy = $derived.by<string>(() => {
+    if (magicForm.errors.email) {
+      return 'magic-link-email-server-error';
+    }
+    if (magicEmailError) {
+      return 'magic-link-email-error';
+    }
+    if (dirty.magicEmail && magicEmailValid) {
+      return 'magic-link-email-valid';
+    }
+    return 'magic-link-email-hint';
+  });
+
   const providerLinkClass =
     'inline-flex min-h-10 w-full items-center justify-center gap-2 whitespace-nowrap rounded-md border border-input bg-background px-4 py-2 text-sm font-medium text-foreground transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background';
   const inlineLinkClass =
     'inline-flex min-h-10 items-center rounded-sm text-sm font-medium text-primary underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background';
+
+  function focusFirstLoginError(): void {
+    if (form.errors.email || emailError) {
+      document.getElementById('login-email')?.focus();
+      return;
+    }
+    if (form.errors.password || passwordError) {
+      document.getElementById('login-password')?.focus();
+    }
+  }
 
   function socialRedirectHref(providerId: string): string {
     return `/auth/social/${encodeURIComponent(providerId)}/redirect`;
@@ -81,13 +177,23 @@
   }
 
   function submit(): void {
-    form.post('/login', { preserveScroll: true });
+    submitAttempted = true;
+    dirty.email = true;
+    dirty.password = true;
+    if (emailError || passwordError) {
+      focusFirstLoginError();
+      return;
+    }
+    form.post('/login', {
+      preserveScroll: true,
+      onError: () => focusFirstLoginError(),
+    });
   }
 
   async function signInWithPasskey(): Promise<void> {
     passkeyError = null;
     if (!isWebAuthnSupported()) {
-      passkeyError = 'Passkeys are not supported in this browser.';
+      passkeyError = t('auth.passkeyUnsupported');
       return;
     }
 
@@ -101,10 +207,7 @@
       });
       const optionsPayload: unknown = await optionsResponse.json().catch(() => null);
       if (!optionsResponse.ok) {
-        passkeyError = extractErrorMessage(
-          optionsPayload,
-          'Could not start passkey sign-in.',
-        );
+        passkeyError = extractErrorMessage(optionsPayload, t('auth.passkeyStartError'));
         return;
       }
 
@@ -112,7 +215,7 @@
         publicKey: toRequestOptions(optionsPayload),
       });
       if (!(credential instanceof PublicKeyCredential)) {
-        passkeyError = 'Passkey sign-in was canceled.';
+        passkeyError = t('auth.passkeyCanceled');
         return;
       }
 
@@ -124,10 +227,7 @@
       });
       const verifyPayload: unknown = await verifyResponse.json().catch(() => null);
       if (!verifyResponse.ok) {
-        passkeyError = extractErrorMessage(
-          verifyPayload,
-          'Passkey sign-in failed. Please try again.',
-        );
+        passkeyError = extractErrorMessage(verifyPayload, t('auth.passkeyFailed'));
         return;
       }
 
@@ -139,7 +239,7 @@
           : null;
       window.location.assign(safeRedirectTarget(payloadRedirect));
     } catch (error) {
-      passkeyError = error instanceof Error ? error.message : 'Passkey sign-in failed.';
+      passkeyError = error instanceof Error && error.message ? error.message : t('auth.passkeyFailed');
     } finally {
       passkeyProcessing = false;
     }
@@ -152,14 +252,24 @@
     }
     if (!showMagicLink) {
       magicLinkSent = false;
+      magicSubmitAttempted = false;
     }
   }
 
   function requestMagicLink(): void {
+    magicSubmitAttempted = true;
+    dirty.magicEmail = true;
+    if (magicEmailError) {
+      document.getElementById('magic-link-email')?.focus();
+      return;
+    }
     magicForm.post('/auth/magic-link', {
       preserveScroll: true,
       onSuccess: () => {
         magicLinkSent = true;
+      },
+      onError: () => {
+        document.getElementById('magic-link-email')?.focus();
       },
     });
   }
@@ -188,6 +298,15 @@
       {/if}
 
       <form class="grid gap-4" novalidate onsubmit={(event) => { event.preventDefault(); submit(); }}>
+        {#if submitAttempted && hasClientErrors}
+          <Alert variant="destructive" role="alert">
+            <CircleAlert class="mt-0.5 size-5 shrink-0 text-destructive" aria-hidden="true" />
+            <AlertDescription class="text-foreground/90">
+              {t('validation.fixErrors')}
+            </AlertDescription>
+          </Alert>
+        {/if}
+
         <div class="grid gap-2">
           <label for="login-email" class="text-sm font-medium leading-none text-foreground">
             {t('auth.email')}
@@ -200,12 +319,40 @@
             autocomplete="username"
             name="email"
             required
-            aria-invalid={form.errors.email ? 'true' : undefined}
-            aria-describedby={form.errors.email ? 'login-email-error' : undefined}
+            aria-invalid={form.errors.email || emailError ? 'true' : undefined}
+            aria-describedby={emailDescribedBy}
+            onblur={() => (dirty.email = true)}
           />
           {#if form.errors.email}
-            <p id="login-email-error" role="alert" class="text-sm font-medium text-destructive">
-              {form.errors.email}
+            <p
+              id="login-email-server-error"
+              role="alert"
+              class="flex items-center gap-1.5 text-sm font-medium text-destructive"
+            >
+              <CircleAlert class="size-4 shrink-0" aria-hidden="true" />
+              <span>{form.errors.email}</span>
+            </p>
+          {:else if emailError}
+            <p
+              id="login-email-error"
+              role="alert"
+              class="flex items-center gap-1.5 text-sm font-medium text-destructive"
+            >
+              <CircleAlert class="size-4 shrink-0" aria-hidden="true" />
+              <span>{emailError}</span>
+            </p>
+          {:else if dirty.email && emailValid}
+            <p
+              id="login-email-valid"
+              aria-live="polite"
+              class="flex items-center gap-1.5 text-sm font-medium text-success"
+            >
+              <CircleCheck class="size-4 shrink-0" aria-hidden="true" />
+              <span>{t('validation.emailValid')}</span>
+            </p>
+          {:else}
+            <p id="login-email-hint" class="text-xs text-muted-foreground">
+              {t('validation.emailFormatHint')}
             </p>
           {/if}
         </div>
@@ -221,19 +368,34 @@
               </Link>
             {/if}
           </div>
-          <Input
-            id="login-password"
-            bind:value={form.password}
-            type="password"
-            autocomplete="current-password"
-            name="password"
-            required
-            aria-invalid={form.errors.password ? 'true' : undefined}
-            aria-describedby={form.errors.password ? 'login-password-error' : undefined}
-          />
+          <div onfocusout={() => (dirty.password = true)}>
+            <PasswordInput
+              id="login-password"
+              bind:value={form.password}
+              autocomplete="current-password"
+              name="password"
+              required
+              aria-invalid={form.errors.password || passwordError ? 'true' : undefined}
+              aria-describedby={passwordDescribedBy}
+            />
+          </div>
           {#if form.errors.password}
-            <p id="login-password-error" role="alert" class="text-sm font-medium text-destructive">
-              {form.errors.password}
+            <p
+              id="login-password-server-error"
+              role="alert"
+              class="flex items-center gap-1.5 text-sm font-medium text-destructive"
+            >
+              <CircleAlert class="size-4 shrink-0" aria-hidden="true" />
+              <span>{form.errors.password}</span>
+            </p>
+          {:else if passwordError}
+            <p
+              id="login-password-error"
+              role="alert"
+              class="flex items-center gap-1.5 text-sm font-medium text-destructive"
+            >
+              <CircleAlert class="size-4 shrink-0" aria-hidden="true" />
+              <span>{passwordError}</span>
             </p>
           {/if}
         </div>
@@ -272,7 +434,12 @@
         <div class="grid gap-2">
           {#each socialProviders as provider (provider.id)}
             <a href={socialRedirectHref(provider.id)} class={providerLinkClass}>
-              {t('auth.continueWith', { provider: provider.label })}
+              <SocialProviderIcon providerId={provider.id} />
+              <span>
+                {t('auth.continueWith', {
+                  provider: canonicalProviderLabel(provider.id, provider.label),
+                })}
+              </span>
             </a>
           {/each}
 
@@ -337,18 +504,40 @@
                     autocomplete="email"
                     name="email"
                     required
-                    aria-invalid={magicForm.errors.email ? 'true' : undefined}
-                    aria-describedby={magicForm.errors.email
-                      ? 'magic-link-email-error'
-                      : undefined}
+                    aria-invalid={magicForm.errors.email || magicEmailError ? 'true' : undefined}
+                    aria-describedby={magicEmailDescribedBy}
+                    onblur={() => (dirty.magicEmail = true)}
                   />
                   {#if magicForm.errors.email}
                     <p
+                      id="magic-link-email-server-error"
+                      role="alert"
+                      class="flex items-center gap-1.5 text-sm font-medium text-destructive"
+                    >
+                      <CircleAlert class="size-4 shrink-0" aria-hidden="true" />
+                      <span>{magicForm.errors.email}</span>
+                    </p>
+                  {:else if magicEmailError}
+                    <p
                       id="magic-link-email-error"
                       role="alert"
-                      class="text-sm font-medium text-destructive"
+                      class="flex items-center gap-1.5 text-sm font-medium text-destructive"
                     >
-                      {magicForm.errors.email}
+                      <CircleAlert class="size-4 shrink-0" aria-hidden="true" />
+                      <span>{magicEmailError}</span>
+                    </p>
+                  {:else if dirty.magicEmail && magicEmailValid}
+                    <p
+                      id="magic-link-email-valid"
+                      aria-live="polite"
+                      class="flex items-center gap-1.5 text-sm font-medium text-success"
+                    >
+                      <CircleCheck class="size-4 shrink-0" aria-hidden="true" />
+                      <span>{t('validation.emailValid')}</span>
+                    </p>
+                  {:else}
+                    <p id="magic-link-email-hint" class="text-xs text-muted-foreground">
+                      {t('validation.emailFormatHint')}
                     </p>
                   {/if}
                 </div>
@@ -366,7 +555,7 @@
                         aria-hidden="true"
                       />
                       <AlertDescription class="text-foreground/90">
-                        If an account exists for that e-mail address, a sign-in link is on its way.
+                        {t('auth.magicLinkSentNotice')}
                       </AlertDescription>
                     </Alert>
                   </div>

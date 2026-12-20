@@ -118,7 +118,7 @@
               for="mfa-recovery-code"
               class="text-sm font-medium leading-none text-foreground"
             >
-              Recovery code
+              {t('auth.mfaRecoveryCodeLabel')}
             </label>
             <Input
               id="mfa-recovery-code"
@@ -160,7 +160,7 @@
       {#if recoveryAllowed}
         <div class="flex justify-center">
           <Button variant="link" type="button" aria-pressed={recoveryMode} onclick={toggleRecoveryMode}>
-            {recoveryMode ? 'Use an authenticator code' : t('auth.mfaRecoveryCode')}
+            {recoveryMode ? t('auth.mfaUseAuthenticatorCode') : t('auth.mfaRecoveryCode')}
           </Button>
         </div>
       {/if}
