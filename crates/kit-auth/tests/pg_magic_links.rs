@@ -5,7 +5,7 @@ mod support;
 
 use std::sync::Arc;
 
-use kit_auth::{AuthConfig, magic_link_token_hash, parse_app_key};
+use kit_auth::{AuthConfig, GENERIC_MAGIC_LINK_MESSAGE, magic_link_token_hash, parse_app_key};
 use kit_core::mail::{
     AuthMailError, AuthMailer, EmailVerificationMail, MagicLinkMail, OrgInvitationMail,
     PasswordResetMail,
@@ -181,6 +181,105 @@ async fn request_is_anti_enumerating_invalidates_prior_tokens_and_rate_limits() 
         "one link a minute per client address: {}",
         second_ip.text()
     );
+}
+
+#[tokio::test]
+async fn request_reports_errors_to_inertia_and_keeps_the_json_contract() {
+    let env = TestEnv::with_config(config_with_limits(100, 1)).await;
+    register_user(&env, "Ada Lovelace", EMAIL, PASSWORD).await;
+
+    // Blank and malformed addresses redirect back with a field error.
+    for (email, expected) in [("", "required"), ("not-an-email", "valid email")] {
+        let invalid = env
+            .app
+            .post("/auth/magic-link")
+            .header("x-inertia", "true")
+            .json(json!({ "email": email }))
+            .await;
+        invalid.assert_status(StatusCode::SEE_OTHER);
+        assert_eq!(invalid.header("location"), Some("/auth/magic-link"));
+
+        let page = env
+            .app
+            .get("/auth/magic-link")
+            .header("x-inertia", "true")
+            .with_cookies_from(&invalid)
+            .await;
+        page.assert_ok();
+        assert!(
+            page.json()["props"]["errors"]["email"]
+                .as_str()
+                .is_some_and(|message| message.contains(expected)),
+            "expected a `{expected}` error, got: {}",
+            page.json()
+        );
+    }
+    assert_eq!(magic_mails(&env), 0, "a rejected address mails nothing");
+
+    // A known address redirects back to the request page and mails one link.
+    let known = env
+        .app
+        .post("/auth/magic-link")
+        .header("x-inertia", "true")
+        .json(json!({ "email": EMAIL }))
+        .await;
+    known.assert_status(StatusCode::SEE_OTHER);
+    assert_eq!(known.header("location"), Some("/auth/magic-link"));
+    assert_eq!(magic_mails(&env), 1);
+
+    // The same address again is rate limited, flashed as an email error.
+    let limited = env
+        .app
+        .post("/auth/magic-link")
+        .header("x-inertia", "true")
+        .json(json!({ "email": EMAIL }))
+        .await;
+    limited.assert_status(StatusCode::SEE_OTHER);
+    assert_eq!(limited.header("location"), Some("/auth/magic-link"));
+    let limited_page = env
+        .app
+        .get("/auth/magic-link")
+        .header("x-inertia", "true")
+        .with_cookies_from(&limited)
+        .await;
+    limited_page.assert_ok();
+    assert!(
+        limited_page.json()["props"]["errors"]["email"]
+            .as_str()
+            .is_some_and(|message| message.contains("Too many magic link requests")),
+        "expected the rate-limit error, got: {}",
+        limited_page.json()
+    );
+
+    // Pure JSON keeps `422` for a blank address...
+    let json_blank = env
+        .app
+        .post("/auth/magic-link")
+        .header("accept", "application/json")
+        .json(json!({ "email": "" }))
+        .await;
+    json_blank.assert_status(StatusCode::UNPROCESSABLE_ENTITY);
+
+    // ...the generic `200` for an unknown address, and `429` once the address
+    // exhausts its window.
+    let json_unknown = env
+        .app
+        .post("/auth/magic-link")
+        .header("accept", "application/json")
+        .json(json!({ "email": "grace@example.test" }))
+        .await;
+    json_unknown.assert_ok();
+    assert_eq!(
+        json_unknown.json()["status"],
+        json!(GENERIC_MAGIC_LINK_MESSAGE)
+    );
+    let json_unknown_limited = env
+        .app
+        .post("/auth/magic-link")
+        .header("accept", "application/json")
+        .json(json!({ "email": "grace@example.test" }))
+        .await;
+    json_unknown_limited.assert_status(StatusCode::TOO_MANY_REQUESTS);
 }
 
 #[tokio::test]

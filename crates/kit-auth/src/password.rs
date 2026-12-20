@@ -17,7 +17,7 @@ use laravel::container::Inject;
 use laravel::db;
 use laravel::hash::{self, PasswordHash};
 use laravel::http::{IntoResponse, Json, Request, Response, StatusCode};
-use laravel::inertia::Page;
+use laravel::inertia::{Page, ValidationErrors};
 use laravel::rate_limit::{self, Limit};
 use laravel::routing::Params;
 use laravel::session::Session;
@@ -32,6 +32,7 @@ use crate::dto::{LoginPageProps, RegisterPageProps, SocialProviderDto};
 use crate::error::AuthError;
 use crate::mail::AuthMailService;
 use crate::permissions::audit_actions;
+use crate::provider::{validation_error_response, wants_pure_json};
 use crate::sessions::SessionService;
 use crate::totp::{MFA_PENDING_REMEMBER_KEY, MFA_PENDING_USER_KEY};
 use crate::user::{
@@ -155,6 +156,9 @@ pub async fn show_register(service: Inject<PasswordAuthService>) -> laravel::Res
 /// `POST /register` — create an account, sign the new user in, and optionally send
 /// a verification e-mail.
 ///
+/// Inertia browser submits get every field error flashed and a `303` back to the
+/// registration page; pure JSON callers get the same errors in a `422` body.
+///
 /// # Errors
 ///
 /// Returns `422` for invalid or missing fields, `409` when the address is already
@@ -172,20 +176,86 @@ pub async fn register(
         return Err(AuthError::DisabledFeature.into_laravel());
     }
     let input = request.parse::<Map<String, Value>>()?;
+    let mut errors = ValidationErrors::new();
 
-    let name = required_text(&input, "name")?;
-    if name.len() > MAX_TEXT_LENGTH {
-        return Err(validation(
-            "The name may not be longer than 255 characters.",
+    let name = input
+        .get("name")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim()
+        .to_owned();
+    if name.is_empty() {
+        errors.add("name", "The name field is required.");
+    } else if name.len() > MAX_TEXT_LENGTH {
+        errors.add("name", "The name may not be longer than 255 characters.");
+    }
+
+    let email = normalize_email(input.get("email").and_then(Value::as_str).unwrap_or(""));
+    if email.is_empty() {
+        errors.add("email", "The email field is required.");
+    } else if !is_valid_email(&email) {
+        errors.add("email", "The email field must be a valid email address.");
+    } else if email.len() > MAX_TEXT_LENGTH {
+        errors.add("email", "The email may not be longer than 255 characters.");
+    }
+
+    let password = input
+        .get("password")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_owned();
+    if password.is_empty() {
+        errors.add("password", "The password field is required.");
+    } else if password.chars().count() < MIN_PASSWORD_LENGTH {
+        errors.add(
+            "password",
+            format!("The password must be at least {MIN_PASSWORD_LENGTH} characters."),
+        );
+    } else if password.len() > hash::MAX_PASSWORD_BYTES {
+        errors.add(
+            "password",
+            format!(
+                "The password may not be longer than {} bytes.",
+                hash::MAX_PASSWORD_BYTES
+            ),
+        );
+    }
+    if let Some(confirmation) = input.get("password_confirmation").and_then(Value::as_str)
+        && confirmation != password
+    {
+        errors.add(
+            "password_confirmation",
+            "The password confirmation does not match the password.",
+        );
+    }
+
+    if !errors.is_empty() {
+        return Ok(validation_error_response(
+            &request,
+            config,
+            "/register",
+            errors,
         ));
     }
-    let email = validate_email(&required_text(&input, "email")?)?;
-    let password = validate_new_password(&input)?;
 
     let password_hash = hash::make(&password)
         .await
         .map_err(|error| AuthError::Internal(error.to_string()).into_laravel())?;
-    let user = create_user(&name, &email, Some(&password_hash), None, "en", "UTC").await?;
+    let user = match create_user(&name, &email, Some(&password_hash), None, "en", "UTC").await {
+        Ok(user) => user,
+        Err(error) if error.status() == StatusCode::CONFLICT => {
+            if wants_pure_json(&request) {
+                return Err(AuthError::EmailAlreadyTaken.into_laravel());
+            }
+            return Ok(validation_error_response(
+                &request,
+                config,
+                "/register",
+                ValidationErrors::new().with("email", "This email address is already registered."),
+            ));
+        }
+        Err(error) => return Err(error),
+    };
 
     auth.login(&user).await?;
     session.regenerate()?;
@@ -201,7 +271,7 @@ pub async fn register(
         send_verification(&mail, config, &user).await;
     }
 
-    if request.wants_json() {
+    if wants_pure_json(&request) {
         return Ok(Json(json!({
             "authenticated": true,
             "userId": user.id.to_string(),
@@ -213,6 +283,11 @@ pub async fn register(
 
 /// `POST /login` — verify credentials and start a session, or a second-factor
 /// challenge when TOTP is enrolled.
+///
+/// Inertia browser submits get their errors flashed and a `303` back to the login
+/// page, still answering the same sentence for an unknown account and a wrong
+/// password so neither reveals whether the address is registered. Pure JSON
+/// callers keep the exact `401` / `429` contract.
 ///
 /// # Errors
 ///
@@ -239,7 +314,19 @@ pub async fn login(
     let remember = boolean(&input, "remember");
 
     if email.is_empty() || password.is_empty() {
-        return Err(AuthError::InvalidCredentials.into_laravel());
+        if wants_pure_json(&request) {
+            return Err(AuthError::InvalidCredentials.into_laravel());
+        }
+        let mut errors = ValidationErrors::new();
+        if email.is_empty() {
+            errors.add("email", "The email field is required.");
+        }
+        if password.is_empty() {
+            errors.add("password", "The password field is required.");
+        }
+        return Ok(validation_error_response(
+            &request, config, "/login", errors,
+        ));
     }
 
     // Counted per client address and address typed, so one noisy client cannot
@@ -247,7 +334,18 @@ pub async fn login(
     let key = format!("login:{}|{email}", request.ip());
     match rate_limit::attempt(&key, Limit::per_minute(config.login_rate_limit_per_min)).await {
         Ok(Ok(_)) => {}
-        Ok(Err(_)) => return Err(AuthError::RateLimited.into_laravel()),
+        Ok(Err(_)) if wants_pure_json(&request) => {
+            return Err(AuthError::RateLimited.into_laravel());
+        }
+        Ok(Err(_)) => {
+            return Ok(validation_error_response(
+                &request,
+                config,
+                "/login",
+                ValidationErrors::new()
+                    .with("email", "Too many login attempts. Please try again later."),
+            ));
+        }
         Err(error) => return Err(AuthError::Internal(error.to_string()).into_laravel()),
     }
 
@@ -263,7 +361,10 @@ pub async fn login(
             json!({ "email_hash": email_verification_hash(&email), "reason": "unknown_account" }),
         )
         .await;
-        return Err(AuthError::InvalidCredentials.into_laravel());
+        if wants_pure_json(&request) {
+            return Err(AuthError::InvalidCredentials.into_laravel());
+        }
+        return Ok(invalid_credentials_response(&request, config));
     };
     if !credentials_ok {
         emit_audit(
@@ -273,14 +374,17 @@ pub async fn login(
             json!({ "email_hash": email_verification_hash(&email), "reason": "wrong_password" }),
         )
         .await;
-        return Err(AuthError::InvalidCredentials.into_laravel());
+        if wants_pure_json(&request) {
+            return Err(AuthError::InvalidCredentials.into_laravel());
+        }
+        return Ok(invalid_credentials_response(&request, config));
     }
 
     if config.totp_mfa && user.has_confirmed_totp() {
         session.regenerate()?;
         session.put(MFA_PENDING_USER_KEY, user.id.to_string());
         session.put(MFA_PENDING_REMEMBER_KEY, remember);
-        if request.wants_json() {
+        if wants_pure_json(&request) {
             return Ok(Json(json!({ "mfaRequired": true })).into_response());
         }
         return Ok(redirect_auth(config, "/two-factor-challenge"));
@@ -296,7 +400,7 @@ pub async fn login(
     )
     .await;
 
-    if request.wants_json() {
+    if wants_pure_json(&request) {
         return Ok(Json(json!({
             "authenticated": true,
             "userId": user.id.to_string(),
@@ -332,6 +436,10 @@ pub async fn logout(
 /// `PUT /user/password` — change the password after re-checking the current one,
 /// then revoke every other session.
 ///
+/// Inertia browser submits get their errors flashed and a `303` back to the
+/// security settings page; pure JSON callers keep the exact `401` / `422`
+/// contract.
+///
 /// # Errors
 ///
 /// Returns `401` when the current password is wrong, `422` when the new password is
@@ -354,10 +462,11 @@ pub async fn update_password(
         .get("current_password")
         .and_then(Value::as_str)
         .unwrap_or("");
-    let stored = user
-        .auth_password()
-        .ok_or_else(|| AuthError::InvalidCredentials.into_laravel())?;
-    if !hash::check(current_password, stored).await {
+    let current_ok = match user.auth_password() {
+        Some(stored) => hash::check(current_password, stored).await,
+        None => false,
+    };
+    if !current_ok {
         emit_audit(
             Some(&audit),
             audit_actions::LOGIN_FAILED,
@@ -365,10 +474,57 @@ pub async fn update_password(
             json!({ "reason": "wrong_current_password" }),
         )
         .await;
-        return Err(AuthError::InvalidCredentials.into_laravel());
+        if wants_pure_json(&request) {
+            return Err(AuthError::InvalidCredentials.into_laravel());
+        }
+        return Ok(validation_error_response(
+            &request,
+            config,
+            "/settings/security",
+            ValidationErrors::new().with(
+                "current_password",
+                "The provided password does not match your current password.",
+            ),
+        ));
     }
 
-    let password = validate_new_password(&input)?;
+    let password = input
+        .get("password")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_owned();
+    let mut errors = ValidationErrors::new();
+    if password.chars().count() < MIN_PASSWORD_LENGTH {
+        errors.add(
+            "password",
+            format!("The password must be at least {MIN_PASSWORD_LENGTH} characters."),
+        );
+    } else if password.len() > hash::MAX_PASSWORD_BYTES {
+        errors.add(
+            "password",
+            format!(
+                "The password may not be longer than {} bytes.",
+                hash::MAX_PASSWORD_BYTES
+            ),
+        );
+    }
+    if let Some(confirmation) = input.get("password_confirmation").and_then(Value::as_str)
+        && confirmation != password
+    {
+        errors.add(
+            "password_confirmation",
+            "The password confirmation does not match the password.",
+        );
+    }
+    if !errors.is_empty() {
+        return Ok(validation_error_response(
+            &request,
+            config,
+            "/settings/security",
+            errors,
+        ));
+    }
+
     let password_hash = hash::make(&password)
         .await
         .map_err(|error| AuthError::Internal(error.to_string()).into_laravel())?;
@@ -407,10 +563,10 @@ pub async fn update_password(
     )
     .await;
 
-    if request.wants_json() {
+    if wants_pure_json(&request) {
         return Ok(Json(json!({ "updated": true, "revokedSessions": revoked })).into_response());
     }
-    Ok(redirect_home(config))
+    Ok(redirect_auth(config, "/settings/security"))
 }
 
 /// `POST /email/verification-notification` — send (or resend) the verification
@@ -481,6 +637,10 @@ pub async fn verify_email(
 /// `POST /forgot-password` — always answer with [`GENERIC_RESET_MESSAGE`], and
 /// send a link only when the address belongs to an account.
 ///
+/// Pure JSON callers get the generic `200` body whichever address they submit.
+/// Inertia browser submits get the same sentence flashed and a `303` back to the
+/// request page; only rate limiting and a malformed address flash a field error.
+///
 /// # Errors
 ///
 /// Returns `403` when password reset is disabled, and a crypto or database error
@@ -501,21 +661,67 @@ pub async fn request_password_reset(
     let ip_key = format!("password_reset:ip:{}", request.ip());
     match rate_limit::attempt(&ip_key, limit).await {
         Ok(Ok(_)) => {}
-        Ok(Err(_)) => return Err(AuthError::RateLimited.into_laravel()),
+        Ok(Err(_)) if wants_pure_json(&request) => {
+            return Err(AuthError::RateLimited.into_laravel());
+        }
+        Ok(Err(_)) => {
+            return Ok(validation_error_response(
+                &request,
+                config,
+                "/forgot-password",
+                ValidationErrors::new().with(
+                    "email",
+                    "Too many password reset requests. Please try again later.",
+                ),
+            ));
+        }
         Err(error) => return Err(AuthError::Internal(error.to_string()).into_laravel()),
     }
     if !email.is_empty() {
         let email_key = format!("password_reset:email:{email}");
         match rate_limit::attempt(&email_key, limit).await {
             Ok(Ok(_)) => {}
-            Ok(Err(_)) => return Err(AuthError::RateLimited.into_laravel()),
+            Ok(Err(_)) if wants_pure_json(&request) => {
+                return Err(AuthError::RateLimited.into_laravel());
+            }
+            Ok(Err(_)) => {
+                return Ok(validation_error_response(
+                    &request,
+                    config,
+                    "/forgot-password",
+                    ValidationErrors::new().with(
+                        "email",
+                        "Too many password reset requests. Please try again later.",
+                    ),
+                ));
+            }
             Err(error) => return Err(AuthError::Internal(error.to_string()).into_laravel()),
         }
     }
-    let response =
-        || Ok(Json(json!({ "message": GENERIC_RESET_MESSAGE, "sent": true })).into_response());
+    let response = || -> laravel::Result<Response> {
+        if !wants_pure_json(&request) {
+            if let Ok(session) = request.session() {
+                session.flash("status", GENERIC_RESET_MESSAGE);
+            }
+            return Ok(redirect_auth(config, "/forgot-password"));
+        }
+        Ok(Json(json!({ "message": GENERIC_RESET_MESSAGE, "sent": true })).into_response())
+    };
 
     if !is_valid_email(&email) {
+        if !wants_pure_json(&request) {
+            let message = if email.is_empty() {
+                "The email field is required."
+            } else {
+                "The email field must be a valid email address."
+            };
+            return Ok(validation_error_response(
+                &request,
+                config,
+                "/forgot-password",
+                ValidationErrors::new().with("email", message),
+            ));
+        }
         return response();
     }
 
@@ -613,11 +819,63 @@ pub async fn reset_password(
         .unwrap_or("")
         .trim()
         .to_owned();
-    let password = validate_new_password(&input)?;
 
-    if email.is_empty() || token.is_empty() {
-        return Err(invalid_reset_token());
-    }
+    // Pure JSON callers keep the exact `422` / `400` contract: the new password is
+    // validated first, then a blank address or token is an unspendable token.
+    // Inertia browser submits get every field error flashed and a `303` back.
+    let password = if wants_pure_json(&request) {
+        let password = validate_new_password(&input)?;
+        if email.is_empty() || token.is_empty() {
+            return Err(invalid_reset_token());
+        }
+        password
+    } else {
+        let mut errors = ValidationErrors::new();
+        if email.is_empty() {
+            errors.add("email", "The email field is required.");
+        } else if !is_valid_email(&email) {
+            errors.add("email", "The email field must be a valid email address.");
+        }
+        if token.is_empty() {
+            errors.add("token", "The token field is required.");
+        }
+        let password = input
+            .get("password")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_owned();
+        if password.chars().count() < MIN_PASSWORD_LENGTH {
+            errors.add(
+                "password",
+                format!("The password must be at least {MIN_PASSWORD_LENGTH} characters."),
+            );
+        } else if password.len() > hash::MAX_PASSWORD_BYTES {
+            errors.add(
+                "password",
+                format!(
+                    "The password may not be longer than {} bytes.",
+                    hash::MAX_PASSWORD_BYTES
+                ),
+            );
+        }
+        if let Some(confirmation) = input.get("password_confirmation").and_then(Value::as_str)
+            && confirmation != password
+        {
+            errors.add(
+                "password_confirmation",
+                "The password confirmation does not match the password.",
+            );
+        }
+        if !errors.is_empty() {
+            return Ok(validation_error_response(
+                &request,
+                config,
+                "/reset-password",
+                errors,
+            ));
+        }
+        password
+    };
 
     let keys = all_keys()?;
     let password_hash = hash::make(&password)
@@ -662,7 +920,15 @@ pub async fn reset_password(
     .map_err(|error| AuthError::Database(error.to_string()).into_laravel())?;
 
     let Some((user_id, revoked)) = outcome else {
-        return Err(invalid_reset_token());
+        if wants_pure_json(&request) {
+            return Err(invalid_reset_token());
+        }
+        return Ok(validation_error_response(
+            &request,
+            config,
+            "/reset-password",
+            ValidationErrors::new().with("token", GENERIC_INVALID_RESET_MESSAGE),
+        ));
     };
     emit_audit(
         Some(&audit),
@@ -672,7 +938,7 @@ pub async fn reset_password(
     )
     .await;
 
-    if request.wants_json() {
+    if wants_pure_json(&request) {
         return Ok(Json(json!({ "reset": true })).into_response());
     }
     Ok(redirect_auth(config, "/login"))
@@ -695,17 +961,14 @@ fn redirect_auth(config: &AuthConfig, path: &str) -> Response {
     .into_response()
 }
 
-/// A required, trimmed text field.
-fn required_text(input: &Map<String, Value>, field: &str) -> Result<String, laravel::Error> {
-    let value = input
-        .get(field)
-        .and_then(Value::as_str)
-        .unwrap_or("")
-        .trim();
-    if value.is_empty() {
-        return Err(validation(format!("The {field} field is required.")));
-    }
-    Ok(value.to_owned())
+/// The one sentence a failed login answers with, whatever the reason.
+fn invalid_credentials_response(request: &Request, config: &AuthConfig) -> Response {
+    validation_error_response(
+        request,
+        config,
+        "/login",
+        ValidationErrors::new().with("email", "These credentials do not match our records."),
+    )
 }
 
 /// A checkbox or boolean field, read as Laravel's `$request->boolean()` reads it.
@@ -724,20 +987,6 @@ fn boolean(input: &Map<String, Value>, field: &str) -> bool {
 /// A `422` validation error carrying a client-safe sentence.
 fn validation(message: impl Into<String>) -> laravel::Error {
     AuthError::Validation(message.into()).into_laravel()
-}
-
-/// Normalize and sanity-check an e-mail address, returning the normalized form.
-fn validate_email(email: &str) -> Result<String, laravel::Error> {
-    let email = normalize_email(email);
-    if !is_valid_email(&email) {
-        return Err(validation("The email field must be a valid email address."));
-    }
-    if email.len() > MAX_TEXT_LENGTH {
-        return Err(validation(
-            "The email may not be longer than 255 characters.",
-        ));
-    }
-    Ok(email)
 }
 
 /// A pragmatic address check: one `@`, a non-empty local part, and a dotted
@@ -1067,7 +1316,7 @@ mod tests {
     #[test]
     fn email_validation_accepts_and_rejects_the_expected_shapes() {
         assert!(is_valid_email("user@example.com"));
-        assert!(validate_email(" User@Example.COM ").is_ok());
+        assert!(is_valid_email(&normalize_email(" User@Example.COM ")));
         assert!(!is_valid_email("user"));
         assert!(!is_valid_email("user@"));
         assert!(!is_valid_email("@example.com"));

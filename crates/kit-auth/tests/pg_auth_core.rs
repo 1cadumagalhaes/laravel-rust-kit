@@ -604,6 +604,506 @@ async fn update_password_keeps_caller_session_revokes_others_and_rotates_credent
 }
 
 #[tokio::test]
+async fn register_reports_field_errors_to_inertia_and_keeps_the_json_contract() {
+    let env = TestEnv::new().await;
+
+    // Inertia browser submit: every field error at once, `303` back to /register.
+    let invalid = env
+        .app
+        .post("/register")
+        .header("x-inertia", "true")
+        .json(json!({
+            "name": "   ",
+            "email": "not-an-email",
+            "password": "short",
+            "password_confirmation": "different value",
+        }))
+        .await;
+    invalid.assert_status(StatusCode::SEE_OTHER);
+    assert_eq!(invalid.header("location"), Some("/register"));
+
+    let page = env
+        .app
+        .get("/register")
+        .header("x-inertia", "true")
+        .with_cookies_from(&invalid)
+        .await;
+    page.assert_ok();
+    let props = page.json();
+    let errors = &props["props"]["errors"];
+    for field in ["name", "email", "password", "password_confirmation"] {
+        assert!(
+            errors[field]
+                .as_str()
+                .is_some_and(|message| !message.is_empty()),
+            "expected a `{field}` error, got: {props}"
+        );
+    }
+    assert_eq!(
+        db_i64(&env, "SELECT COUNT(*)::BIGINT FROM users").await,
+        0,
+        "a failed Inertia registration creates no user"
+    );
+
+    register_user(&env, "Ada Lovelace", "ada@example.test", PASSWORD).await;
+
+    // Duplicate address over Inertia: `303` with the email error flashed.
+    let duplicate = env
+        .app
+        .post("/register")
+        .header("x-inertia", "true")
+        .json(json!({
+            "name": "Ada Two",
+            "email": "ADA@example.test",
+            "password": PASSWORD,
+            "password_confirmation": PASSWORD,
+        }))
+        .await;
+    duplicate.assert_status(StatusCode::SEE_OTHER);
+    assert_eq!(duplicate.header("location"), Some("/register"));
+
+    let duplicate_page = env
+        .app
+        .get("/register")
+        .header("x-inertia", "true")
+        .with_cookies_from(&duplicate)
+        .await;
+    duplicate_page.assert_ok();
+    assert!(
+        duplicate_page.json()["props"]["errors"]["email"]
+            .as_str()
+            .is_some_and(|message| message.contains("already registered")),
+        "expected the duplicate email error, got: {}",
+        duplicate_page.json()
+    );
+    assert_eq!(
+        db_i64(&env, "SELECT COUNT(*)::BIGINT FROM users").await,
+        1,
+        "the duplicate registration creates no second user"
+    );
+
+    // Pure JSON callers keep `409` for the duplicate address...
+    let json_duplicate = env
+        .app
+        .post("/register")
+        .header("accept", "application/json")
+        .json(json!({
+            "name": "Ada Two",
+            "email": "ada@example.test",
+            "password": PASSWORD,
+            "password_confirmation": PASSWORD,
+        }))
+        .await;
+    json_duplicate.assert_status(StatusCode::CONFLICT);
+    assert!(json_duplicate.json()["message"].is_string());
+
+    // ...and `422` with a `message` and per-field `errors` for an invalid payload.
+    let json_invalid = env
+        .app
+        .post("/register")
+        .header("accept", "application/json")
+        .json(json!({
+            "name": "   ",
+            "email": "not-an-email",
+            "password": "short",
+            "password_confirmation": "different value",
+        }))
+        .await;
+    json_invalid.assert_status(StatusCode::UNPROCESSABLE_ENTITY);
+    let body = json_invalid.json();
+    assert!(
+        body["message"].is_string(),
+        "a message accompanies the errors: {body}"
+    );
+    for field in ["name", "email", "password", "password_confirmation"] {
+        assert!(
+            body["errors"][field].is_array(),
+            "expected an array of `{field}` errors, got: {body}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn login_reports_errors_to_inertia_and_keeps_the_json_contract() {
+    let env = TestEnv::with_config(valid_config().with_login_rate_limit_per_min(2)).await;
+    register_user(&env, "Ada Lovelace", "ada@example.test", PASSWORD).await;
+    register_user(&env, "Grace Hopper", "grace@example.test", PASSWORD).await;
+
+    // Empty field set: `303` back to /login, one error per missing field.
+    let empty = env
+        .app
+        .post("/login")
+        .header("x-inertia", "true")
+        .json(json!({ "email": "", "password": "" }))
+        .await;
+    empty.assert_status(StatusCode::SEE_OTHER);
+    assert_eq!(empty.header("location"), Some("/login"));
+    let empty_page = env
+        .app
+        .get("/login")
+        .header("x-inertia", "true")
+        .with_cookies_from(&empty)
+        .await;
+    empty_page.assert_ok();
+    assert!(empty_page.json()["props"]["errors"]["email"].is_string());
+    assert!(empty_page.json()["props"]["errors"]["password"].is_string());
+
+    // Wrong password over Inertia: the generic sentence, never the password.
+    let wrong = env
+        .app
+        .post("/login")
+        .header("x-inertia", "true")
+        .json(json!({ "email": "ada@example.test", "password": "wrong password value" }))
+        .await;
+    wrong.assert_status(StatusCode::SEE_OTHER);
+    assert_eq!(wrong.header("location"), Some("/login"));
+    let wrong_page = env
+        .app
+        .get("/login")
+        .header("x-inertia", "true")
+        .with_cookies_from(&wrong)
+        .await;
+    wrong_page.assert_ok();
+    let wrong_message = wrong_page.json()["props"]["errors"]["email"]
+        .as_str()
+        .expect("an email error")
+        .to_owned();
+    assert!(!wrong_message.contains("wrong password value"));
+
+    // Unknown account over Inertia: the same sentence, so neither enumerates.
+    let unknown = env
+        .app
+        .post("/login")
+        .header("x-inertia", "true")
+        .json(json!({ "email": "nobody@example.test", "password": PASSWORD }))
+        .await;
+    unknown.assert_status(StatusCode::SEE_OTHER);
+    let unknown_page = env
+        .app
+        .get("/login")
+        .header("x-inertia", "true")
+        .with_cookies_from(&unknown)
+        .await;
+    unknown_page.assert_ok();
+    assert_eq!(
+        unknown_page.json()["props"]["errors"]["email"],
+        json!(wrong_message.clone()),
+        "an unknown account answers exactly like a wrong password"
+    );
+    assert!(env.audit.has_action("auth.login_failed"));
+
+    // Third Inertia attempt inside the window trips the rate limit.
+    env.app
+        .post("/login")
+        .header("x-inertia", "true")
+        .json(json!({ "email": "ada@example.test", "password": "wrong password value" }))
+        .await
+        .assert_status(StatusCode::SEE_OTHER);
+    let limited = env
+        .app
+        .post("/login")
+        .header("x-inertia", "true")
+        .json(json!({ "email": "ada@example.test", "password": PASSWORD }))
+        .await;
+    limited.assert_status(StatusCode::SEE_OTHER);
+    assert_eq!(limited.header("location"), Some("/login"));
+    let limited_page = env
+        .app
+        .get("/login")
+        .header("x-inertia", "true")
+        .with_cookies_from(&limited)
+        .await;
+    limited_page.assert_ok();
+    assert!(
+        limited_page.json()["props"]["errors"]["email"]
+            .as_str()
+            .is_some_and(|message| message.contains("Too many login attempts")),
+        "expected the rate-limit error, got: {}",
+        limited_page.json()
+    );
+
+    // Pure JSON: an empty field set and a wrong password keep `401`...
+    let json_empty = env
+        .app
+        .post("/login")
+        .header("accept", "application/json")
+        .json(json!({ "email": "", "password": "" }))
+        .await;
+    json_empty.assert_status(StatusCode::UNAUTHORIZED);
+    let json_wrong = env
+        .app
+        .post("/login")
+        .header("accept", "application/json")
+        .json(json!({ "email": "grace@example.test", "password": "wrong password value" }))
+        .await;
+    json_wrong.assert_status(StatusCode::UNAUTHORIZED);
+    let json_unknown = env
+        .app
+        .post("/login")
+        .header("accept", "application/json")
+        .json(json!({ "email": "nobody-else@example.test", "password": PASSWORD }))
+        .await;
+    json_unknown.assert_status(StatusCode::UNAUTHORIZED);
+    assert_eq!(
+        json_wrong.text(),
+        json_unknown.text(),
+        "the JSON bodies stay byte-identical"
+    );
+
+    // ...and the exhausted window keeps `429`.
+    let json_limited = env
+        .app
+        .post("/login")
+        .header("accept", "application/json")
+        .json(json!({ "email": "ada@example.test", "password": PASSWORD }))
+        .await;
+    json_limited.assert_status(StatusCode::TOO_MANY_REQUESTS);
+}
+
+#[tokio::test]
+async fn update_password_reports_errors_to_inertia_and_keeps_the_json_contract() {
+    let env = TestEnv::new().await;
+    register_user(&env, "Ada Lovelace", "ada@example.test", PASSWORD).await;
+    let login = env
+        .app
+        .post("/login")
+        .json(json!({ "email": "ada@example.test", "password": PASSWORD }))
+        .await;
+    login.assert_ok();
+
+    // Wrong current password over Inertia: `303` back to the security settings.
+    let wrong = env
+        .app
+        .put("/user/password")
+        .header("x-inertia", "true")
+        .with_cookies_from(&login)
+        .json(json!({
+            "current_password": "not the current password",
+            "password": "a brand new password",
+            "password_confirmation": "a brand new password",
+        }))
+        .await;
+    wrong.assert_status(StatusCode::SEE_OTHER);
+    assert_eq!(wrong.header("location"), Some("/settings/security"));
+    let wrong_page = env
+        .app
+        .get("/settings/security")
+        .header("x-inertia", "true")
+        .with_cookies_from(&wrong)
+        .await;
+    wrong_page.assert_ok();
+    assert!(
+        wrong_page.json()["props"]["errors"]["current_password"]
+            .as_str()
+            .is_some_and(|message| message.contains("does not match")),
+        "expected a current_password error, got: {}",
+        wrong_page.json()
+    );
+
+    // Short and mismatched new password over Inertia: both field errors.
+    let invalid = env
+        .app
+        .put("/user/password")
+        .header("x-inertia", "true")
+        .with_cookies_from(&wrong_page)
+        .json(json!({
+            "current_password": PASSWORD,
+            "password": "short",
+            "password_confirmation": "a different value",
+        }))
+        .await;
+    invalid.assert_status(StatusCode::SEE_OTHER);
+    assert_eq!(invalid.header("location"), Some("/settings/security"));
+    let invalid_page = env
+        .app
+        .get("/settings/security")
+        .header("x-inertia", "true")
+        .with_cookies_from(&invalid)
+        .await;
+    invalid_page.assert_ok();
+    assert!(invalid_page.json()["props"]["errors"]["password"].is_string());
+    assert!(invalid_page.json()["props"]["errors"]["password_confirmation"].is_string());
+
+    // Pure JSON keeps `401` for the wrong current password...
+    let json_wrong = env
+        .app
+        .put("/user/password")
+        .header("accept", "application/json")
+        .with_cookies_from(&invalid_page)
+        .json(json!({
+            "current_password": "not the current password",
+            "password": "a brand new password",
+        }))
+        .await;
+    json_wrong.assert_status(StatusCode::UNAUTHORIZED);
+
+    // ...and `422` with field errors for an invalid new password.
+    let json_invalid = env
+        .app
+        .put("/user/password")
+        .header("accept", "application/json")
+        .with_cookies_from(&invalid_page)
+        .json(json!({ "current_password": PASSWORD, "password": "short" }))
+        .await;
+    json_invalid.assert_status(StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(json_invalid.json()["errors"]["password"].is_array());
+}
+
+#[tokio::test]
+async fn forgot_password_reports_errors_to_inertia_and_keeps_the_json_contract() {
+    let env = TestEnv::with_config(valid_config().with_login_rate_limit_per_min(50)).await;
+    register_user(&env, "Ada Lovelace", "ada@example.test", PASSWORD).await;
+
+    // Inertia: an empty and a malformed address both redirect back to the form.
+    for email in ["", "not-an-email"] {
+        let invalid = env
+            .app
+            .post("/forgot-password")
+            .header("x-inertia", "true")
+            .json(json!({ "email": email }))
+            .await;
+        invalid.assert_status(StatusCode::SEE_OTHER);
+        assert_eq!(invalid.header("location"), Some("/forgot-password"));
+    }
+
+    // Inertia: a known and an unknown address answer identically.
+    let known = env
+        .app
+        .post("/forgot-password")
+        .header("x-inertia", "true")
+        .json(json!({ "email": "ada@example.test" }))
+        .await;
+    let unknown = env
+        .app
+        .post("/forgot-password")
+        .header("x-inertia", "true")
+        .json(json!({ "email": "nobody@example.test" }))
+        .await;
+    known.assert_status(StatusCode::SEE_OTHER);
+    unknown.assert_status(StatusCode::SEE_OTHER);
+    assert_eq!(known.header("location"), Some("/forgot-password"));
+    assert_eq!(known.status(), unknown.status());
+    assert_eq!(known.header("location"), unknown.header("location"));
+    assert_eq!(
+        db_i64(&env, "SELECT COUNT(*)::BIGINT FROM password_reset_tokens").await,
+        1,
+        "only the known address gets a reset token"
+    );
+
+    // Pure JSON keeps the generic `200` body for both addresses.
+    let json_known = env
+        .app
+        .post("/forgot-password")
+        .header("accept", "application/json")
+        .json(json!({ "email": "ada@example.test" }))
+        .await;
+    json_known.assert_ok();
+    assert_eq!(json_known.json()["message"], json!(GENERIC_RESET_MESSAGE));
+    assert_eq!(json_known.json()["sent"], json!(true));
+    let json_unknown = env
+        .app
+        .post("/forgot-password")
+        .header("accept", "application/json")
+        .json(json!({ "email": "nobody-else@example.test" }))
+        .await;
+    json_unknown.assert_ok();
+    assert_eq!(json_unknown.text(), json_known.text());
+}
+
+#[tokio::test]
+async fn reset_password_reports_errors_to_inertia_and_keeps_the_json_contract() {
+    let env = TestEnv::with_config(valid_config().with_login_rate_limit_per_min(50)).await;
+    register_user(&env, "Ada Lovelace", "ada@example.test", PASSWORD).await;
+
+    // Inertia: an invalid payload redirects back with `303`.
+    let invalid = env
+        .app
+        .post("/reset-password")
+        .header("x-inertia", "true")
+        .json(json!({
+            "email": "not-an-email",
+            "token": "",
+            "password": "short",
+            "password_confirmation": "a different value",
+        }))
+        .await;
+    invalid.assert_status(StatusCode::SEE_OTHER);
+    assert_eq!(invalid.header("location"), Some("/reset-password"));
+
+    // Inertia: a well-formed but unspendable token redirects back too.
+    let unspendable = env
+        .app
+        .post("/reset-password")
+        .header("x-inertia", "true")
+        .json(json!({
+            "email": "ada@example.test",
+            "token": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+            "password": "a brand new password",
+            "password_confirmation": "a brand new password",
+        }))
+        .await;
+    unspendable.assert_status(StatusCode::SEE_OTHER);
+    assert_eq!(unspendable.header("location"), Some("/reset-password"));
+
+    // Pure JSON keeps `422` for an invalid password and `400` for the token.
+    let json_invalid = env
+        .app
+        .post("/reset-password")
+        .header("accept", "application/json")
+        .json(json!({
+            "email": "ada@example.test",
+            "token": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+            "password": "short",
+            "password_confirmation": "short",
+        }))
+        .await;
+    json_invalid.assert_status(StatusCode::UNPROCESSABLE_ENTITY);
+    let json_unspendable = env
+        .app
+        .post("/reset-password")
+        .header("accept", "application/json")
+        .json(json!({
+            "email": "ada@example.test",
+            "token": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+            "password": "a brand new password",
+            "password_confirmation": "a brand new password",
+        }))
+        .await;
+    json_unspendable.assert_status(StatusCode::BAD_REQUEST);
+    assert_eq!(
+        json_unspendable.json()["message"],
+        json!(GENERIC_INVALID_RESET_MESSAGE)
+    );
+
+    // Inertia: a real token still resets and redirects to the login page.
+    env.app
+        .post("/forgot-password")
+        .json(json!({ "email": "ada@example.test" }))
+        .await
+        .assert_ok();
+    let reset_url = env.mail.last_reset().reset_url.clone();
+    let token = query_param(&reset_url, "token").expect("the reset link carries a token");
+    let reset = env
+        .app
+        .post("/reset-password")
+        .header("x-inertia", "true")
+        .json(json!({
+            "email": "ada@example.test",
+            "token": token,
+            "password": "a brand new password",
+            "password_confirmation": "a brand new password",
+        }))
+        .await;
+    reset.assert_status(StatusCode::SEE_OTHER);
+    assert_eq!(reset.header("location"), Some("/login"));
+    env.app
+        .post("/login")
+        .json(json!({ "email": "ada@example.test", "password": "a brand new password" }))
+        .await
+        .assert_ok();
+}
+
+#[tokio::test]
 async fn email_verification_is_skipped_when_the_feature_is_off() {
     let config = config_without("email_verification");
     let env = TestEnv::with_options(TestOptions {
