@@ -45,7 +45,8 @@ pub use dto::{
     AdminBillingPageProps, AdminDashboardPageProps, AdminFailedJobDto, AdminFlagsPageProps,
     AdminJobDto, AdminJobsPageProps, AdminPaymentDto, AdminSubscriptionDto, AdminUserDetailDto,
     AdminUserDetailPageProps, AdminUserDto, AdminUsersPageProps, AuditEventDto, AuditFilter,
-    AuditFilterDto, BillingFilter, JobsFilter, PaginationMeta, PaginationParams, UsersFilter,
+    AuditFilterDto, BillingFilter, FlagEvaluationDto, JobsFilter, PaginationMeta, PaginationParams,
+    UsersFilter,
 };
 pub use error::AdminError;
 pub use exports::{ADMIN_OWNED_TYPE_FILES, ADMIN_TYPE_FILES, export_admin_types};

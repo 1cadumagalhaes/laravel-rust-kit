@@ -640,7 +640,7 @@ async fn test_01_standalone_database_serves_graceful_empty_states() {
 // Test 2: anonymous requests are unauthenticated
 // ---------------------------------------------------------------------------
 
-const ALL_ROUTES: [(&str, &str); 19] = [
+const ALL_ROUTES: [(&str, &str); 20] = [
     ("GET", "/admin"),
     ("GET", "/admin/users"),
     ("GET", "/admin/users/{user}"),
@@ -649,6 +649,7 @@ const ALL_ROUTES: [(&str, &str); 19] = [
     ("GET", "/admin/billing"),
     ("POST", "/admin/billing/audit-note"),
     ("GET", "/admin/flags"),
+    ("POST", "/admin/flags/evaluate"),
     ("POST", "/admin/flags"),
     ("PUT", "/admin/flags/{flag}"),
     ("DELETE", "/admin/flags/{flag}"),
@@ -675,6 +676,8 @@ fn valid_body(method: &str, path: &str) -> Value {
     }
     if path.ends_with("/platform-admin") {
         json!({ "isPlatformAdmin": false })
+    } else if path.ends_with("/flags/evaluate") {
+        json!({ "flagKey": "kit.admin.probe" })
     } else if path.ends_with("/audit-note") {
         json!({
             "accountId": account_id(ACCOUNT_ONE).to_string(),
@@ -2566,6 +2569,285 @@ async fn test_24_secrets_are_scrubbed_end_to_end() {
         assert!(!serialized.contains("tok.123"), "{serialized}");
         assert!(serialized.contains("[redacted]"), "{serialized}");
         assert!(serialized.contains("[redacted-pem]"), "{serialized}");
+    })
+    .await;
+}
+
+// ---------------------------------------------------------------------------
+// Test 25: flag evaluation matches the flags service and fails closed
+// ---------------------------------------------------------------------------
+
+/// POST `body` to `path` as a platform administrator holding every permission.
+async fn post_admin(app: &Application, path: &str, body: Value) -> laravel::testing::TestResponse {
+    app.post(path)
+        .header("x-test-user-id", admin_header())
+        .header("x-test-platform-admin", "true")
+        .header("x-test-permissions", all_permissions_header())
+        .json(body)
+        .await
+}
+
+#[tokio::test]
+async fn test_25_flag_evaluation_matches_the_flags_service() {
+    let app = full_app();
+    ensure_full_ready(&app).await;
+
+    app.scope(async || {
+        let evaluate_path = "/admin/flags/evaluate";
+        let flag_key = format!("admin.eval.{}", Uuid::now_v7().simple());
+        let account = account_id(ACCOUNT_ONE);
+        let admin_user = user_id(ADMIN_SEED);
+        let regular_user = user_id(REGULAR_SEED);
+
+        // a. Non-admin actors and partial platform admins are refused.
+        let regular = app
+            .post(evaluate_path)
+            .header("x-test-user-id", regular_user.to_string())
+            .header("x-test-permissions", all_permissions_header())
+            .json(json!({ "flagKey": flag_key }))
+            .await;
+        assert_eq!(regular.status(), StatusCode::FORBIDDEN);
+
+        let partial = app
+            .post(evaluate_path)
+            .header("x-test-user-id", admin_header())
+            .header("x-test-platform-admin", "true")
+            .header("x-test-permissions", PERM_USERS_READ)
+            .json(json!({ "flagKey": flag_key }))
+            .await;
+        assert_eq!(
+            partial.status(),
+            StatusCode::FORBIDDEN,
+            "a platform admin without admin.flags.read is refused"
+        );
+
+        // b. Authorization runs before the body is validated: a body the
+        // handler would reject with `400` still answers `401`/`403`.
+        let anonymous = app
+            .post(evaluate_path)
+            .json(json!({ "flagKey": flag_key, "accountId": "not-a-uuid" }))
+            .await;
+        assert_eq!(anonymous.status(), StatusCode::UNAUTHORIZED);
+
+        let unauthorized_body = app
+            .post(evaluate_path)
+            .header("x-test-user-id", regular_user.to_string())
+            .header("x-test-permissions", all_permissions_header())
+            .json(json!({ "flagKey": flag_key, "accountId": "not-a-uuid" }))
+            .await;
+        assert_eq!(
+            unauthorized_body.status(),
+            StatusCode::FORBIDDEN,
+            "a non-admin caller sees the authz failure, not a validation error"
+        );
+
+        // c. Identifier parsing.
+        for (body, expected) in [
+            (
+                json!({ "flagKey": flag_key, "accountId": "not-a-uuid" }),
+                "invalid accountId",
+            ),
+            (
+                json!({ "flagKey": flag_key, "userId": "not-a-uuid" }),
+                "invalid userId",
+            ),
+            (
+                json!({ "flagKey": flag_key, "accountId": 7 }),
+                "accountId must be a valid UUID",
+            ),
+            (
+                json!({ "flagKey": flag_key, "userId": 7 }),
+                "userId must be a valid UUID",
+            ),
+        ] {
+            let response = post_admin(&app, evaluate_path, body).await;
+            assert_eq!(response.status(), StatusCode::BAD_REQUEST, "{expected}");
+            assert_eq!(response.json()["error"], json!(expected));
+        }
+
+        let missing_key = post_admin(&app, evaluate_path, json!({})).await;
+        assert_eq!(missing_key.status(), StatusCode::BAD_REQUEST);
+        assert_eq!(missing_key.json()["error"], json!("flagKey is required"));
+
+        // d. A missing flag fails closed.
+        let absent = post_admin(
+            &app,
+            evaluate_path,
+            json!({ "flagKey": "kit.admin.absent.flag" }),
+        )
+        .await;
+        absent.assert_ok();
+        let body = absent.json();
+        assert_eq!(body["flagKey"], json!("kit.admin.absent.flag"));
+        assert_eq!(body["enabled"], json!(false));
+        assert_eq!(body["reason"], json!("flag_not_found"));
+        assert_eq!(body["rolloutPercentage"], json!(0));
+        assert!(body["bucket"].is_null());
+        assert!(body["matchedRuleScope"].is_null());
+
+        // e. Baseline rollout.
+        let created = post_admin(
+            &app,
+            "/admin/flags",
+            json!({
+                "flagKey": flag_key,
+                "name": "Eval flag",
+                "enabled": true,
+                "rolloutPercentage": 50
+            }),
+        )
+        .await;
+        created.assert_ok();
+
+        let flags = kit_flags::FlagsService::new();
+        let baseline = post_admin(
+            &app,
+            evaluate_path,
+            json!({
+                "flagKey": flag_key,
+                "accountId": account.to_string(),
+                "userId": regular_user.to_string()
+            }),
+        )
+        .await;
+        baseline.assert_ok();
+        let body = baseline.json();
+        assert_eq!(body["flagKey"], json!(flag_key));
+        assert_eq!(body["rolloutPercentage"], json!(50));
+        assert!(body["matchedRuleScope"].is_null());
+        let bucket = u32::try_from(body["bucket"].as_u64().expect("bucket")).expect("u32 bucket");
+        assert!(bucket < 10_000, "bucket {bucket} is inside 0..10_000");
+        let expected = flags
+            .evaluate_for_context(&flag_key, Some(regular_user), Some(account))
+            .await
+            .expect("flags evaluation");
+        assert_eq!(body["enabled"], json!(expected), "baseline parity");
+        assert_eq!(
+            body["reason"],
+            json!(if expected {
+                "baseline_rollout_match"
+            } else {
+                "baseline_rollout_miss"
+            })
+        );
+
+        let repeated = post_admin(
+            &app,
+            evaluate_path,
+            json!({
+                "flagKey": flag_key,
+                "accountId": account.to_string(),
+                "userId": regular_user.to_string()
+            }),
+        )
+        .await;
+        assert_eq!(repeated.json()["bucket"], json!(bucket), "bucket is stable");
+
+        // f. Account override rule.
+        let account_rule = post_admin(
+            &app,
+            &format!("/admin/flags/{flag_key}/rules"),
+            json!({
+                "scopeType": "account",
+                "scopeId": account.to_string(),
+                "enabled": true,
+                "rolloutPercentage": 100
+            }),
+        )
+        .await;
+        account_rule.assert_ok();
+
+        let account_eval = post_admin(
+            &app,
+            evaluate_path,
+            json!({
+                "flagKey": flag_key,
+                "accountId": account.to_string(),
+                "userId": regular_user.to_string()
+            }),
+        )
+        .await;
+        account_eval.assert_ok();
+        let body = account_eval.json();
+        assert_eq!(body["matchedRuleScope"], json!("account"));
+        assert_eq!(body["reason"], json!("rule_rollout_match"));
+        assert_eq!(body["rolloutPercentage"], json!(100));
+        assert_eq!(body["enabled"], json!(true));
+        let expected = flags
+            .evaluate_for_context(&flag_key, Some(regular_user), Some(account))
+            .await
+            .expect("flags evaluation");
+        assert_eq!(body["enabled"], json!(expected), "account rule parity");
+
+        // g. User override rule wins over the account rule.
+        let user_rule = post_admin(
+            &app,
+            &format!("/admin/flags/{flag_key}/rules"),
+            json!({
+                "scopeType": "user",
+                "scopeId": admin_user.to_string(),
+                "enabled": true
+            }),
+        )
+        .await;
+        user_rule.assert_ok();
+
+        let user_eval = post_admin(
+            &app,
+            evaluate_path,
+            json!({
+                "flagKey": flag_key,
+                "accountId": account.to_string(),
+                "userId": admin_user.to_string()
+            }),
+        )
+        .await;
+        user_eval.assert_ok();
+        let body = user_eval.json();
+        assert_eq!(body["matchedRuleScope"], json!("user"));
+        assert_eq!(body["reason"], json!("rule_enabled"));
+        assert_eq!(body["rolloutPercentage"], json!(100));
+        assert_eq!(body["enabled"], json!(true));
+        let expected = flags
+            .evaluate_for_context(&flag_key, Some(admin_user), Some(account))
+            .await
+            .expect("flags evaluation");
+        assert_eq!(body["enabled"], json!(expected), "user rule parity");
+
+        // h. Omitted identifiers fall back to the actor's active account and
+        // user id, which is exactly the explicit subject above.
+        let defaults = app
+            .post(evaluate_path)
+            .header("x-test-user-id", admin_header())
+            .header("x-test-platform-admin", "true")
+            .header("x-test-permissions", all_permissions_header())
+            .header("x-test-account-id", account.to_string())
+            .header("x-test-role", "owner")
+            .json(json!({ "flagKey": flag_key }))
+            .await;
+        defaults.assert_ok();
+        assert_eq!(defaults.json(), user_eval.json());
+
+        let blank = app
+            .post(evaluate_path)
+            .header("x-test-user-id", admin_header())
+            .header("x-test-platform-admin", "true")
+            .header("x-test-permissions", all_permissions_header())
+            .header("x-test-account-id", account.to_string())
+            .header("x-test-role", "owner")
+            .json(json!({ "flagKey": flag_key, "accountId": "  ", "userId": null }))
+            .await;
+        blank.assert_ok();
+        assert_eq!(blank.json(), user_eval.json());
+
+        // i. Cleanup.
+        let deleted = app
+            .delete(format!("/admin/flags/{flag_key}"))
+            .header("x-test-user-id", admin_header())
+            .header("x-test-platform-admin", "true")
+            .header("x-test-permissions", all_permissions_header())
+            .await;
+        deleted.assert_ok();
     })
     .await;
 }
