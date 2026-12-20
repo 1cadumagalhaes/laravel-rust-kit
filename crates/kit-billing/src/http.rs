@@ -259,11 +259,31 @@ async fn create_portal_session(
         Err(response) => return response,
     };
 
-    let (provider, environment, portal_req) =
-        match parse_portal_request(&input, tenant.account_id, config.default_environment) {
+    let (provider, environment, requested_customer_id, return_url) =
+        match parse_portal_request(&input, config.default_environment) {
             Ok(parsed) => parsed,
             Err(message) => return error_json(StatusCode::BAD_REQUEST, message),
         };
+
+    let provider_customer_id = match requested_customer_id {
+        Some(customer_id) => customer_id,
+        None => match lookup_provider_customer_id(tenant.account_id, provider, environment).await {
+            Ok(Some(customer_id)) => customer_id,
+            Ok(None) => return error_json(StatusCode::NOT_FOUND, "billing customer not found"),
+            Err(_) => {
+                return error_json(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "internal billing error",
+                );
+            }
+        },
+    };
+
+    let portal_req = PortalRequest {
+        account_id: tenant.account_id,
+        provider_customer_id,
+        return_url,
+    };
 
     match service
         .create_portal_session(provider, environment, portal_req)
@@ -513,31 +533,43 @@ fn parse_cancel_request(
     ))
 }
 
+async fn lookup_provider_customer_id(
+    account_id: kit_core::tenancy::AccountId,
+    provider: BillingProviderId,
+    environment: BillingEnvironment,
+) -> laravel::Result<Option<String>> {
+    let account_uuid = account_id.as_uuid();
+    let provider_slug = provider.as_str().to_owned();
+    let env_slug = environment.as_str().to_owned();
+    kit_core::tenancy::with_tenant_tx(account_id, async move |tx| {
+        let customer_id = laravel::db::query!(
+            tx,
+            "SELECT provider_customer_id FROM billing_customers
+             WHERE account_id = {account_uuid}
+               AND provider = {provider_slug}
+               AND environment = {env_slug}
+             LIMIT 1"
+        )
+        .scalar::<String>()
+        .await?;
+        Ok(customer_id.filter(|id| !id.starts_with("pending_customer:")))
+    })
+    .await
+}
+
 fn parse_portal_request(
     input: &Map<String, Value>,
-    account_id: kit_core::tenancy::AccountId,
     default_env: BillingEnvironment,
-) -> Result<(BillingProviderId, BillingEnvironment, PortalRequest), &'static str> {
+) -> Result<(BillingProviderId, BillingEnvironment, Option<String>, String), &'static str> {
     let provider = required_enum::<BillingProviderId>(input, &["provider"], "invalid provider")?;
     let environment =
         optional_enum::<BillingEnvironment>(input, &["environment"], "invalid environment")?
             .unwrap_or(default_env);
-    let provider_customer_id = required_non_empty(
-        input,
-        &["provider_customer_id", "providerCustomerId"],
-        "missing provider_customer_id",
-    )?;
+    let provider_customer_id =
+        optional_non_empty(input, &["provider_customer_id", "providerCustomerId"]);
     let return_url = required_http_url(input, &["return_url", "returnUrl"], "invalid return_url")?;
 
-    Ok((
-        provider,
-        environment,
-        PortalRequest {
-            account_id,
-            provider_customer_id,
-            return_url,
-        },
-    ))
+    Ok((provider, environment, provider_customer_id, return_url))
 }
 
 fn parse_amount(input: &Map<String, Value>) -> Result<Money, &'static str> {
@@ -963,10 +995,23 @@ mod tests {
             "return_url": "https://app.example.test/billing"
         }))
         .unwrap();
-        let (p_prov, p_env, p_req) =
-            parse_portal_request(&portal_map, account_id, BillingEnvironment::Sandbox).unwrap();
+        let (p_prov, p_env, p_customer, p_return) =
+            parse_portal_request(&portal_map, BillingEnvironment::Sandbox).unwrap();
         assert_eq!(p_prov, BillingProviderId::Stripe);
         assert_eq!(p_env, BillingEnvironment::Sandbox);
-        assert_eq!(p_req.provider_customer_id, "cus_123");
+        assert_eq!(p_customer.as_deref(), Some("cus_123"));
+        assert_eq!(p_return, "https://app.example.test/billing");
+
+        let portal_omitted_map: Map<String, Value> = serde_json::from_value(json!({
+            "provider": "stripe",
+            "returnUrl": "https://app.example.test/billing"
+        }))
+        .unwrap();
+        let (p_prov, p_env, p_customer, p_return) =
+            parse_portal_request(&portal_omitted_map, BillingEnvironment::Sandbox).unwrap();
+        assert_eq!(p_prov, BillingProviderId::Stripe);
+        assert_eq!(p_env, BillingEnvironment::Sandbox);
+        assert_eq!(p_customer, None);
+        assert_eq!(p_return, "https://app.example.test/billing");
     }
 }
