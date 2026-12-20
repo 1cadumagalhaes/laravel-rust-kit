@@ -28,6 +28,7 @@ sha2 = { workspace = true }
 hex = { workspace = true }
 
 [dev-dependencies]
+kit-storage = { workspace = true }
 tokio = { workspace = true }
 tempfile = { workspace = true }
 futures-util = { workspace = true }
