@@ -3,12 +3,16 @@ use std::fs::{self, File, OpenOptions, TryLockError};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::Serialize;
+use serde_json::json;
 use sha2::{Digest, Sha256};
 use toml_edit::{DocumentMut, InlineTable, Item, Table, TableLike, Value};
 
 use crate::errors::KitError;
+
+pub use crate::errors::ManagedFileConflict;
 use crate::manifest::{MANIFEST_SCHEMA_VERSION, Manifest, validate_app_slug, validate_relative_path};
 use crate::registry::{ModuleSpec, available_module_ids, find_module, scaffold_template};
 use crate::{REACT_SHELL_FILES, SVELTE_SHELL_FILES, VUE_SHELL_FILES};
@@ -1938,10 +1942,13 @@ pub fn new_app(target_dir: &Path, opts: &NewOptions) -> Result<NewPlan, KitError
 /// yet present in the worktree.
 ///
 /// Callers must pass a `template_files` slice that matches `opts.frontend`, as
-/// [`new_app`] does with [`embedded_templates_for_frontend`]. A mismatched slice
-/// is not rejected here because tests pass synthetic minimal slices; the
-/// frontend only decides which pages, generated types, and overlay files the
-/// plan adds on top of whatever the slice provides.
+/// [`new_app`] does with [`embedded_templates_for_frontend`], which performs
+/// the base/overlay template merging. A mismatched slice is not rejected here
+/// because tests pass synthetic minimal slices. Inside `new_with_templates`,
+/// `opts.frontend` controls module-page extension filtering,
+/// `Dockerfile`/`package*.json` patching, and manifest stamping, while
+/// generated TypeScript DTO filtering depends on the selected
+/// `installed_modules`.
 ///
 /// # Errors
 ///
@@ -2185,6 +2192,11 @@ pub fn new_with_templates(
         POLICIES_REGISTERED_RS.to_owned(),
         sha256_hex(policies_registered.as_bytes()),
     );
+    for (rel, bytes) in &staged {
+        if rel.starts_with("resources/js/types/generated/") && rel.ends_with(".ts") {
+            managed_files.insert(rel.clone(), sha256_hex(bytes));
+        }
+    }
 
     let manifest = Manifest {
         schema_version: MANIFEST_SCHEMA_VERSION,
@@ -2572,7 +2584,6 @@ fn prepare_add(
         .scaffold_files
         .insert(module_id.to_owned(), scaffolds.clone());
 
-    let new_manifest_json = new_manifest.render_json()?;
     let dep_spec = resolve_module_dep_from_cargo(&cargo_doc, spec)?;
     let mut new_cargo = add_cargo_dependency(&cargo_raw, spec.crate_name, &dep_spec)?;
     for (provider_crate, crate_rel_path) in &provider_crates {
@@ -2598,6 +2609,19 @@ fn prepare_add(
         });
     }
     creates.sort_by(|a, b| a.rel.cmp(&b.rel));
+
+    for create in &creates {
+        if create
+            .rel
+            .starts_with("resources/js/types/generated/")
+            && create.rel.ends_with(".ts")
+        {
+            new_manifest
+                .managed_files
+                .insert(create.rel.clone(), sha256_hex(&create.bytes));
+        }
+    }
+    let new_manifest_json = new_manifest.render_json()?;
 
     let updates = vec![
         FileUpdate {
@@ -2805,6 +2829,10 @@ fn add_cargo_dependency(raw: &str, crate_name: &str, dep: &DepSpec) -> Result<St
 }
 
 /// Apply all writes transactionally: on any failure, undo in reverse order.
+///
+/// New files (including upgrade backups) are created first so a backup is
+/// always on disk before any conflicting managed file is overwritten; then
+/// non-manifest updates are written; `MANIFEST_JSON` is updated last.
 fn apply_changes(
     app_dir: &Path,
     creates: &[FileCreate],
@@ -2815,16 +2843,6 @@ fn apply_changes(
     let mut applied_updates: Vec<(PathBuf, Vec<u8>)> = Vec::new();
 
     let outcome: Result<(), KitError> = (|| {
-        // Non-manifest updates first, manifest last.
-        for update in updates.iter().filter(|u| u.rel != MANIFEST_JSON) {
-            let target = app_dir.join(&update.rel);
-            write_atomic(&target, &update.new).map_err(|err| KitError::Io {
-                path: update.rel.clone(),
-                message: err.to_string(),
-            })?;
-            applied_updates.push((target, update.old.clone()));
-        }
-
         for create in creates {
             let target = app_dir.join(&create.rel);
             ensure_parent_dirs(app_dir, &target, &mut created_dirs).map_err(|err| {
@@ -2848,6 +2866,16 @@ fn apply_changes(
             created_files.push(target);
         }
 
+        // Non-manifest updates after creates, manifest last.
+        for update in updates.iter().filter(|u| u.rel != MANIFEST_JSON) {
+            let target = app_dir.join(&update.rel);
+            write_atomic(&target, &update.new).map_err(|err| KitError::Io {
+                path: update.rel.clone(),
+                message: err.to_string(),
+            })?;
+            applied_updates.push((target, update.old.clone()));
+        }
+
         for update in updates.iter().filter(|u| u.rel == MANIFEST_JSON) {
             let target = app_dir.join(&update.rel);
             write_atomic(&target, &update.new).map_err(|err| KitError::Io {
@@ -2861,11 +2889,11 @@ fn apply_changes(
     })();
 
     if let Err(err) = outcome {
-        for path in created_files.iter().rev() {
-            let _ = fs::remove_file(path);
-        }
         for (path, old_bytes) in applied_updates.iter().rev() {
             let _ = write_atomic(path, old_bytes);
+        }
+        for path in created_files.iter().rev() {
+            let _ = fs::remove_file(path);
         }
         for dir in created_dirs.iter().rev() {
             let _ = fs::remove_dir(dir);
@@ -2995,4 +3023,1024 @@ fn ensure_parent_dirs(
         }
     }
     Ok(())
+}
+
+struct TempExportDir {
+    path: PathBuf,
+}
+
+impl TempExportDir {
+    fn new() -> Result<Self, KitError> {
+        let base = std::env::temp_dir();
+        loop {
+            let seq = TMP_COUNTER.fetch_add(1, Ordering::Relaxed);
+            let path = base.join(format!("kit-cli-types-{}-{seq}", std::process::id()));
+            match fs::create_dir(&path) {
+                Ok(()) => return Ok(Self { path }),
+                Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => {}
+                Err(err) => {
+                    return Err(KitError::Io {
+                        path: path.display().to_string(),
+                        message: err.to_string(),
+                    });
+                }
+            }
+        }
+    }
+}
+
+impl Drop for TempExportDir {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.path);
+    }
+}
+
+fn render_generated_types(
+    installed_modules: &[String],
+) -> Result<BTreeMap<String, Vec<u8>>, KitError> {
+    let dir = TempExportDir::new()?;
+    kit_core::export_core_types(&dir.path).map_err(|err| KitError::ExportError {
+        message: err.to_string(),
+    })?;
+    let sorted_modules: BTreeSet<&str> =
+        installed_modules.iter().map(String::as_str).collect();
+    for module_id in sorted_modules {
+        match module_id {
+            "auth" => {
+                kit_auth::export_auth_types(&dir.path).map_err(|err| KitError::ExportError {
+                    message: err.to_string(),
+                })?;
+            }
+            "tenancy" => {
+                kit_tenancy::export_tenancy_types(&dir.path).map_err(|err| {
+                    KitError::ExportError {
+                        message: err.to_string(),
+                    }
+                })?;
+            }
+            "billing" => {
+                kit_billing::export_billing_types(&dir.path).map_err(|err| {
+                    KitError::ExportError {
+                        message: err.to_string(),
+                    }
+                })?;
+            }
+            "storage" => {
+                kit_storage::export_storage_types(&dir.path).map_err(|err| {
+                    KitError::ExportError {
+                        message: err.to_string(),
+                    }
+                })?;
+            }
+            "privacy" => {
+                kit_privacy::export_privacy_types(&dir.path).map_err(|err| {
+                    KitError::ExportError {
+                        message: err.to_string(),
+                    }
+                })?;
+            }
+            "notifications" => {
+                kit_notifications::export_notifications_types(&dir.path).map_err(|err| {
+                    KitError::ExportError {
+                        message: err.to_string(),
+                    }
+                })?;
+            }
+            "oauth" => {
+                kit_oauth::export_oauth_types(&dir.path).map_err(|err| KitError::ExportError {
+                    message: err.to_string(),
+                })?;
+            }
+            "api" => {
+                kit_api::export_api_types(&dir.path).map_err(|err| KitError::ExportError {
+                    message: err.to_string(),
+                })?;
+            }
+            "flags" => {
+                kit_flags::export_flags_types(&dir.path).map_err(|err| KitError::ExportError {
+                    message: err.to_string(),
+                })?;
+            }
+            "admin" => {
+                kit_admin::export_admin_types(&dir.path).map_err(|err| KitError::ExportError {
+                    message: err.to_string(),
+                })?;
+            }
+            _ => {}
+        }
+    }
+
+    let mut entries: Vec<fs::DirEntry> = fs::read_dir(&dir.path)
+        .map_err(|err| KitError::Io {
+            path: dir.path.display().to_string(),
+            message: err.to_string(),
+        })?
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|err| KitError::Io {
+            path: dir.path.display().to_string(),
+            message: err.to_string(),
+        })?;
+    entries.sort_by_key(fs::DirEntry::file_name);
+
+    let mut files = BTreeMap::new();
+    for entry in entries {
+        let entry_path = entry.path();
+        let file_type = entry.file_type().map_err(|err| KitError::Io {
+            path: entry_path.display().to_string(),
+            message: err.to_string(),
+        })?;
+        let file_name = entry.file_name();
+        let Some(name) = file_name.to_str() else {
+            return Err(KitError::ExportError {
+                message: "exported a non-UTF-8 generated TypeScript filename".to_owned(),
+            });
+        };
+        if !file_type.is_file() || !name.ends_with(".ts") {
+            return Err(KitError::ExportError {
+                message: format!("unexpected non-`.ts` export entry `{name}`"),
+            });
+        }
+        let bytes = fs::read(&entry_path).map_err(|err| KitError::Io {
+            path: entry_path.display().to_string(),
+            message: err.to_string(),
+        })?;
+        files.insert(
+            format!("resources/js/types/generated/{name}"),
+            bytes,
+        );
+    }
+    Ok(files)
+}
+
+fn validate_billing_providers(
+    providers: &[String],
+    modules_set: &BTreeSet<String>,
+) -> Result<Vec<String>, KitError> {
+    let mut seen = BTreeSet::new();
+    for provider in providers {
+        if !matches!(
+            provider.as_str(),
+            "stripe" | "abacate_pay" | "polar" | "woovi"
+        ) {
+            return Err(KitError::InvalidManifest {
+                message: format!(
+                    "invalid billing provider `{provider}` in manifest.billingProviders"
+                ),
+            });
+        }
+        if !seen.insert(provider.clone()) {
+            return Err(KitError::InvalidManifest {
+                message: format!(
+                    "duplicate billing provider `{provider}` in manifest.billingProviders"
+                ),
+            });
+        }
+    }
+    if !seen.is_empty() && !modules_set.contains("billing") {
+        return Err(KitError::InvalidManifest {
+            message: "manifest.billingProviders is non-empty but the `billing` module is not installed"
+                .to_owned(),
+        });
+    }
+    Ok(seen.into_iter().collect())
+}
+
+fn validate_manifest_modules_and_billing(
+    manifest: &Manifest,
+    check_dep_closure: bool,
+) -> Result<(Vec<String>, Vec<String>), KitError> {
+    let mut modules_set = BTreeSet::new();
+    for module_id in &manifest.installed_modules {
+        if find_module(module_id).is_none() {
+            return Err(KitError::UnknownModule {
+                module: module_id.clone(),
+                available: available_module_ids(),
+            });
+        }
+        modules_set.insert(module_id.clone());
+    }
+    if check_dep_closure {
+        validate_selected_dependencies(&modules_set)?;
+    }
+    let billing_providers = validate_billing_providers(&manifest.billing_providers, &modules_set)?;
+    Ok((modules_set.into_iter().collect(), billing_providers))
+}
+
+fn expected_user_scaffolds(
+    installed_modules: &[String],
+    frontend: &str,
+    account_mode: &str,
+) -> Result<Vec<(String, String)>, KitError> {
+    let overlay = frontend_overlay_files(frontend)?;
+    let mut out = Vec::new();
+    for module_id in installed_modules {
+        let spec = find_module(module_id).ok_or_else(|| KitError::UnknownModule {
+            module: module_id.clone(),
+            available: available_module_ids(),
+        })?;
+        for rel in spec.scaffolds {
+            out.push((module_id.clone(), (*rel).to_owned()));
+        }
+        for (rel, _) in overlay {
+            let rel_str = *rel;
+            let skip_personal_only_orgs = module_id == "tenancy"
+                && account_mode == "personal_only"
+                && rel_str.starts_with("resources/js/pages/Organizations/");
+            if !skip_personal_only_orgs && is_module_page(rel_str, module_id, frontend) {
+                out.push((module_id.clone(), rel_str.to_owned()));
+            }
+        }
+        if let Some((_, barrel)) = module_type_files(module_id) {
+            let barrel_rel = format!("resources/js/types/{barrel}");
+            if overlay
+                .iter()
+                .any(|(rel, _)| *rel == barrel_rel.as_str())
+            {
+                out.push((module_id.clone(), barrel_rel));
+            }
+        }
+    }
+    out.sort();
+    out.dedup();
+    Ok(out)
+}
+
+fn utc_timestamp_compact() -> String {
+    let seconds = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |duration| duration.as_secs());
+    let days = i64::try_from(seconds / 86_400).unwrap_or(i64::MAX);
+    let secs_of_day = seconds % 86_400;
+    let hour = secs_of_day / 3_600;
+    let minute = (secs_of_day % 3_600) / 60;
+    let second = secs_of_day % 60;
+
+    // Howard Hinnant's civil_from_days: days since 1970-01-01 -> Y/M/D.
+    let z = days + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
+    let year_base = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let day = doy - (153 * mp + 2) / 5 + 1;
+    let month = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = if month <= 2 { year_base + 1 } else { year_base };
+    format!("{year:04}{month:02}{day:02}T{hour:02}{minute:02}{second:02}Z")
+}
+
+fn sanitize_version_for_backup(version: &str) -> String {
+    let mut sanitized = String::with_capacity(version.len());
+    for ch in version.chars() {
+        if ch.is_ascii_alphanumeric() || matches!(ch, '.' | '-' | '_') {
+            sanitized.push(ch);
+        } else {
+            sanitized.push('-');
+        }
+    }
+    let trimmed = sanitized.trim_start_matches(['.', '-', '_']);
+    if trimmed.is_empty() {
+        "unknown".to_owned()
+    } else {
+        trimmed.to_owned()
+    }
+}
+
+fn choose_backup_root(app_dir: &Path, prev_version: &str) -> Result<String, KitError> {
+    let base = format!(
+        ".kit/backups/{}-v{}",
+        utc_timestamp_compact(),
+        sanitize_version_for_backup(prev_version)
+    );
+    let mut suffix = 0u64;
+    loop {
+        let candidate = if suffix == 0 {
+            base.clone()
+        } else {
+            format!("{base}-{suffix}")
+        };
+        validate_relative_path(&candidate, "backupRoot")?;
+        if !app_dir.join(&candidate).exists() {
+            return Ok(candidate);
+        }
+        suffix += 1;
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct UpgradeOptions {
+    pub dry_run: bool,
+    pub overwrite_conflicts: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BackupEntry {
+    pub original: String,
+    pub backup: String,
+    pub sha256: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ScaffoldNotice {
+    pub module: String,
+    pub path: String,
+    pub status: String,
+    pub message: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpgradePlan {
+    pub ok: bool,
+    pub dry_run: bool,
+    pub applied: bool,
+    pub up_to_date: bool,
+    pub overwrite_conflicts: bool,
+    pub previous_kit_version: String,
+    pub target_kit_version: String,
+    pub frontend: String,
+    pub installed_modules: Vec<String>,
+    pub files_to_create: Vec<String>,
+    pub files_to_update: Vec<String>,
+    pub files_unchanged: Vec<String>,
+    pub conflicts: Vec<ManagedFileConflict>,
+    pub backups: Vec<BackupEntry>,
+    pub scaffold_notices: Vec<ScaffoldNotice>,
+}
+
+/// Upgrade kit-managed files and generated TypeScript DTOs for a generated
+/// application without touching user-owned code.
+///
+/// # Errors
+///
+/// Returns [`KitError::LockContended`] when `.kit/.lock` is held,
+/// [`KitError::MissingManagedFile`] when the registration files are not
+/// tracked, [`KitError::UpgradeConflict`] when managed files conflict and
+/// `overwrite_conflicts` is false, or manifest/export/I/O errors.
+pub fn upgrade(app_dir: &Path, opts: &UpgradeOptions) -> Result<UpgradePlan, KitError> {
+    let _lock = if !opts.dry_run && app_dir.join(".kit").is_dir() {
+        Some(acquire_exclusive_lock(app_dir)?)
+    } else {
+        None
+    };
+
+    let (manifest_raw, manifest) = load_manifest(app_dir)?;
+    let (installed_modules, billing_providers) =
+        validate_manifest_modules_and_billing(&manifest, true)?;
+    for required in [MODULES_REGISTERED_RS, POLICIES_REGISTERED_RS] {
+        if !manifest.managed_files.contains_key(required) {
+            return Err(KitError::MissingManagedFile {
+                path: required.to_owned(),
+            });
+        }
+    }
+
+    let modules_registered =
+        render_modules_registered(&installed_modules, &billing_providers, &manifest.mail_driver)?;
+    let policies_registered = render_policies_registered(&installed_modules)?;
+    let mut desired_managed = render_generated_types(&installed_modules)?;
+    desired_managed.insert(
+        MODULES_REGISTERED_RS.to_owned(),
+        modules_registered.into_bytes(),
+    );
+    desired_managed.insert(
+        POLICIES_REGISTERED_RS.to_owned(),
+        policies_registered.into_bytes(),
+    );
+
+    let mut conflicts: Vec<ManagedFileConflict> = Vec::new();
+    let mut conflict_backups: BTreeMap<String, (Vec<u8>, String)> = BTreeMap::new();
+    let mut managed_creates: Vec<FileCreate> = Vec::new();
+    let mut managed_updates: Vec<FileUpdate> = Vec::new();
+    let mut files_to_create: Vec<String> = Vec::new();
+    let mut files_to_update: Vec<String> = Vec::new();
+    let mut files_unchanged: Vec<String> = Vec::new();
+
+    for (rel, new_bytes) in &desired_managed {
+        match fs::read(app_dir.join(rel)) {
+            Ok(disk_bytes) => {
+                let actual_sha = sha256_hex(&disk_bytes);
+                match manifest.managed_files.get(rel) {
+                    Some(expected_sha) if actual_sha.eq_ignore_ascii_case(expected_sha) => {
+                        if disk_bytes == *new_bytes {
+                            files_unchanged.push(rel.clone());
+                        } else {
+                            files_to_update.push(rel.clone());
+                            managed_updates.push(FileUpdate {
+                                rel: rel.clone(),
+                                old: disk_bytes,
+                                new: new_bytes.clone(),
+                            });
+                        }
+                    }
+                    Some(expected_sha) => {
+                        conflicts.push(ManagedFileConflict {
+                            path: rel.clone(),
+                            expected: expected_sha.clone(),
+                            actual: actual_sha.clone(),
+                            reason: "modified".to_owned(),
+                        });
+                        conflict_backups.insert(rel.clone(), (disk_bytes.clone(), actual_sha));
+                        files_to_update.push(rel.clone());
+                        managed_updates.push(FileUpdate {
+                            rel: rel.clone(),
+                            old: disk_bytes,
+                            new: new_bytes.clone(),
+                        });
+                    }
+                    None => {
+                        if disk_bytes == *new_bytes {
+                            files_unchanged.push(rel.clone());
+                        } else {
+                            conflicts.push(ManagedFileConflict {
+                                path: rel.clone(),
+                                expected: "untracked".to_owned(),
+                                actual: actual_sha.clone(),
+                                reason: "untracked".to_owned(),
+                            });
+                            conflict_backups.insert(rel.clone(), (disk_bytes.clone(), actual_sha));
+                            files_to_update.push(rel.clone());
+                            managed_updates.push(FileUpdate {
+                                rel: rel.clone(),
+                                old: disk_bytes,
+                                new: new_bytes.clone(),
+                            });
+                        }
+                    }
+                }
+            }
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+                if let Some(expected_sha) = manifest.managed_files.get(rel) {
+                    conflicts.push(ManagedFileConflict {
+                        path: rel.clone(),
+                        expected: expected_sha.clone(),
+                        actual: "missing".to_owned(),
+                        reason: "missing".to_owned(),
+                    });
+                }
+                files_to_create.push(rel.clone());
+                managed_creates.push(FileCreate {
+                    rel: rel.clone(),
+                    bytes: new_bytes.clone(),
+                });
+            }
+            Err(err) => {
+                return Err(KitError::Io {
+                    path: rel.clone(),
+                    message: err.to_string(),
+                });
+            }
+        }
+    }
+
+    for (rel, expected_sha) in &manifest.managed_files {
+        if desired_managed.contains_key(rel) {
+            continue;
+        }
+        match fs::read(app_dir.join(rel)) {
+            Ok(disk_bytes) => {
+                let actual_sha = sha256_hex(&disk_bytes);
+                if !actual_sha.eq_ignore_ascii_case(expected_sha) {
+                    conflicts.push(ManagedFileConflict {
+                        path: rel.clone(),
+                        expected: expected_sha.clone(),
+                        actual: actual_sha,
+                        reason: "modified".to_owned(),
+                    });
+                }
+            }
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+                conflicts.push(ManagedFileConflict {
+                    path: rel.clone(),
+                    expected: expected_sha.clone(),
+                    actual: "missing".to_owned(),
+                    reason: "missing".to_owned(),
+                });
+            }
+            Err(err) => {
+                return Err(KitError::Io {
+                    path: rel.clone(),
+                    message: err.to_string(),
+                });
+            }
+        }
+    }
+
+    conflicts.sort_by(|a, b| a.path.cmp(&b.path));
+    if !conflicts.is_empty() && !opts.overwrite_conflicts {
+        return Err(KitError::UpgradeConflict { conflicts });
+    }
+
+    let mut backup_creates: Vec<FileCreate> = Vec::new();
+    let mut backups: Vec<BackupEntry> = Vec::new();
+    if !conflicts.is_empty() && opts.overwrite_conflicts {
+        let backup_root = choose_backup_root(app_dir, &manifest.kit_version)?;
+        for (rel, (disk_bytes, actual_sha)) in &conflict_backups {
+            let backup_rel = format!("{backup_root}/{rel}");
+            validate_relative_path(&backup_rel, "backupFile")?;
+            backup_creates.push(FileCreate {
+                rel: backup_rel.clone(),
+                bytes: disk_bytes.clone(),
+            });
+            backups.push(BackupEntry {
+                original: rel.clone(),
+                backup: backup_rel,
+                sha256: actual_sha.clone(),
+            });
+        }
+    }
+    backups.sort_by(|a, b| a.original.cmp(&b.original));
+
+    let mut creates = backup_creates;
+    creates.extend(managed_creates);
+    creates.sort_by(|a, b| a.rel.cmp(&b.rel));
+    let mut updates = managed_updates;
+    updates.sort_by(|a, b| a.rel.cmp(&b.rel));
+
+    let mut scaffold_notices: Vec<ScaffoldNotice> = Vec::new();
+    for (module, path) in expected_user_scaffolds(
+        &installed_modules,
+        &manifest.frontend,
+        &manifest.account_mode,
+    )? {
+        if !app_dir.join(&path).is_file() {
+            scaffold_notices.push(ScaffoldNotice {
+                message: format!(
+                    "optional/user-owned scaffold `{path}` for module `{module}` is missing; upgrade did not recreate it"
+                ),
+                module,
+                path,
+                status: "missing".to_owned(),
+            });
+        }
+    }
+    scaffold_notices.sort_by(|a, b| {
+        (a.module.as_str(), a.path.as_str()).cmp(&(b.module.as_str(), b.path.as_str()))
+    });
+
+    let mut new_manifest = manifest.clone();
+    new_manifest.kit_version = KIT_VERSION.to_owned();
+    new_manifest.installed_modules = installed_modules.clone();
+    new_manifest.billing_providers = billing_providers;
+    for (rel, new_bytes) in &desired_managed {
+        new_manifest
+            .managed_files
+            .insert(rel.clone(), sha256_hex(new_bytes));
+    }
+    for files in new_manifest.scaffold_files.values_mut() {
+        files.sort();
+    }
+    let new_manifest_json = new_manifest.render_json()?;
+    if new_manifest_json.as_bytes() != manifest_raw.as_bytes() {
+        updates.push(FileUpdate {
+            rel: MANIFEST_JSON.to_owned(),
+            old: manifest_raw.into_bytes(),
+            new: new_manifest_json.into_bytes(),
+        });
+        files_to_update.push(MANIFEST_JSON.to_owned());
+    }
+
+    files_to_create.sort();
+    files_to_update.sort();
+    files_unchanged.sort();
+
+    let up_to_date = creates.is_empty() && updates.is_empty() && conflicts.is_empty();
+    let applied = !opts.dry_run && (!creates.is_empty() || !updates.is_empty());
+    if applied {
+        apply_changes(app_dir, &creates, &updates)?;
+    }
+
+    Ok(UpgradePlan {
+        ok: true,
+        dry_run: opts.dry_run,
+        applied,
+        up_to_date,
+        overwrite_conflicts: opts.overwrite_conflicts,
+        previous_kit_version: manifest.kit_version,
+        target_kit_version: KIT_VERSION.to_owned(),
+        frontend: manifest.frontend,
+        installed_modules,
+        files_to_create,
+        files_to_update,
+        files_unchanged,
+        conflicts,
+        backups,
+        scaffold_notices,
+    })
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum DoctorStatus {
+    Ok,
+    Warn,
+    Error,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DoctorCheck {
+    pub id: String,
+    pub status: DoctorStatus,
+    pub message: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub details: Option<serde_json::Value>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DoctorReport {
+    pub ok: bool,
+    pub healthy: bool,
+    pub app_dir: String,
+    pub kit_version: Option<String>,
+    pub cli_kit_version: String,
+    pub frontend: Option<String>,
+    pub installed_modules: Vec<String>,
+    pub error_count: usize,
+    pub warning_count: usize,
+    pub checks: Vec<DoctorCheck>,
+}
+
+fn doctor_skipped(id: &str, reason: &str) -> DoctorCheck {
+    DoctorCheck {
+        id: id.to_owned(),
+        status: DoctorStatus::Ok,
+        message: format!("skipped: {reason}"),
+        details: None,
+    }
+}
+
+/// Run read-only diagnostics on a generated application.
+///
+/// Never creates `.kit` or `.kit/.lock` and never modifies any file.
+#[must_use]
+pub fn doctor(app_dir: &Path) -> DoctorReport {
+    let mut checks: Vec<DoctorCheck> = Vec::new();
+    let mut kit_version: Option<String> = None;
+    let mut frontend: Option<String> = None;
+    let mut installed_modules: Vec<String> = Vec::new();
+    let mut billing_providers: Vec<String> = Vec::new();
+    let mut manifest_opt: Option<Manifest> = None;
+    let mut modules_known = false;
+    let mut billing_valid = false;
+
+    match load_manifest(app_dir) {
+        Ok((_raw, manifest)) => {
+            kit_version = Some(manifest.kit_version.clone());
+            frontend = Some(manifest.frontend.clone());
+            let mut sorted_modules = manifest.installed_modules.clone();
+            sorted_modules.sort();
+            sorted_modules.dedup();
+            installed_modules = sorted_modules;
+
+            modules_known = manifest
+                .installed_modules
+                .iter()
+                .all(|module_id| find_module(module_id).is_some());
+            if modules_known {
+                let modules_set: BTreeSet<String> =
+                    manifest.installed_modules.iter().cloned().collect();
+                billing_valid =
+                    validate_billing_providers(&manifest.billing_providers, &modules_set).is_ok();
+            }
+
+            match validate_manifest_modules_and_billing(&manifest, false) {
+                Ok((modules, providers)) => {
+                    installed_modules = modules;
+                    billing_providers = providers;
+                    checks.push(DoctorCheck {
+                        id: "manifest_valid".to_owned(),
+                        status: DoctorStatus::Ok,
+                        message: "manifest is valid".to_owned(),
+                        details: None,
+                    });
+                }
+                Err(err) => {
+                    checks.push(DoctorCheck {
+                        id: "manifest_valid".to_owned(),
+                        status: DoctorStatus::Error,
+                        message: err.to_string(),
+                        details: Some(json!({ "code": err.code() })),
+                    });
+                }
+            }
+            manifest_opt = Some(manifest);
+        }
+        Err(err) => {
+            checks.push(DoctorCheck {
+                id: "manifest_valid".to_owned(),
+                status: DoctorStatus::Error,
+                message: format!("manifest unavailable: {err}"),
+                details: Some(json!({ "code": err.code() })),
+            });
+        }
+    }
+
+    if let Some(manifest) = manifest_opt.as_ref().filter(|_| modules_known) {
+        let modules_set: BTreeSet<String> = manifest.installed_modules.iter().cloned().collect();
+        match validate_selected_dependencies(&modules_set) {
+            Ok(()) => checks.push(DoctorCheck {
+                id: "module_dependencies".to_owned(),
+                status: DoctorStatus::Ok,
+                message: "module dependencies are satisfied".to_owned(),
+                details: None,
+            }),
+            Err(err) => {
+                let details = match &err {
+                    KitError::MissingDependencies { module, missing } => {
+                        json!({ "module": module, "missing": missing })
+                    }
+                    _ => json!({ "code": err.code(), "message": err.to_string() }),
+                };
+                checks.push(DoctorCheck {
+                    id: "module_dependencies".to_owned(),
+                    status: DoctorStatus::Error,
+                    message: err.to_string(),
+                    details: Some(details),
+                });
+            }
+        }
+    } else {
+        checks.push(doctor_skipped(
+            "module_dependencies",
+            "manifest is missing or has unknown modules",
+        ));
+    }
+
+    if let Some(manifest) = manifest_opt
+        .as_ref()
+        .filter(|_| modules_known && billing_valid)
+    {
+        let mut issues: Vec<serde_json::Value> = Vec::new();
+        let mut unhealthy_paths: BTreeSet<String> = BTreeSet::new();
+
+        for required in [MODULES_REGISTERED_RS, POLICIES_REGISTERED_RS] {
+            if !manifest.managed_files.contains_key(required) {
+                issues.push(json!({ "path": required, "issue": "notListed" }));
+            }
+        }
+        for (rel_path, expected_sha) in &manifest.managed_files {
+            match fs::read(app_dir.join(rel_path)) {
+                Ok(bytes) => {
+                    let actual = sha256_hex(&bytes);
+                    if !actual.eq_ignore_ascii_case(expected_sha) {
+                        issues.push(json!({
+                            "path": rel_path,
+                            "issue": "modified",
+                            "expected": expected_sha,
+                            "actual": actual
+                        }));
+                        unhealthy_paths.insert(rel_path.clone());
+                    }
+                }
+                Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+                    issues.push(json!({
+                        "path": rel_path,
+                        "issue": "missing",
+                        "expected": expected_sha,
+                        "actual": "missing"
+                    }));
+                    unhealthy_paths.insert(rel_path.clone());
+                }
+                Err(err) => {
+                    issues.push(json!({
+                        "path": rel_path,
+                        "issue": "ioError",
+                        "message": err.to_string()
+                    }));
+                    unhealthy_paths.insert(rel_path.clone());
+                }
+            }
+        }
+
+        let live_registered = [
+            (
+                MODULES_REGISTERED_RS,
+                render_modules_registered(
+                    &installed_modules,
+                    &billing_providers,
+                    &manifest.mail_driver,
+                ),
+            ),
+            (
+                POLICIES_REGISTERED_RS,
+                render_policies_registered(&installed_modules),
+            ),
+        ];
+        for (rel_path, rendered) in live_registered {
+            match rendered {
+                Ok(rendered) => {
+                    if unhealthy_paths.contains(rel_path) {
+                        continue;
+                    }
+                    let rendered_bytes = rendered.as_bytes();
+                    match fs::read(app_dir.join(rel_path)) {
+                        Ok(disk_bytes) => {
+                            if disk_bytes != rendered_bytes {
+                                issues.push(json!({
+                                    "path": rel_path,
+                                    "issue": "outdated",
+                                    "expected": sha256_hex(rendered_bytes),
+                                    "actual": sha256_hex(&disk_bytes)
+                                }));
+                            }
+                        }
+                        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+                        Err(err) => {
+                            issues.push(json!({
+                                "path": rel_path,
+                                "issue": "ioError",
+                                "message": err.to_string()
+                            }));
+                        }
+                    }
+                }
+                Err(err) => issues.push(json!({
+                    "path": rel_path,
+                    "issue": "renderError",
+                    "message": err.to_string()
+                })),
+            }
+        }
+
+        if issues.is_empty() {
+            checks.push(DoctorCheck {
+                id: "managed_files_integrity".to_owned(),
+                status: DoctorStatus::Ok,
+                message: "managed files are intact".to_owned(),
+                details: None,
+            });
+        } else {
+            checks.push(DoctorCheck {
+                id: "managed_files_integrity".to_owned(),
+                status: DoctorStatus::Error,
+                message: format!("{} managed-file issue(s) detected", issues.len()),
+                details: Some(serde_json::Value::Array(issues)),
+            });
+        }
+    } else {
+        checks.push(doctor_skipped(
+            "managed_files_integrity",
+            "manifest is missing, has unknown modules, or has invalid billing providers",
+        ));
+    }
+
+    if let Some(manifest) = manifest_opt.as_ref().filter(|_| modules_known) {
+        match expected_user_scaffolds(
+            &installed_modules,
+            &manifest.frontend,
+            &manifest.account_mode,
+        ) {
+            Ok(scaffolds) => {
+                let missing: Vec<serde_json::Value> = scaffolds
+                    .iter()
+                    .filter(|(_, path)| !app_dir.join(path).is_file())
+                    .map(|(module, path)| json!({ "module": module, "path": path }))
+                    .collect();
+                if missing.is_empty() {
+                    checks.push(DoctorCheck {
+                        id: "scaffolds_present".to_owned(),
+                        status: DoctorStatus::Ok,
+                        message: "user-owned scaffolds are present".to_owned(),
+                        details: None,
+                    });
+                } else {
+                    checks.push(DoctorCheck {
+                        id: "scaffolds_present".to_owned(),
+                        status: DoctorStatus::Error,
+                        message: format!("{} user-owned scaffold(s) missing", missing.len()),
+                        details: Some(serde_json::Value::Array(missing)),
+                    });
+                }
+            }
+            Err(err) => checks.push(DoctorCheck {
+                id: "scaffolds_present".to_owned(),
+                status: DoctorStatus::Error,
+                message: err.to_string(),
+                details: None,
+            }),
+        }
+    } else {
+        checks.push(doctor_skipped(
+            "scaffolds_present",
+            "manifest is missing or has unknown modules",
+        ));
+    }
+
+    if manifest_opt.as_ref().is_some_and(|_| modules_known) {
+        let manifest = manifest_opt.as_ref().expect("checked above");
+        match render_generated_types(&installed_modules) {
+            Ok(generated) => {
+                let mut issues: Vec<serde_json::Value> = Vec::new();
+                for (rel, live_bytes) in &generated {
+                    let live_sha = sha256_hex(live_bytes);
+                    match fs::read(app_dir.join(rel)) {
+                        Ok(disk_bytes) => {
+                            if disk_bytes != *live_bytes {
+                                issues.push(json!({
+                                    "path": rel,
+                                    "issue": "drifted",
+                                    "expected": live_sha,
+                                    "actual": sha256_hex(&disk_bytes)
+                                }));
+                            }
+                        }
+                        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+                            issues.push(json!({ "path": rel, "issue": "missing" }));
+                        }
+                        Err(err) => {
+                            issues.push(json!({
+                                "path": rel,
+                                "issue": "ioError",
+                                "message": err.to_string()
+                            }));
+                        }
+                    }
+                    match manifest.managed_files.get(rel) {
+                        Some(tracked_sha) => {
+                            if !tracked_sha.eq_ignore_ascii_case(&live_sha) {
+                                issues.push(json!({
+                                    "path": rel,
+                                    "issue": "manifestDrifted",
+                                    "expected": live_sha,
+                                    "actual": tracked_sha
+                                }));
+                            }
+                        }
+                        None => {
+                            issues.push(json!({ "path": rel, "issue": "untracked" }));
+                        }
+                    }
+                }
+                if issues.is_empty() {
+                    checks.push(DoctorCheck {
+                        id: "generated_types_sync".to_owned(),
+                        status: DoctorStatus::Ok,
+                        message: "generated TypeScript types are in sync".to_owned(),
+                        details: None,
+                    });
+                } else {
+                    checks.push(DoctorCheck {
+                        id: "generated_types_sync".to_owned(),
+                        status: DoctorStatus::Error,
+                        message: format!("{} generated-type issue(s) detected", issues.len()),
+                        details: Some(serde_json::Value::Array(issues)),
+                    });
+                }
+            }
+            Err(err) => checks.push(DoctorCheck {
+                id: "generated_types_sync".to_owned(),
+                status: DoctorStatus::Error,
+                message: err.to_string(),
+                details: None,
+            }),
+        }
+    } else {
+        checks.push(doctor_skipped(
+            "generated_types_sync",
+            "manifest is missing or has unknown modules",
+        ));
+    }
+
+    let env_example_present = app_dir.join(".env.example").is_file();
+    checks.push(DoctorCheck {
+        id: "env_example_present".to_owned(),
+        status: if env_example_present {
+            DoctorStatus::Ok
+        } else {
+            DoctorStatus::Error
+        },
+        message: if env_example_present {
+            ".env.example is present".to_owned()
+        } else {
+            ".env.example is missing".to_owned()
+        },
+        details: None,
+    });
+
+    let error_count = checks
+        .iter()
+        .filter(|check| check.status == DoctorStatus::Error)
+        .count();
+    let warning_count = checks
+        .iter()
+        .filter(|check| check.status == DoctorStatus::Warn)
+        .count();
+    let healthy = error_count == 0;
+
+    DoctorReport {
+        ok: healthy,
+        healthy,
+        app_dir: app_dir.display().to_string(),
+        kit_version,
+        cli_kit_version: KIT_VERSION.to_owned(),
+        frontend,
+        installed_modules,
+        error_count,
+        warning_count,
+        checks,
+    }
 }

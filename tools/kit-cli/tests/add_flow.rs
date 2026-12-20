@@ -693,6 +693,34 @@ fn auth_manifest() -> String {
 }
 
 fn expected_manifest_after_tenancy() -> String {
+    let generated_paths = [
+        "resources/js/types/generated/AccountSettingsPageProps.ts",
+        "resources/js/types/generated/AccountSummaryDto.ts",
+        "resources/js/types/generated/InvitationDto.ts",
+        "resources/js/types/generated/MemberDto.ts",
+        "resources/js/types/generated/MembersPageProps.ts",
+        "resources/js/types/generated/tenancy.ts",
+    ];
+    let mut managed_files: BTreeMap<String, String> = BTreeMap::new();
+    managed_files.insert(
+        MODULES_REGISTERED_RS.to_owned(),
+        sha256_hex(AUTH_AND_TENANCY_MODULES_REGISTERED.as_bytes()),
+    );
+    managed_files.insert(
+        POLICIES_REGISTERED_RS.to_owned(),
+        sha256_hex(AUTH_AND_TENANCY_POLICIES_REGISTERED.as_bytes()),
+    );
+    for rel in generated_paths {
+        let bytes = ops::embedded_frontend_bytes("vue", rel)
+            .unwrap_or_else(|| panic!("missing embedded vue template `{rel}`"));
+        managed_files.insert(rel.to_owned(), sha256_hex(bytes));
+    }
+    let managed_json = managed_files
+        .iter()
+        .map(|(rel, sha)| format!("    \"{rel}\": \"{sha}\""))
+        .collect::<Vec<_>>()
+        .join(",\n");
+
     format!(
         r#"{{
   "schemaVersion": 1,
@@ -708,8 +736,7 @@ fn expected_manifest_after_tenancy() -> String {
     "tenancy"
   ],
   "managedFiles": {{
-    "src/modules/registered.rs": "{}",
-    "src/policies/registered.rs": "{}"
+{managed_json}
   }},
   "scaffoldFiles": {{
     "auth": [
@@ -731,9 +758,7 @@ fn expected_manifest_after_tenancy() -> String {
   }}
 }}
 "#,
-        ops::KIT_VERSION,
-        sha256_hex(AUTH_AND_TENANCY_MODULES_REGISTERED.as_bytes()),
-        sha256_hex(AUTH_AND_TENANCY_POLICIES_REGISTERED.as_bytes())
+        ops::KIT_VERSION
     )
 }
 
