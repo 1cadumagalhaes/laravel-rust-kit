@@ -2845,6 +2845,10 @@ fn apply_changes(
     let outcome: Result<(), KitError> = (|| {
         for create in creates {
             let target = app_dir.join(&create.rel);
+            reject_symlink_path(app_dir, &target).map_err(|err| KitError::Io {
+                path: create.rel.clone(),
+                message: err.to_string(),
+            })?;
             ensure_parent_dirs(app_dir, &target, &mut created_dirs).map_err(|err| {
                 KitError::Io {
                     path: create.rel.clone(),
@@ -2869,6 +2873,10 @@ fn apply_changes(
         // Non-manifest updates after creates, manifest last.
         for update in updates.iter().filter(|u| u.rel != MANIFEST_JSON) {
             let target = app_dir.join(&update.rel);
+            reject_symlink_path(app_dir, &target).map_err(|err| KitError::Io {
+                path: update.rel.clone(),
+                message: err.to_string(),
+            })?;
             write_atomic(&target, &update.new).map_err(|err| KitError::Io {
                 path: update.rel.clone(),
                 message: err.to_string(),
@@ -2878,6 +2886,10 @@ fn apply_changes(
 
         for update in updates.iter().filter(|u| u.rel == MANIFEST_JSON) {
             let target = app_dir.join(&update.rel);
+            reject_symlink_path(app_dir, &target).map_err(|err| KitError::Io {
+                path: update.rel.clone(),
+                message: err.to_string(),
+            })?;
             write_atomic(&target, &update.new).map_err(|err| KitError::Io {
                 path: update.rel.clone(),
                 message: err.to_string(),
@@ -2889,14 +2901,19 @@ fn apply_changes(
     })();
 
     if let Err(err) = outcome {
+        let mut restore_failed = false;
         for (path, old_bytes) in applied_updates.iter().rev() {
-            let _ = write_atomic(path, old_bytes);
+            if write_atomic(path, old_bytes).is_err() {
+                restore_failed = true;
+            }
         }
-        for path in created_files.iter().rev() {
-            let _ = fs::remove_file(path);
-        }
-        for dir in created_dirs.iter().rev() {
-            let _ = fs::remove_dir(dir);
+        if !restore_failed {
+            for path in created_files.iter().rev() {
+                let _ = fs::remove_file(path);
+            }
+            for dir in created_dirs.iter().rev() {
+                let _ = fs::remove_dir(dir);
+            }
         }
         return Err(err);
     }
@@ -3002,6 +3019,35 @@ fn create_new_atomic(target: &Path, bytes: &[u8]) -> std::io::Result<()> {
     }
 }
 
+fn reject_symlink_path(app_dir: &Path, target: &Path) -> std::io::Result<()> {
+    let relative = target.strip_prefix(app_dir).map_err(|_| {
+        std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            format!(
+                "target `{}` is not under app directory `{}`",
+                target.display(),
+                app_dir.display()
+            ),
+        )
+    })?;
+    let mut current = app_dir.to_path_buf();
+    for component in relative.components() {
+        current.push(component);
+        match fs::symlink_metadata(&current) {
+            Ok(meta) if meta.file_type().is_symlink() => {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::InvalidInput,
+                    format!("refusing to traverse symlink `{}`", current.display()),
+                ));
+            }
+            Ok(_) => {}
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+            Err(err) => return Err(err),
+        }
+    }
+    Ok(())
+}
+
 fn ensure_parent_dirs(
     app_dir: &Path,
     target: &Path,
@@ -3017,9 +3063,25 @@ fn ensure_parent_dirs(
     let mut current = app_dir.to_path_buf();
     for component in rel_parent.components() {
         current.push(component);
-        if !current.exists() {
-            fs::create_dir(&current)?;
-            created_dirs.push(current.clone());
+        match fs::symlink_metadata(&current) {
+            Ok(meta) if meta.file_type().is_symlink() => {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::InvalidInput,
+                    format!("refusing to traverse symlink `{}`", current.display()),
+                ));
+            }
+            Ok(meta) if !meta.is_dir() => {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::AlreadyExists,
+                    format!("path `{}` exists and is not a directory", current.display()),
+                ));
+            }
+            Ok(_) => {}
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+                fs::create_dir(&current)?;
+                created_dirs.push(current.clone());
+            }
+            Err(err) => return Err(err),
         }
     }
     Ok(())
@@ -3306,25 +3368,43 @@ fn sanitize_version_for_backup(version: &str) -> String {
     }
 }
 
-fn choose_backup_root(app_dir: &Path, prev_version: &str) -> Result<String, KitError> {
-    let base = format!(
-        ".kit/backups/{}-v{}",
-        utc_timestamp_compact(),
-        sanitize_version_for_backup(prev_version)
-    );
+fn choose_backup_root_in(app_dir: &Path, base: &str) -> Result<String, KitError> {
     let mut suffix = 0u64;
     loop {
         let candidate = if suffix == 0 {
-            base.clone()
+            base.to_owned()
         } else {
             format!("{base}-{suffix}")
         };
         validate_relative_path(&candidate, "backupRoot")?;
-        if !app_dir.join(&candidate).exists() {
-            return Ok(candidate);
+        match fs::symlink_metadata(app_dir.join(&candidate)) {
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(candidate),
+            Ok(_) => {}
+            Err(err) => {
+                return Err(KitError::Io {
+                    path: candidate,
+                    message: err.to_string(),
+                });
+            }
         }
         suffix += 1;
     }
+}
+
+fn choose_backup_root_at(
+    app_dir: &Path,
+    timestamp: &str,
+    prev_version: &str,
+) -> Result<String, KitError> {
+    let base = format!(
+        ".kit/backups/{timestamp}-v{}",
+        sanitize_version_for_backup(prev_version)
+    );
+    choose_backup_root_in(app_dir, &base)
+}
+
+fn choose_backup_root(app_dir: &Path, prev_version: &str) -> Result<String, KitError> {
+    choose_backup_root_at(app_dir, &utc_timestamp_compact(), prev_version)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -3372,6 +3452,9 @@ pub struct UpgradePlan {
 
 /// Upgrade kit-managed files and generated TypeScript DTOs for a generated
 /// application without touching user-owned code.
+///
+/// Non-dry-run upgrades acquire `.kit/.lock` (creating it if absent) whenever
+/// `.kit/` exists; `--dry-run` and `doctor` never create `.kit/.lock`.
 ///
 /// # Errors
 ///
@@ -3442,10 +3525,10 @@ pub fn upgrade(app_dir: &Path, opts: &UpgradeOptions) -> Result<UpgradePlan, Kit
                             actual: actual_sha.clone(),
                             reason: "modified".to_owned(),
                         });
-                        conflict_backups.insert(rel.clone(), (disk_bytes.clone(), actual_sha));
                         if disk_bytes == *new_bytes {
                             files_unchanged.push(rel.clone());
                         } else {
+                            conflict_backups.insert(rel.clone(), (disk_bytes.clone(), actual_sha));
                             files_to_update.push(rel.clone());
                             managed_updates.push(FileUpdate {
                                 rel: rel.clone(),
@@ -3506,21 +3589,25 @@ pub fn upgrade(app_dir: &Path, opts: &UpgradeOptions) -> Result<UpgradePlan, Kit
         match fs::read(app_dir.join(rel)) {
             Ok(disk_bytes) => {
                 let actual_sha = sha256_hex(&disk_bytes);
-                if !actual_sha.eq_ignore_ascii_case(expected_sha) {
-                    conflicts.push(ManagedFileConflict {
-                        path: rel.clone(),
-                        expected: expected_sha.clone(),
-                        actual: actual_sha,
-                        reason: "modified".to_owned(),
-                    });
+                if actual_sha.eq_ignore_ascii_case(expected_sha) {
+                    continue;
                 }
+                return Err(KitError::InvalidManifest {
+                    message: format!(
+                        "manifest.managedFiles contains an unresolvable drifted entry `{rel}` \
+                         (expected sha256 {expected_sha}, actual {actual_sha}) not generated by \
+                         this kit-cli version; reconcile or remove it from `.kit/manifest.json` \
+                         manually"
+                    ),
+                });
             }
             Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
-                conflicts.push(ManagedFileConflict {
-                    path: rel.clone(),
-                    expected: expected_sha.clone(),
-                    actual: "missing".to_owned(),
-                    reason: "missing".to_owned(),
+                return Err(KitError::InvalidManifest {
+                    message: format!(
+                        "manifest.managedFiles contains an unresolvable missing entry `{rel}` \
+                         (expected sha256 {expected_sha}) not generated by this kit-cli version; \
+                         reconcile or remove it from `.kit/manifest.json` manually"
+                    ),
                 });
             }
             Err(err) => {
@@ -4056,5 +4143,86 @@ pub fn doctor(app_dir: &Path) -> DoctorReport {
         error_count,
         warning_count,
         checks,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        choose_backup_root_at, fs, reject_symlink_path, sanitize_version_for_backup,
+    };
+
+    #[test]
+    fn sanitize_version_for_backup_strips_path_traversal() {
+        assert_eq!(sanitize_version_for_backup("../../0.1.0"), "0.1.0");
+        assert_eq!(sanitize_version_for_backup(".../.."), "unknown");
+    }
+
+    #[test]
+    fn choose_backup_root_in_suffixes_existing_directory() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let app = tmp.path();
+        let base = ".kit/backups/20260101T000000Z-v0.1.0";
+        fs::create_dir_all(app.join(base)).expect("create existing backup root");
+        assert_eq!(
+            choose_backup_root_at(app, "20260101T000000Z", "../../0.1.0")
+                .expect("choose backup root"),
+            format!("{base}-1")
+        );
+        fs::create_dir_all(app.join(format!("{base}-1"))).expect("create suffixed backup root");
+        assert_eq!(
+            choose_backup_root_at(app, "20260101T000000Z", "../../0.1.0")
+                .expect("choose backup root"),
+            format!("{base}-2")
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn choose_backup_root_in_suffixes_dangling_symlink() {
+        use std::os::unix::fs::symlink;
+
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let app = tmp.path();
+        let base = ".kit/backups/20260101T000000Z-v0.1.0";
+        fs::create_dir_all(app.join(".kit/backups")).expect("create backup parent");
+        symlink("missing-target", app.join(base)).expect("create dangling symlink");
+        assert_eq!(
+            choose_backup_root_at(app, "20260101T000000Z", "../../0.1.0")
+                .expect("choose backup root"),
+            format!("{base}-1")
+        );
+    }
+
+    #[test]
+    fn reject_symlink_path_accepts_regular_and_missing_paths() {
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let app = tmp.path();
+        fs::create_dir_all(app.join("sub")).expect("create sub dir");
+        fs::write(app.join("sub/file.txt"), b"ok").expect("write file");
+        reject_symlink_path(app, &app.join("sub/file.txt")).expect("regular file is allowed");
+        reject_symlink_path(app, &app.join("sub/new.txt")).expect("missing file is allowed");
+        reject_symlink_path(app, &app.join(".kit/backups/root/file.ts"))
+            .expect("missing parents are allowed");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn reject_symlink_path_rejects_intermediate_and_final_symlinks() {
+        use std::os::unix::fs::symlink;
+
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let app = tmp.path();
+        fs::create_dir_all(app.join("real")).expect("create real dir");
+        fs::write(app.join("real/file.txt"), b"ok").expect("write real file");
+        symlink("real", app.join("link-dir")).expect("create dir symlink");
+        symlink("real/file.txt", app.join("link-file")).expect("create file symlink");
+        symlink("missing-target", app.join("dangling")).expect("create dangling symlink");
+
+        for rel in ["link-dir/file.txt", "link-file", "dangling"] {
+            let err = reject_symlink_path(app, &app.join(rel))
+                .expect_err("symlink path must be rejected");
+            assert_eq!(err.kind(), std::io::ErrorKind::InvalidInput, "path `{rel}`");
+        }
     }
 }

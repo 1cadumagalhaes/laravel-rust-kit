@@ -76,6 +76,9 @@ enum Commands {
         json: bool,
     },
     /// Upgrade kit-managed files and TypeScript DTOs without overwriting user-owned code.
+    ///
+    /// Non-dry-run upgrades acquire `.kit/.lock` (creating it if absent) whenever
+    /// `.kit/` exists; `--dry-run` and `doctor` never create `.kit/.lock`.
     Upgrade {
         /// Path to the generated application directory.
         #[arg(long)]

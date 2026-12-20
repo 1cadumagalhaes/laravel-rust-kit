@@ -202,6 +202,7 @@ fn assert_healthy(app: &Path) {
     assert_eq!(report["errorCount"], 0);
     assert_eq!(report["warningCount"], 0);
     assert_eq!(report["cliKitVersion"], json!(KIT_VERSION));
+    assert_eq!(report["kitVersion"], json!(KIT_VERSION));
     assert_check_order(&report);
     for id in CHECK_IDS {
         assert_eq!(
@@ -711,6 +712,7 @@ fn upgrade_updates_prior_kit_version_and_surfaces_scaffold_notices() {
     assert_eq!(upgrade["applied"], true);
     assert_eq!(upgrade["previousKitVersion"], json!("0.0.9"));
     assert_eq!(upgrade["targetKitVersion"], json!(KIT_VERSION));
+    assert_eq!(read_manifest(&app)["kitVersion"], json!(KIT_VERSION));
 
     let notices = upgrade["scaffoldNotices"]
         .as_array()
@@ -1076,4 +1078,397 @@ fn doctor_is_read_only_and_detects_all_failure_classes() {
         issues.contains(&(MODULES_REGISTERED_RS.to_owned(), "missing".to_owned())),
         "expected a `missing` issue: {issues:?}"
     );
+}
+
+#[test]
+fn upgrade_backs_up_and_restores_modified_generated_index_types() {
+    let root = workspace_root();
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let app = tmp.path().join("modified-index-types");
+    new_app(&app, &root, "Modified Index Types", "vue", "auth", None);
+
+    let index_ts = "resources/js/types/generated/index.ts";
+    append_to_file(&app.join(index_ts), "// hand edit index\n");
+    let edited = read_file(&app.join(index_ts));
+    let edited_sha = sha256_hex(&edited);
+    let before = snapshot_tree(&app);
+
+    let output = run_cli(&["upgrade", "--app", &path_arg(&app), "--json"]);
+    assert_eq!(exit_code(&output), 1, "modified index.ts must exit 1");
+    let error = stderr_json(&output);
+    assert_eq!(error["ok"], false);
+    assert_eq!(error["error"]["code"], "UpgradeConflict");
+    let conflicts = error["error"]["conflicts"]
+        .as_array()
+        .expect("conflicts must be an array");
+    assert_eq!(conflicts.len(), 1);
+    assert_eq!(conflicts[0]["path"], json!(index_ts));
+    assert_eq!(conflicts[0]["reason"], json!("modified"));
+    assert_eq!(conflicts[0]["actual"], json!(edited_sha.as_str()));
+    assert_eq!(
+        snapshot_tree(&app),
+        before,
+        "conflict refusal must not write"
+    );
+
+    let overwritten = upgrade_json(&app, &["--overwrite-conflicts"]);
+    assert_eq!(overwritten["ok"], true);
+    assert_eq!(overwritten["applied"], true);
+    assert_eq!(overwritten["overwriteConflicts"], true);
+    let backups = overwritten["backups"].as_array().expect("backups");
+    assert_eq!(backups.len(), 1);
+    assert_eq!(backups[0]["original"], json!(index_ts));
+    assert_eq!(backups[0]["sha256"], json!(edited_sha.as_str()));
+    let backup_rel = backups[0]["backup"].as_str().expect("backup path");
+    assert!(backup_rel.starts_with(".kit/backups/"));
+    assert_eq!(read_file(&app.join(backup_rel)), edited);
+    assert_ne!(read_file(&app.join(index_ts)), edited);
+    assert_healthy(&app);
+
+    let repeat = upgrade_json(&app, &[]);
+    assert_eq!(repeat["ok"], true);
+    assert_eq!(repeat["upToDate"], true);
+    assert_eq!(repeat["applied"], false);
+    assert_eq!(repeat["conflicts"], json!([]));
+    assert_eq!(repeat["backups"], json!([]));
+    assert_healthy(&app);
+}
+
+#[test]
+fn upgrade_missing_registered_file_is_conflict_and_recreated_without_backup() {
+    let root = workspace_root();
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let app = tmp.path().join("missing-registered");
+    new_app(&app, &root, "Missing Registered", "vue", "auth", None);
+
+    let original = read_file(&app.join(POLICIES_REGISTERED_RS));
+    fs::remove_file(app.join(POLICIES_REGISTERED_RS)).expect("delete registered file");
+    let before = snapshot_tree(&app);
+
+    let output = run_cli(&["upgrade", "--app", &path_arg(&app), "--json"]);
+    assert_eq!(exit_code(&output), 1, "missing registered file must exit 1");
+    let error = stderr_json(&output);
+    assert_eq!(error["ok"], false);
+    assert_eq!(error["error"]["code"], "UpgradeConflict");
+    let conflicts = error["error"]["conflicts"]
+        .as_array()
+        .expect("conflicts must be an array");
+    assert_eq!(conflicts.len(), 1);
+    assert_eq!(conflicts[0]["path"], json!(POLICIES_REGISTERED_RS));
+    assert_eq!(conflicts[0]["reason"], json!("missing"));
+    assert_eq!(conflicts[0]["actual"], json!("missing"));
+    assert_eq!(
+        snapshot_tree(&app),
+        before,
+        "missing-file conflict must not write"
+    );
+
+    let overwritten = upgrade_json(&app, &["--overwrite-conflicts"]);
+    assert_eq!(overwritten["ok"], true);
+    assert_eq!(overwritten["applied"], true);
+    assert_eq!(overwritten["overwriteConflicts"], true);
+    assert_eq!(overwritten["backups"], json!([]));
+    assert_eq!(overwritten["filesToCreate"], json!([POLICIES_REGISTERED_RS]));
+    assert_eq!(read_file(&app.join(POLICIES_REGISTERED_RS)), original);
+    assert_healthy(&app);
+}
+
+#[test]
+fn upgrade_rejects_unresolvable_extra_manifest_entries_and_preserves_clean_extra() {
+    let root = workspace_root();
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let extra_rel = "src/legacy/retired.rs";
+    let extra_bytes = b"// retired generated file\n".to_vec();
+    let expected_sha = sha256_hex(&extra_bytes);
+
+    // Modified extra entry: fail closed with or without `--overwrite-conflicts`.
+    let drifted = tmp.path().join("extra-drifted");
+    new_app(&drifted, &root, "Extra Drifted", "vue", "auth", None);
+    fs::create_dir_all(drifted.join("src/legacy")).expect("create legacy dir");
+    write_file(&drifted.join(extra_rel), b"// drifted retired file\n");
+    let mut manifest = read_manifest(&drifted);
+    manifest["managedFiles"][extra_rel] = json!(expected_sha.as_str());
+    write_manifest(&drifted, &manifest);
+    let before = snapshot_tree(&drifted);
+    let path = path_arg(&drifted);
+    for extra in [&[][..], &["--overwrite-conflicts"][..]] {
+        let mut args = vec!["upgrade", "--app", path.as_str(), "--json"];
+        args.extend_from_slice(extra);
+        let output = run_cli(&args);
+        assert_eq!(exit_code(&output), 1, "drifted extra must fail closed");
+        let error = stderr_json(&output);
+        assert_eq!(error["ok"], false);
+        assert_eq!(error["error"]["code"], "InvalidManifest");
+        let message = error["error"]["message"].as_str().expect("message");
+        assert!(message.contains(extra_rel), "message: {message}");
+        assert!(
+            message.contains("unresolvable drifted entry"),
+            "message: {message}"
+        );
+        assert!(
+            message.contains("not generated by this kit-cli version"),
+            "message: {message}"
+        );
+        assert!(message.contains(".kit/manifest.json"), "message: {message}");
+        assert!(message.contains("manually"), "message: {message}");
+        assert_eq!(
+            snapshot_tree(&drifted),
+            before,
+            "InvalidManifest must not write"
+        );
+    }
+
+    // Missing extra entry: fail closed with or without `--overwrite-conflicts`.
+    let missing = tmp.path().join("extra-missing");
+    new_app(&missing, &root, "Extra Missing", "vue", "auth", None);
+    let mut manifest = read_manifest(&missing);
+    manifest["managedFiles"][extra_rel] = json!(expected_sha.as_str());
+    write_manifest(&missing, &manifest);
+    let before = snapshot_tree(&missing);
+    let path = path_arg(&missing);
+    for extra in [&[][..], &["--overwrite-conflicts"][..]] {
+        let mut args = vec!["upgrade", "--app", path.as_str(), "--json"];
+        args.extend_from_slice(extra);
+        let output = run_cli(&args);
+        assert_eq!(exit_code(&output), 1, "missing extra must fail closed");
+        let error = stderr_json(&output);
+        assert_eq!(error["ok"], false);
+        assert_eq!(error["error"]["code"], "InvalidManifest");
+        let message = error["error"]["message"].as_str().expect("message");
+        assert!(message.contains(extra_rel), "message: {message}");
+        assert!(
+            message.contains("unresolvable missing entry"),
+            "message: {message}"
+        );
+        assert!(
+            message.contains("not generated by this kit-cli version"),
+            "message: {message}"
+        );
+        assert!(message.contains("manually"), "message: {message}");
+        assert_eq!(
+            snapshot_tree(&missing),
+            before,
+            "InvalidManifest must not write"
+        );
+    }
+
+    // Clean extra entry: preserved intact across upgrades and allows `upToDate`.
+    let clean = tmp.path().join("extra-clean");
+    new_app(&clean, &root, "Extra Clean", "vue", "auth", None);
+    fs::create_dir_all(clean.join("src/legacy")).expect("create legacy dir");
+    write_file(&clean.join(extra_rel), &extra_bytes);
+    let mut manifest = read_manifest(&clean);
+    manifest["managedFiles"][extra_rel] = json!(expected_sha.as_str());
+    write_manifest(&clean, &manifest);
+    let first = upgrade_json(&clean, &[]);
+    assert_eq!(first["ok"], true);
+    assert_eq!(first["conflicts"], json!([]));
+    assert_eq!(first["backups"], json!([]));
+    assert_eq!(read_file(&clean.join(extra_rel)), extra_bytes);
+    assert_eq!(
+        read_manifest(&clean)["managedFiles"][extra_rel],
+        json!(expected_sha.as_str())
+    );
+    assert_healthy(&clean);
+    let repeat = upgrade_json(&clean, &[]);
+    assert_eq!(repeat["ok"], true);
+    assert_eq!(repeat["upToDate"], true);
+    assert_eq!(repeat["applied"], false);
+    assert_eq!(read_file(&clean.join(extra_rel)), extra_bytes);
+    assert_eq!(
+        read_manifest(&clean)["managedFiles"][extra_rel],
+        json!(expected_sha.as_str())
+    );
+}
+
+#[test]
+fn upgrade_sanitizes_manifest_version_in_backup_paths() {
+    let root = workspace_root();
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let app = tmp.path().join("sanitized-version");
+    new_app(&app, &root, "Sanitized Version", "vue", "auth", None);
+
+    append_to_file(&app.join(MONEY_TS), "// drift\n");
+    let mut manifest = read_manifest(&app);
+    manifest["kitVersion"] = json!("../../0.1.0");
+    write_manifest(&app, &manifest);
+
+    let overwritten = upgrade_json(&app, &["--overwrite-conflicts"]);
+    assert_eq!(overwritten["ok"], true);
+    assert_eq!(overwritten["applied"], true);
+    assert_eq!(overwritten["previousKitVersion"], json!("../../0.1.0"));
+    let backups = overwritten["backups"].as_array().expect("backups");
+    assert_eq!(backups.len(), 1);
+    let backup_rel = backups[0]["backup"].as_str().expect("backup path");
+    assert!(
+        backup_rel.starts_with(".kit/backups/"),
+        "backup `{backup_rel}` must live under `.kit/backups/`"
+    );
+    assert!(
+        backup_rel.contains("-v0.1.0/"),
+        "backup `{backup_rel}` must use the sanitized version"
+    );
+    assert!(
+        backup_rel.ends_with(&format!("/{MONEY_TS}")),
+        "backup `{backup_rel}` must preserve the relative layout"
+    );
+    assert!(!backup_rel.contains(".."), "unsafe backup path `{backup_rel}`");
+    let canonical_app = fs::canonicalize(&app).expect("canonical app");
+    let canonical_backup = fs::canonicalize(app.join(backup_rel)).expect("canonical backup");
+    assert!(
+        canonical_backup.starts_with(canonical_app.join(".kit/backups")),
+        "backup escapes `.kit/backups/`: {}",
+        canonical_backup.display()
+    );
+    assert_healthy(&app);
+}
+
+#[test]
+fn doctor_detects_invalid_billing_unknown_modules_and_outdated_registered_files() {
+    let root = workspace_root();
+    let tmp = tempfile::tempdir().expect("tempdir");
+
+    // Invalid billing provider.
+    let invalid_billing = tmp.path().join("invalid-billing");
+    new_app(&invalid_billing, &root, "Invalid Billing", "vue", "auth", None);
+    let mut manifest = read_manifest(&invalid_billing);
+    manifest["billingProviders"] = json!(["bogus"]);
+    write_manifest(&invalid_billing, &manifest);
+    let (code, report) = diagnose(&invalid_billing);
+    assert_eq!(code, 1);
+    assert_eq!(report["healthy"], false);
+    assert_eq!(check_status(&report, "manifest_valid"), "error");
+    assert_eq!(
+        check_for(&report, "manifest_valid")["details"]["code"],
+        json!("InvalidManifest")
+    );
+    assert_eq!(check_status(&report, "managed_files_integrity"), "skipped");
+
+    // Duplicate billing provider.
+    let duplicate_billing = tmp.path().join("duplicate-billing");
+    new_app(
+        &duplicate_billing,
+        &root,
+        "Duplicate Billing",
+        "vue",
+        "auth,tenancy,billing",
+        None,
+    );
+    let mut manifest = read_manifest(&duplicate_billing);
+    manifest["billingProviders"] = json!(["stripe", "stripe"]);
+    write_manifest(&duplicate_billing, &manifest);
+    let (code, report) = diagnose(&duplicate_billing);
+    assert_eq!(code, 1);
+    assert_eq!(report["healthy"], false);
+    assert_eq!(check_status(&report, "manifest_valid"), "error");
+    assert_eq!(
+        check_for(&report, "manifest_valid")["details"]["code"],
+        json!("InvalidManifest")
+    );
+    assert_eq!(check_status(&report, "module_dependencies"), "ok");
+    assert_eq!(check_status(&report, "managed_files_integrity"), "skipped");
+
+    // Unknown installed module.
+    let unknown_module = tmp.path().join("unknown-module");
+    new_app(&unknown_module, &root, "Unknown Module", "vue", "auth", None);
+    let mut manifest = read_manifest(&unknown_module);
+    manifest["installedModules"] = json!(["auth", "ghost"]);
+    write_manifest(&unknown_module, &manifest);
+    let (code, report) = diagnose(&unknown_module);
+    assert_eq!(code, 1);
+    assert_eq!(report["healthy"], false);
+    assert_eq!(check_status(&report, "manifest_valid"), "error");
+    assert_eq!(
+        check_for(&report, "manifest_valid")["details"]["code"],
+        json!("UnknownModule")
+    );
+    for id in [
+        "module_dependencies",
+        "managed_files_integrity",
+        "scaffolds_present",
+        "generated_types_sync",
+    ] {
+        assert_eq!(check_status(&report, id), "skipped", "check `{id}`");
+    }
+
+    // Registered file outdated: disk matches manifest hash but rendered output differs.
+    let outdated = tmp.path().join("outdated-registered");
+    new_app(&outdated, &root, "Outdated Registered", "vue", "auth", None);
+    append_to_file(
+        &outdated.join(MODULES_REGISTERED_RS),
+        "// stale generated body\n",
+    );
+    let drifted_sha = sha256_hex(&read_file(&outdated.join(MODULES_REGISTERED_RS)));
+    let mut manifest = read_manifest(&outdated);
+    manifest["managedFiles"][MODULES_REGISTERED_RS] = json!(drifted_sha.as_str());
+    write_manifest(&outdated, &manifest);
+    let (code, report) = diagnose(&outdated);
+    assert_eq!(code, 1);
+    assert_eq!(report["healthy"], false);
+    assert_eq!(check_status(&report, "manifest_valid"), "ok");
+    assert_eq!(check_status(&report, "managed_files_integrity"), "error");
+    assert_eq!(
+        check_issues(&report, "managed_files_integrity"),
+        vec![(MODULES_REGISTERED_RS.to_owned(), "outdated".to_owned())]
+    );
+}
+
+#[test]
+fn upgrade_restamps_hash_mismatch_without_backup_when_disk_matches_desired() {
+    let root = workspace_root();
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let app = tmp.path().join("restamped-hash");
+    new_app(&app, &root, "Restamped Hash", "vue", "auth", None);
+
+    let stale_sha = sha256_hex(b"stale manifest hash");
+    let current_sha = sha256_hex(&read_file(&app.join(MONEY_TS)));
+    let mut manifest = read_manifest(&app);
+    manifest["managedFiles"][MONEY_TS] = json!(stale_sha.as_str());
+    write_manifest(&app, &manifest);
+    let before = snapshot_tree(&app);
+
+    let output = run_cli(&["upgrade", "--app", &path_arg(&app), "--json"]);
+    assert_eq!(exit_code(&output), 1, "manifest hash mismatch must exit 1");
+    let error = stderr_json(&output);
+    assert_eq!(error["ok"], false);
+    assert_eq!(error["error"]["code"], "UpgradeConflict");
+    let conflicts = error["error"]["conflicts"]
+        .as_array()
+        .expect("conflicts must be an array");
+    assert_eq!(conflicts.len(), 1);
+    assert_eq!(conflicts[0]["path"], json!(MONEY_TS));
+    assert_eq!(conflicts[0]["reason"], json!("modified"));
+    assert_eq!(conflicts[0]["expected"], json!(stale_sha.as_str()));
+    assert_eq!(conflicts[0]["actual"], json!(current_sha.as_str()));
+    assert_eq!(
+        snapshot_tree(&app),
+        before,
+        "conflict refusal must not write"
+    );
+
+    let overwritten = upgrade_json(&app, &["--overwrite-conflicts"]);
+    assert_eq!(overwritten["ok"], true);
+    assert_eq!(overwritten["applied"], true);
+    assert_eq!(overwritten["overwriteConflicts"], true);
+    assert_eq!(overwritten["backups"], json!([]));
+    assert!(
+        overwritten["filesUnchanged"]
+            .as_array()
+            .expect("filesUnchanged")
+            .contains(&json!(MONEY_TS)),
+        "expected `{MONEY_TS}` in filesUnchanged: {overwritten}"
+    );
+    assert_eq!(
+        read_manifest(&app)["managedFiles"][MONEY_TS],
+        json!(current_sha.as_str())
+    );
+    assert_eq!(
+        sha256_hex(&read_file(&app.join(MONEY_TS))),
+        current_sha
+    );
+    assert_healthy(&app);
+    let repeat = upgrade_json(&app, &[]);
+    assert_eq!(repeat["ok"], true);
+    assert_eq!(repeat["upToDate"], true);
+    assert_eq!(repeat["applied"], false);
 }

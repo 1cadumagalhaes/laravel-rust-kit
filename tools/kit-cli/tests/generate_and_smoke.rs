@@ -1074,7 +1074,13 @@ fn assert_no_cross_frontend_contamination(app_dir: &Path, frontend: &str) {
         prod_branch.contains("'self'"),
         "{frontend}: production `script_src` must allow `'self'`: {prod_branch}"
     );
-    for needle in ["use_csp_nonce", "'nonce-", "'unsafe-inline'"] {
+    for needle in [
+        "use_csp_nonce",
+        "'nonce-",
+        "'unsafe-inline'",
+        "'unsafe-eval'",
+        "127.0.0.1:5174",
+    ] {
         assert!(
             !prod_branch.contains(needle),
             "{frontend}: production `script_src` must not contain `{needle}`: {prod_branch}"
