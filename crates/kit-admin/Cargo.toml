@@ -1,0 +1,40 @@
+[package]
+name = "kit-admin"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Platform administration pages and append-only audit store for laravel-rust-kit."
+
+[features]
+default = ["postgres"]
+postgres = [
+    "kit-core/postgres",
+    "kit-flags/postgres",
+    "laravel-rust/database-postgres",
+]
+
+[dependencies]
+kit-core = { workspace = true }
+kit-flags = { workspace = true }
+laravel-rust = { workspace = true }
+ts-rs = { workspace = true, features = ["uuid-impl"] }
+uuid = { workspace = true }
+jiff = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+async-trait = { workspace = true }
+tracing = { workspace = true }
+http = { workspace = true }
+
+[dev-dependencies]
+tokio = { workspace = true }
+tempfile = { workspace = true }
+kit-auth = { workspace = true }
+kit-tenancy = { workspace = true }
+kit-billing = { workspace = true }
+
+[lints]
+workspace = true
