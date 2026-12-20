@@ -138,9 +138,7 @@ function kindVariant(kind: string): 'secondary' | 'outline' {
               <Select
                 id="accounts-kind"
                 v-model="kindFilter"
-                name="kind"
                 :options="kindOptions"
-                :aria-label="t('admin.accounts.kind')"
               />
             </div>
 

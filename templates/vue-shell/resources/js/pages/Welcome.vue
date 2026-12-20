@@ -11,7 +11,6 @@ import CardFooter from '@/components/ui/CardFooter.vue';
 import CardHeader from '@/components/ui/CardHeader.vue';
 import { useI18n } from '@/composables/useI18n';
 import { useShell } from '@/composables/useShell';
-import type { AccountMode } from '@/types/generated';
 import type { WelcomePageProps } from '@/types/pages';
 
 const props = defineProps<WelcomePageProps>();
@@ -19,14 +18,8 @@ const props = defineProps<WelcomePageProps>();
 const { shell, user } = useShell();
 const { t, formatNumber } = useI18n();
 
-const ACCOUNT_MODE_LABELS: Record<AccountMode, string> = {
-  personal_only: 'Personal accounts only',
-  organizations_only: 'Organization accounts only',
-  both: 'Personal and organization accounts',
-};
-
 const signedIn = computed(() => user.value !== null);
-const accountModeLabel = computed(() => ACCOUNT_MODE_LABELS[shell.value.accountMode]);
+const accountModeLabel = computed(() => t(`welcome.accountMode.${shell.value.accountMode}`));
 const moduleCount = computed(() => formatNumber(shell.value.installedModules.length));
 const brandInitial = computed(() => {
   const letter = shell.value.appName.trim().charAt(0);
@@ -67,21 +60,21 @@ const outlineLinkClass =
           class="grid gap-3 rounded-lg border border-border bg-muted/40 p-4"
         >
           <h2 id="welcome-status-heading" class="text-sm font-semibold text-foreground">
-            Quick status
+            {{ t('welcome.quickStatus') }}
           </h2>
           <dl class="grid gap-3 text-sm">
             <div class="flex flex-wrap items-center justify-between gap-2">
-              <dt class="text-muted-foreground">Session</dt>
+              <dt class="text-muted-foreground">{{ t('welcome.session') }}</dt>
               <dd>
                 <Badge :variant="signedIn ? 'success' : 'secondary'">
                   <CircleCheck v-if="signedIn" class="size-3" aria-hidden="true" />
                   <UserRound v-else class="size-3" aria-hidden="true" />
-                  {{ signedIn ? 'Signed in' : 'Not signed in' }}
+                  {{ signedIn ? t('welcome.signedIn') : t('welcome.notSignedIn') }}
                 </Badge>
               </dd>
             </div>
             <div class="flex flex-wrap items-center justify-between gap-2">
-              <dt class="text-muted-foreground">Account mode</dt>
+              <dt class="text-muted-foreground">{{ t('welcome.accountMode') }}</dt>
               <dd>
                 <Badge variant="outline">
                   <Building2
@@ -95,7 +88,7 @@ const outlineLinkClass =
               </dd>
             </div>
             <div class="flex flex-wrap items-center justify-between gap-2">
-              <dt class="text-muted-foreground">Installed modules</dt>
+              <dt class="text-muted-foreground">{{ t('welcome.installedModules') }}</dt>
               <dd class="font-medium tabular-nums text-foreground">{{ moduleCount }}</dd>
             </div>
           </dl>
@@ -120,7 +113,7 @@ const outlineLinkClass =
             v-if="!props.canLogin && !props.canRegister"
             class="text-center text-sm text-muted-foreground"
           >
-            Sign-in and registration are currently unavailable.
+            {{ t('welcome.authUnavailable') }}
           </p>
         </template>
       </CardFooter>

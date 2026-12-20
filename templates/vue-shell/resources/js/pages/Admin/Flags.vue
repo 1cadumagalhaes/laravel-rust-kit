@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
-import { Head, useForm } from '@inertiajs/vue3';
+import { Head, Link, router, useForm } from '@inertiajs/vue3';
 import {
   CircleCheck,
+  ExternalLink,
   Eye,
   Flag,
   FlaskConical,
@@ -32,6 +33,7 @@ import type { SelectOption, TabItem } from '@/components/ui';
 import AppLayout from '@/layouts/AppLayout.vue';
 import { useI18n } from '@/composables/useI18n';
 import { useShell } from '@/composables/useShell';
+import { csrfHeaders } from '@/lib/webauthn';
 import type { AdminFlagsPageProps } from '@/types/admin';
 import type {
   CreateExperimentInput,
@@ -634,6 +636,156 @@ function formatPercent(rate: number): string {
 function formatMetric(value: number | null): string {
   return value === null ? t('admin.dash') : formatNumber(value, { maximumFractionDigits: 2 });
 }
+
+// ---------------------------------------------------------------------------
+// Inline toggle
+// ---------------------------------------------------------------------------
+
+const togglingFlagKey = ref<string | null>(null);
+
+function toggleFlag(flag: FeatureFlagDto, nextEnabled: boolean): void {
+  if (!canManage.value || togglingFlagKey.value !== null) {
+    return;
+  }
+  togglingFlagKey.value = flag.flagKey;
+  const payload: UpdateFlagInput = {
+    name: flag.name,
+    description: flag.description,
+    enabled: nextEnabled,
+    rolloutPercentage: flag.rolloutPercentage,
+    salt: flag.salt,
+  };
+  router.put(`/admin/flags/${encodeURIComponent(flag.flagKey)}`, payload, {
+    preserveScroll: true,
+    onSuccess: () => {
+      showNotice(t('admin.flags.toggleSuccess'));
+    },
+    onError: () => {
+      showNotice(t('admin.flags.toggleError'));
+    },
+    onFinish: () => {
+      togglingFlagKey.value = null;
+    },
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Live simulator
+// ---------------------------------------------------------------------------
+
+interface SimulatorScreen {
+  flagKey: string;
+  href: string;
+  labelKey: string;
+}
+
+interface SimulatorResult {
+  enabled: boolean | null;
+  reason: string | null;
+  bucket: string | null;
+  rolloutPercentage: number | null;
+  matchedRuleScope: string | null;
+}
+
+const SIMULATOR_FALLBACK_KEYS = ['dashboard.new_metrics', 'billing.pix_auto'];
+
+const simulatorScreens: SimulatorScreen[] = [
+  {
+    flagKey: 'dashboard.new_metrics',
+    href: '/dashboard',
+    labelKey: 'admin.flags.simulator.screenDashboard',
+  },
+  {
+    flagKey: 'billing.pix_auto',
+    href: '/billing/plans',
+    labelKey: 'admin.flags.simulator.screenPixAuto',
+  },
+  {
+    flagKey: 'pricing_cta_copy',
+    href: '/billing/plans',
+    labelKey: 'admin.flags.simulator.screenPricingCta',
+  },
+];
+
+const simulatorOptions = computed<SelectOption[]>(() => {
+  const keys = [...props.flags.map((flag) => flag.flagKey), ...SIMULATOR_FALLBACK_KEYS];
+  return [...new Set(keys)].map((key) => ({ value: key, label: key }));
+});
+
+const selectedSimulatorKey = ref<string>('');
+const simulatorLoading = ref(false);
+const simulatorError = ref('');
+const simulatorResult = ref<SimulatorResult | null>(null);
+
+function recordOf(value: unknown): Record<string, unknown> | null {
+  return typeof value === 'object' && value !== null ? (value as Record<string, unknown>) : null;
+}
+
+function stringOrNull(value: unknown): string | null {
+  if (typeof value === 'string' && value !== '') {
+    return value;
+  }
+  if (typeof value === 'number' && Number.isFinite(value)) {
+    return String(value);
+  }
+  return null;
+}
+
+function numberOrNull(value: unknown): number | null {
+  if (typeof value === 'number' && Number.isFinite(value)) {
+    return value;
+  }
+  if (typeof value === 'string' && value.trim() !== '' && Number.isFinite(Number(value))) {
+    return Number(value);
+  }
+  return null;
+}
+
+function parseSimulatorResult(payload: unknown): SimulatorResult | null {
+  const root = recordOf(payload);
+  if (!root) {
+    return null;
+  }
+  const body = recordOf(root.result) ?? recordOf(root.data) ?? root;
+  const enabledRaw = body.enabled ?? body.isEnabled ?? body.is_enabled;
+  return {
+    enabled: typeof enabledRaw === 'boolean' ? enabledRaw : null,
+    reason: stringOrNull(body.reason),
+    bucket: stringOrNull(body.bucket ?? body.bucketValue ?? body.bucket_value),
+    rolloutPercentage: numberOrNull(body.rolloutPercentage ?? body.rollout_percentage),
+    matchedRuleScope: stringOrNull(body.matchedRuleScope ?? body.matched_rule_scope),
+  };
+}
+
+async function evaluateSimulatorFlag(): Promise<void> {
+  const flagKey = selectedSimulatorKey.value;
+  if (flagKey === '' || simulatorLoading.value) {
+    return;
+  }
+  simulatorLoading.value = true;
+  simulatorError.value = '';
+  try {
+    const response = await fetch('/admin/flags/evaluate', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: csrfHeaders(),
+      body: JSON.stringify({ flagKey }),
+    });
+    const payload: unknown = await response.json().catch(() => null);
+    const parsed = response.ok ? parseSimulatorResult(payload) : null;
+    if (!parsed) {
+      simulatorResult.value = null;
+      simulatorError.value = t('admin.flags.simulator.evaluateError');
+      return;
+    }
+    simulatorResult.value = parsed;
+  } catch {
+    simulatorResult.value = null;
+    simulatorError.value = t('admin.flags.simulator.evaluateError');
+  } finally {
+    simulatorLoading.value = false;
+  }
+}
 </script>
 
 <template>
@@ -670,6 +822,138 @@ function formatMetric(value: number | null): string {
         </Button>
       </Alert>
 
+      <!-- Live demo and simulator -->
+      <Card>
+        <CardHeader>
+          <CardTitle as="h2" class="flex items-center gap-2">
+            <FlaskConical class="size-4 text-muted-foreground" aria-hidden="true" />
+            {{ t('admin.flags.simulator.title') }}
+          </CardTitle>
+          <CardDescription>{{ t('admin.flags.simulator.description') }}</CardDescription>
+        </CardHeader>
+
+        <CardContent class="grid gap-4">
+          <section class="grid gap-2" aria-labelledby="flag-live-screens-heading">
+            <h3
+              id="flag-live-screens-heading"
+              class="text-xs font-semibold uppercase tracking-wide text-muted-foreground"
+            >
+              {{ t('admin.flags.simulator.liveScreensHeading') }}
+            </h3>
+            <ul class="grid gap-2 md:grid-cols-3">
+              <li
+                v-for="screen in simulatorScreens"
+                :key="`${screen.flagKey}:${screen.href}`"
+                class="grid gap-1 rounded-lg border border-border p-3"
+              >
+                <code class="whitespace-nowrap font-mono text-xs text-foreground">
+                  {{ screen.flagKey }}
+                </code>
+                <p class="text-sm text-muted-foreground">{{ t(screen.labelKey) }}</p>
+                <Link
+                  :href="screen.href"
+                  class="inline-flex items-center gap-1 text-sm font-medium text-primary underline-offset-4 hover:underline"
+                >
+                  <ExternalLink class="size-3.5 shrink-0" aria-hidden="true" />
+                  {{ t('admin.flags.simulator.openScreen') }}
+                  <span class="sr-only">{{ t(screen.labelKey) }}</span>
+                </Link>
+              </li>
+            </ul>
+          </section>
+
+          <section class="grid gap-3 rounded-lg border border-border p-4">
+            <div class="grid gap-2 sm:max-w-sm">
+              <Label for="flag-simulator-key">{{ t('admin.flags.simulator.flagLabel') }}</Label>
+              <Select
+                id="flag-simulator-key"
+                v-model="selectedSimulatorKey"
+                :options="simulatorOptions"
+                :placeholder="t('admin.flags.simulator.flagPlaceholder')"
+                :disabled="simulatorLoading"
+              />
+            </div>
+
+            <div class="flex flex-wrap items-center gap-2">
+              <Button
+                :disabled="simulatorLoading || selectedSimulatorKey === ''"
+                @click="evaluateSimulatorFlag"
+              >
+                <LoaderCircle
+                  v-if="simulatorLoading"
+                  class="size-4 shrink-0 animate-spin"
+                  aria-hidden="true"
+                />
+                {{
+                  simulatorLoading
+                    ? t('admin.flags.simulator.evaluating')
+                    : t('admin.flags.simulator.evaluateAction')
+                }}
+              </Button>
+              <p v-if="props.flags.length === 0" class="text-sm text-muted-foreground">
+                {{ t('admin.flags.simulator.noFlags') }}
+              </p>
+            </div>
+
+            <div role="status" aria-live="polite" class="grid gap-2 text-sm">
+              <p v-if="simulatorError" class="font-medium text-destructive">{{ simulatorError }}</p>
+              <p v-else-if="!simulatorResult" class="text-muted-foreground">
+                {{ t('admin.flags.simulator.resultNone') }}
+              </p>
+              <template v-else>
+                <div class="flex flex-wrap items-center gap-2">
+                  <Badge :variant="simulatorResult.enabled ? 'success' : 'outline'">
+                    {{
+                      simulatorResult.enabled
+                        ? t('admin.flags.simulator.resultEnabled')
+                        : t('admin.flags.simulator.resultDisabled')
+                    }}
+                  </Badge>
+                </div>
+                <dl class="grid gap-1 sm:grid-cols-2">
+                  <div class="flex items-baseline justify-between gap-2">
+                    <dt class="text-muted-foreground">
+                      {{ t('admin.flags.simulator.resultReason') }}
+                    </dt>
+                    <dd class="font-medium tabular-nums">
+                      {{ simulatorResult.reason ?? t('admin.dash') }}
+                    </dd>
+                  </div>
+                  <div class="flex items-baseline justify-between gap-2">
+                    <dt class="text-muted-foreground">
+                      {{ t('admin.flags.simulator.resultBucket') }}
+                    </dt>
+                    <dd class="font-medium tabular-nums">
+                      {{ simulatorResult.bucket ?? t('admin.dash') }}
+                    </dd>
+                  </div>
+                  <div class="flex items-baseline justify-between gap-2">
+                    <dt class="text-muted-foreground">
+                      {{ t('admin.flags.simulator.resultRollout') }}
+                    </dt>
+                    <dd class="font-medium tabular-nums">
+                      {{
+                        simulatorResult.rolloutPercentage === null
+                          ? t('admin.dash')
+                          : `${formatNumber(simulatorResult.rolloutPercentage)}%`
+                      }}
+                    </dd>
+                  </div>
+                  <div class="flex items-baseline justify-between gap-2">
+                    <dt class="text-muted-foreground">
+                      {{ t('admin.flags.simulator.resultScope') }}
+                    </dt>
+                    <dd class="font-medium tabular-nums">
+                      {{ simulatorResult.matchedRuleScope ?? t('admin.dash') }}
+                    </dd>
+                  </div>
+                </dl>
+              </template>
+            </div>
+          </section>
+        </CardContent>
+      </Card>
+
       <Tabs v-model="activeTab" :tabs="tabs">
         <template #tab-flags>
           <Card>
@@ -696,11 +980,11 @@ function formatMetric(value: number | null): string {
               <Table v-else :caption="t('admin.flags.captionFlags')">
                 <thead>
                   <tr>
-                    <th scope="col">{{ t('admin.flags.key') }}</th>
+                    <th scope="col" class="whitespace-nowrap">{{ t('admin.flags.key') }}</th>
                     <th scope="col">{{ t('admin.flags.name') }}</th>
-                    <th scope="col">{{ t('admin.flags.enabled') }}</th>
+                    <th scope="col" class="whitespace-nowrap">{{ t('admin.flags.enabled') }}</th>
                     <th scope="col">
-                      <span class="block text-end">{{ t('admin.flags.rollout') }}</span>
+                      <span class="block whitespace-nowrap text-end">{{ t('admin.flags.rollout') }}</span>
                     </th>
                     <th scope="col">
                       <span class="block text-end">{{ t('admin.flags.rulesCount') }}</span>
@@ -711,21 +995,34 @@ function formatMetric(value: number | null): string {
                 </thead>
                 <tbody>
                   <tr v-for="flag in props.flags" :key="flag.id">
-                    <td>
-                      <code class="break-all font-mono text-xs">{{ flag.flagKey }}</code>
+                    <td class="whitespace-nowrap">
+                      <code class="whitespace-nowrap font-mono text-xs">{{ flag.flagKey }}</code>
                     </td>
                     <td>
                       <div class="grid gap-0.5">
                         <span class="font-medium">{{ flag.name }}</span>
-                        <span v-if="flag.description" class="text-xs text-muted-foreground">
+                        <span
+                          v-if="flag.description"
+                          class="line-clamp-1 max-w-xs text-xs text-muted-foreground"
+                        >
                           {{ flag.description }}
                         </span>
                       </div>
                     </td>
-                    <td>
-                      <Badge :variant="flag.enabled ? 'success' : 'outline'">
-                        {{ flag.enabled ? t('admin.flags.enabled') : t('admin.flags.disabled') }}
-                      </Badge>
+                    <td class="whitespace-nowrap">
+                      <div class="flex flex-nowrap items-center gap-2">
+                        <Switch
+                          :model-value="flag.enabled"
+                          :disabled="!canManage || togglingFlagKey === flag.flagKey"
+                          :aria-label="t('admin.flags.toggleAria', { key: flag.flagKey })"
+                          @update:model-value="
+                            (value: boolean) => toggleFlag(flag, Boolean(value))
+                          "
+                        />
+                        <Badge :variant="flag.enabled ? 'success' : 'outline'">
+                          {{ flag.enabled ? t('admin.flags.enabled') : t('admin.flags.disabled') }}
+                        </Badge>
+                      </div>
                     </td>
                     <td class="text-end tabular-nums">
                       {{ formatNumber(flag.rolloutPercentage) }}%
@@ -735,7 +1032,7 @@ function formatMetric(value: number | null): string {
                       {{ formatDate(flag.updatedAt) || t('admin.dash') }}
                     </td>
                     <td>
-                      <div class="flex flex-wrap items-center justify-end gap-1">
+                      <div class="flex flex-nowrap items-center justify-end gap-1.5 whitespace-nowrap">
                         <Button variant="outline" size="sm" @click="openRules(flag)">
                           {{ t('admin.actions.rules') }}
                           <span class="sr-only">{{ flag.flagKey }}</span>
@@ -788,9 +1085,9 @@ function formatMetric(value: number | null): string {
               <Table v-else :caption="t('admin.flags.captionExperiments')">
                 <thead>
                   <tr>
-                    <th scope="col">{{ t('admin.flags.key') }}</th>
+                    <th scope="col" class="whitespace-nowrap">{{ t('admin.flags.key') }}</th>
                     <th scope="col">{{ t('admin.flags.name') }}</th>
-                    <th scope="col">{{ t('admin.flags.status') }}</th>
+                    <th scope="col" class="whitespace-nowrap">{{ t('admin.flags.status') }}</th>
                     <th scope="col">
                       <span class="block text-end">{{ t('admin.flags.traffic') }}</span>
                     </th>
@@ -801,8 +1098,8 @@ function formatMetric(value: number | null): string {
                 </thead>
                 <tbody>
                   <tr v-for="experiment in props.experiments" :key="experiment.id">
-                    <td>
-                      <code class="break-all font-mono text-xs">
+                    <td class="whitespace-nowrap">
+                      <code class="whitespace-nowrap font-mono text-xs">
                         {{ experiment.experimentKey }}
                       </code>
                     </td>
@@ -811,7 +1108,7 @@ function formatMetric(value: number | null): string {
                         <span class="font-medium">{{ experiment.name }}</span>
                         <span
                           v-if="experiment.description"
-                          class="text-xs text-muted-foreground"
+                          class="line-clamp-1 max-w-xs text-xs text-muted-foreground"
                         >
                           {{ experiment.description }}
                         </span>
@@ -834,7 +1131,7 @@ function formatMetric(value: number | null): string {
                       {{ formatDate(experiment.updatedAt) || t('admin.dash') }}
                     </td>
                     <td>
-                      <div class="flex flex-wrap items-center justify-end gap-1">
+                      <div class="flex flex-nowrap items-center justify-end gap-1.5 whitespace-nowrap">
                         <Button
                           variant="outline"
                           size="sm"

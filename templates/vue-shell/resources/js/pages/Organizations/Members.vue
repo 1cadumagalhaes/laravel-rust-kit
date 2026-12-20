@@ -120,21 +120,21 @@ function confirmRemove(): void {
 
         <CardContent class="grid gap-3">
           <p v-if="roleForm.hasErrors" class="text-sm font-medium text-destructive" role="alert">
-            The member role could not be updated. Try again.
+            {{ t('org.members.updateError') }}
           </p>
 
           <p v-if="props.members.length === 0" class="text-sm text-muted-foreground">
             {{ t('common.empty') }}
           </p>
 
-          <Table v-else caption="Organization members">
+          <Table v-else :caption="t('org.members.caption')">
             <thead>
               <tr>
                 <th scope="col">{{ t('auth.name') }}</th>
                 <th scope="col">{{ t('auth.email') }}</th>
-                <th scope="col">Role</th>
-                <th scope="col">Joined</th>
-                <th scope="col"><span class="sr-only">Actions</span></th>
+                <th scope="col">{{ t('org.members.colRole') }}</th>
+                <th scope="col">{{ t('org.members.colJoined') }}</th>
+                <th scope="col"><span class="sr-only">{{ t('org.members.colActions') }}</span></th>
               </tr>
             </thead>
             <tbody>
@@ -155,7 +155,7 @@ function confirmRemove(): void {
                     :id="`member-role-${member.id}`"
                     :model-value="roleDrafts[member.id] ?? member.role"
                     :options="roleOptions()"
-                    :aria-label="`Role for ${member.name}`"
+                    :aria-label="t('org.members.roleAria', { name: member.name })"
                     :disabled="roleForm.processing"
                     class="min-w-36"
                     @update:model-value="(value: string | undefined) => changeRole(member, value)"
@@ -175,7 +175,7 @@ function confirmRemove(): void {
                     @click="askRemove(member)"
                   >
                     <UserX class="size-4" aria-hidden="true" />
-                    Remove
+                    {{ t('org.members.removeAction') }}
                     <span class="sr-only">{{ member.name }}</span>
                   </Button>
                 </td>
@@ -187,13 +187,18 @@ function confirmRemove(): void {
 
       <Dialog
         v-model:open="removeOpen"
-        title="Remove member"
-        description="The member loses access to this organization immediately."
+        :title="t('org.members.removeDialogTitle')"
+        :description="t('org.members.removeDialogDescription')"
       >
         <p class="text-sm text-muted-foreground">
           <template v-if="removeTarget">
-            Remove {{ removeTarget.name }} ({{ removeTarget.email }}) from
-            {{ props.account.name }}?
+            {{
+              t('org.members.removeDialogBody', {
+                name: removeTarget.name,
+                email: removeTarget.email,
+                org: props.account.name,
+              })
+            }}
           </template>
         </p>
         <p
@@ -201,12 +206,12 @@ function confirmRemove(): void {
           class="text-sm font-medium text-destructive"
           role="alert"
         >
-          The member could not be removed. Try again.
+          {{ t('org.members.removeError') }}
         </p>
         <template #footer>
           <Button variant="outline" @click="removeOpen = false">{{ t('common.cancel') }}</Button>
           <Button variant="destructive" :disabled="removeForm.processing" @click="confirmRemove">
-            Remove
+            {{ t('org.members.removeAction') }}
           </Button>
         </template>
       </Dialog>
