@@ -742,7 +742,7 @@ fn validate_email(email: &str) -> Result<String, laravel::Error> {
 
 /// A pragmatic address check: one `@`, a non-empty local part, and a dotted
 /// domain without whitespace.
-fn is_valid_email(email: &str) -> bool {
+pub(crate) fn is_valid_email(email: &str) -> bool {
     if email.is_empty()
         || email.len() > MAX_TEXT_LENGTH
         || email.chars().any(|character| character.is_whitespace())
@@ -845,7 +845,7 @@ fn current_config() -> AuthConfig {
 
 /// Send (or resend) the verification e-mail, logging instead of failing a flow
 /// that already committed its data.
-async fn send_verification(mail: &AuthMailService, config: &AuthConfig, user: &AuthUser) -> bool {
+pub(crate) async fn send_verification(mail: &AuthMailService, config: &AuthConfig, user: &AuthUser) -> bool {
     let Some(url) = verification_url(config, user) else {
         return false;
     };

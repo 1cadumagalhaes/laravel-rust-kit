@@ -13,10 +13,13 @@ use kit_mail_smtp::{KitMailSmtpServiceProvider, SmtpConfig, SmtpTlsMode};
 use laravel::auth::{Authenticate, Authenticated};
 use laravel::config::{Config, Env};
 use laravel::container::{Container, Inject, Registrar};
+use laravel::db;
 use laravel::foundation::{Providers, ServiceProvider};
 use laravel::http::middleware::ValidateSignature;
-use laravel::inertia::Page;
+use laravel::http::{IntoResponse, Json, Redirect, Request, Response, StatusCode};
+use laravel::inertia::{Page, ValidationErrors};
 use laravel::session::Session;
+use serde_json::{Map, Value, json};
 
 use crate::config::{AuthConfig, PasskeyConfig, TotpConfig};
 use crate::dto::{
@@ -36,10 +39,30 @@ use crate::privacy::AuthPrivacyHook;
 use crate::sessions::SessionService;
 use crate::social::{SocialAuthService, SocialClientResolver};
 use crate::totp::TotpService;
-use crate::user::{AuthUser, AuthUserProvider};
+use crate::user::{AuthUser, AuthUserProvider, normalize_email};
 
 const DEFAULT_MAIL_FROM: &str = "auth@example.test";
 const DEFAULT_APP_NAME: &str = "Laravel Rust Kit";
+const PROFILE_STATUS_KEY: &str = "kit.settings.profile_status";
+const APPEARANCE_STATUS_KEY: &str = "kit.settings.appearance_status";
+const THEME_SESSION_KEY: &str = "kit.theme";
+const THEME_PRESET_SESSION_KEY: &str = "kit.theme_preset";
+const MAX_PROFILE_NAME_CHARS: usize = 120;
+const MAX_PROFILE_EMAIL_CHARS: usize = 254;
+const AVAILABLE_LOCALES: [&str; 2] = ["en", "pt-BR"];
+const AVAILABLE_TIMEZONES: [&str; 9] = [
+    "UTC",
+    "America/Sao_Paulo",
+    "America/New_York",
+    "America/Chicago",
+    "America/Los_Angeles",
+    "Europe/London",
+    "Europe/Lisbon",
+    "Europe/Berlin",
+    "Asia/Tokyo",
+];
+const VALID_THEMES: [&str; 3] = ["light", "dark", "system"];
+const VALID_THEME_PRESETS: [&str; 5] = ["default", "zinc", "emerald", "amber", "rose"];
 
 /// Service provider for `kit-auth`.
 ///
@@ -628,6 +651,24 @@ impl ServiceProvider for AuthServiceProvider {
             route
                 .get(&route_path(&prefix, "/settings/security"), show_security_settings)
                 .middleware(Authenticate);
+            route
+                .get(&route_path(&prefix, "/settings/profile"), show_profile_settings)
+                .middleware(Authenticate);
+            route
+                .post(&route_path(&prefix, "/settings/profile"), update_profile_settings)
+                .middleware(Authenticate);
+            route
+                .get(
+                    &route_path(&prefix, "/settings/appearance"),
+                    show_appearance_settings,
+                )
+                .middleware(Authenticate);
+            route
+                .post(
+                    &route_path(&prefix, "/settings/appearance"),
+                    update_appearance_settings,
+                )
+                .middleware(Authenticate);
         });
     }
 
@@ -711,6 +752,300 @@ async fn show_security_settings(
         linked_social_providers,
         status: None,
     }))
+}
+
+fn wants_pure_json(request: &Request) -> bool {
+    request.wants_json() && request.header("x-inertia").is_none()
+}
+
+fn validation_error_response(
+    request: &Request,
+    config: &AuthConfig,
+    redirect_path: &str,
+    errors: ValidationErrors,
+) -> Response {
+    if wants_pure_json(request) {
+        let message = errors
+            .iter()
+            .find_map(|(_, messages)| messages.first().map(String::as_str))
+            .unwrap_or("The given data was invalid.")
+            .to_owned();
+        return Json(json!({
+            "message": message,
+            "errors": errors,
+        }))
+        .into_response()
+        .with_status(StatusCode::UNPROCESSABLE_ENTITY);
+    }
+
+    if let Some(inertia) = request.inertia() {
+        inertia.with_errors(errors);
+    }
+    let prefix = normalize_prefix(&config.route_prefix);
+    Redirect::to(route_path(&prefix, redirect_path))
+        .status(StatusCode::SEE_OTHER)
+        .into_response()
+}
+
+async fn show_profile_settings(
+    user: Authenticated<AuthUser>,
+    session: Session,
+) -> laravel::Result<Page> {
+    let dto = user
+        .0
+        .to_actor_context()
+        .to_auth_user_dto()
+        .ok_or_else(|| AuthError::Unauthenticated.into_laravel())?;
+    let status = session.get::<String>(PROFILE_STATUS_KEY);
+    Ok(laravel::inertia::render(
+        "Settings/Profile",
+        json!({
+            "user": dto,
+            "canChangeEmail": true,
+            "status": status,
+        }),
+    ))
+}
+
+async fn update_profile_settings(
+    user: Authenticated<AuthUser>,
+    session: Session,
+    config: Inject<AuthConfig>,
+    mail: Inject<AuthMailService>,
+    request: Request,
+) -> laravel::Result<Response> {
+    let input = request.parse::<Map<String, Value>>()?;
+    let mut errors = ValidationErrors::new();
+
+    let name = input
+        .get("name")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim()
+        .to_owned();
+    if name.is_empty() {
+        errors.add("name", "The name field is required.");
+    } else if name.chars().count() > MAX_PROFILE_NAME_CHARS {
+        errors.add("name", "The name may not be longer than 120 characters.");
+    }
+
+    let email = normalize_email(input.get("email").and_then(Value::as_str).unwrap_or(""));
+    if email.is_empty() {
+        errors.add("email", "The email field is required.");
+    } else if email.chars().count() > MAX_PROFILE_EMAIL_CHARS
+        || email.len() > MAX_PROFILE_EMAIL_CHARS
+    {
+        errors.add("email", "The email may not be longer than 254 characters.");
+    } else if !crate::password::is_valid_email(&email) {
+        errors.add("email", "The email field must be a valid email address.");
+    }
+
+    if !errors.is_empty() {
+        return Ok(validation_error_response(
+            &request,
+            &config,
+            "/settings/profile",
+            errors,
+        ));
+    }
+
+    let uid = user.0.id.as_uuid();
+    let duplicate = db::query!(
+        "SELECT id FROM users WHERE lower(email) = {email} AND id <> {uid} LIMIT 1"
+    )
+    .select_one()
+    .await
+    .map_err(|error| AuthError::Database(error.to_string()).into_laravel())?;
+    if duplicate.is_some() {
+        let errors =
+            ValidationErrors::new().with("email", "This email address is already registered.");
+        return Ok(validation_error_response(
+            &request,
+            &config,
+            "/settings/profile",
+            errors,
+        ));
+    }
+
+    let email_changed = email != normalize_email(&user.0.email);
+    let update_result = if email_changed {
+        db::query!(
+            "UPDATE users SET name = {name}, email = {email}, email_verified_at = NULL, updated_at = now() WHERE id = {uid}"
+        )
+        .update()
+        .await
+    } else {
+        db::query!(
+            "UPDATE users SET name = {name}, email = {email}, updated_at = now() WHERE id = {uid}"
+        )
+        .update()
+        .await
+    };
+    match update_result {
+        Ok(_) => {}
+        Err(error) if db::is_unique_violation(&error) => {
+            let errors =
+                ValidationErrors::new().with("email", "This email address is already registered.");
+            return Ok(validation_error_response(
+                &request,
+                &config,
+                "/settings/profile",
+                errors,
+            ));
+        }
+        Err(error) => return Err(AuthError::Database(error.to_string()).into_laravel()),
+    }
+
+    if email_changed && config.email_verification {
+        let mut updated_user = user.0.clone();
+        updated_user.name = name;
+        updated_user.email = email;
+        updated_user.email_verified_at = None;
+        crate::password::send_verification(&mail, &config, &updated_user).await;
+    }
+
+    if wants_pure_json(&request) {
+        return Ok(Json(json!({
+            "updated": true,
+            "emailChanged": email_changed,
+        }))
+        .into_response());
+    }
+
+    let status = if email_changed {
+        "Profile updated. Please verify your new e-mail address."
+    } else {
+        "Profile updated."
+    };
+    session.flash(PROFILE_STATUS_KEY, status);
+    let prefix = normalize_prefix(&config.route_prefix);
+    Ok(Redirect::to(route_path(&prefix, "/settings/profile"))
+        .status(StatusCode::SEE_OTHER)
+        .into_response())
+}
+
+async fn show_appearance_settings(session: Session) -> laravel::Result<Page> {
+    let current_theme = session
+        .get::<String>(THEME_SESSION_KEY)
+        .filter(|value| VALID_THEMES.contains(&value.as_str()));
+    let current_theme_preset = session
+        .get::<String>(THEME_PRESET_SESSION_KEY)
+        .filter(|value| VALID_THEME_PRESETS.contains(&value.as_str()));
+    let status = session.get::<String>(APPEARANCE_STATUS_KEY);
+    Ok(laravel::inertia::render(
+        "Settings/Appearance",
+        json!({
+            "availableLocales": AVAILABLE_LOCALES
+                .iter()
+                .map(|locale| (*locale).to_owned())
+                .collect::<Vec<String>>(),
+            "availableTimezones": AVAILABLE_TIMEZONES
+                .iter()
+                .map(|tz| (*tz).to_owned())
+                .collect::<Vec<String>>(),
+            "currentTheme": current_theme,
+            "currentThemePreset": current_theme_preset,
+            "status": status,
+        }),
+    ))
+}
+
+async fn update_appearance_settings(
+    user: Authenticated<AuthUser>,
+    session: Session,
+    config: Inject<AuthConfig>,
+    request: Request,
+) -> laravel::Result<Response> {
+    let input = request.parse::<Map<String, Value>>()?;
+    let mut errors = ValidationErrors::new();
+
+    let theme = input
+        .get("theme")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim()
+        .to_owned();
+    if !VALID_THEMES.contains(&theme.as_str()) {
+        errors.add("theme", "The selected theme is invalid.");
+    }
+
+    let theme_preset = match input.get("themePreset") {
+        None | Some(Value::Null) => None,
+        Some(Value::String(value)) => {
+            let trimmed = value.trim();
+            if trimmed.is_empty() {
+                None
+            } else if VALID_THEME_PRESETS.contains(&trimmed) {
+                Some(trimmed.to_owned())
+            } else {
+                errors.add("themePreset", "The selected theme preset is invalid.");
+                None
+            }
+        }
+        Some(_) => {
+            errors.add("themePreset", "The selected theme preset is invalid.");
+            None
+        }
+    };
+
+    let locale = input
+        .get("locale")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim()
+        .to_owned();
+    if !AVAILABLE_LOCALES.contains(&locale.as_str()) {
+        errors.add("locale", "The selected locale is invalid.");
+    }
+
+    let timezone = input
+        .get("timezone")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim()
+        .to_owned();
+    if !AVAILABLE_TIMEZONES.contains(&timezone.as_str()) {
+        errors.add("timezone", "The selected timezone is invalid.");
+    }
+
+    if !errors.is_empty() {
+        return Ok(validation_error_response(
+            &request,
+            &config,
+            "/settings/appearance",
+            errors,
+        ));
+    }
+
+    let uid = user.0.id.as_uuid();
+    db::query!(
+        "UPDATE users SET locale = {locale}, timezone = {timezone}, updated_at = now() WHERE id = {uid}"
+    )
+    .update()
+    .await
+    .map_err(|error| AuthError::Database(error.to_string()).into_laravel())?;
+
+    session.put(THEME_SESSION_KEY, &theme);
+    if let Some(preset) = &theme_preset {
+        session.put(THEME_PRESET_SESSION_KEY, preset);
+    }
+
+    if wants_pure_json(&request) {
+        return Ok(Json(json!({
+            "updated": true,
+            "theme": theme,
+            "themePreset": theme_preset,
+            "locale": locale,
+            "timezone": timezone,
+        }))
+        .into_response());
+    }
+
+    session.flash(APPEARANCE_STATUS_KEY, "Appearance preferences updated.");
+    let prefix = normalize_prefix(&config.route_prefix);
+    Ok(Redirect::to(route_path(&prefix, "/settings/appearance"))
+        .status(StatusCode::SEE_OTHER)
+        .into_response())
 }
 
 /// A mailer used only when the supplied mail configuration could not be built
