@@ -66,7 +66,7 @@ jobs:
       - run: cargo run --locked --bin export_types
       - run: git diff --exit-code resources/js/types/generated
       - run: npm ci
-      - run: npx vue-tsc --noEmit
+      - run: npm run typecheck
       - run: npm run build
 
   docker:

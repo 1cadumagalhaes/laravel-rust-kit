@@ -645,3 +645,741 @@ fn smoke_5_incremental_add_phase2_modules() {
 
     cargo_check_all_targets(&app_dir.join("Cargo.toml"), &target_dir, "incremental-phase2-app");
 }
+
+const ALL_PAGE_PATHS: &[&str] = &[
+    "Admin/Accounts",
+    "Admin/Audit",
+    "Admin/Billing",
+    "Admin/Dashboard",
+    "Admin/Flags",
+    "Admin/Jobs",
+    "Admin/UserDetail",
+    "Admin/Users",
+    "Auth/ForgotPassword",
+    "Auth/Login",
+    "Auth/MagicLink",
+    "Auth/MagicLinkConfirm",
+    "Auth/MfaChallenge",
+    "Auth/Register",
+    "Auth/ResetPassword",
+    "Auth/VerifyEmail",
+    "Billing/Overview",
+    "Billing/Payments",
+    "Billing/Plans",
+    "Billing/Subscription",
+    "Dashboard",
+    "Error",
+    "Notifications/Index",
+    "Notifications/Preferences",
+    "Organizations/Invitations",
+    "Organizations/Members",
+    "Organizations/Settings",
+    "Projects/Index",
+    "Settings/ApiKeys",
+    "Settings/Appearance",
+    "Settings/Connections",
+    "Settings/Privacy",
+    "Settings/Profile",
+    "Settings/Security",
+    "Storage/Index",
+    "Welcome",
+];
+
+fn collect_app_files(root: &Path, dir: &Path, out: &mut Vec<String>) {
+    let mut entries: Vec<_> = fs::read_dir(dir)
+        .unwrap_or_else(|err| panic!("failed to read {}: {err}", dir.display()))
+        .map(|entry| entry.expect("directory entry"))
+        .collect();
+    entries.sort_by_key(|entry| entry.path());
+    for entry in entries {
+        let path = entry.path();
+        let rel = path
+            .strip_prefix(root)
+            .expect("path under app root")
+            .to_string_lossy()
+            .replace('\\', "/");
+        if path.is_dir() {
+            let skip = rel == "target"
+                || rel.starts_with("target/")
+                || rel == "node_modules"
+                || rel.starts_with("node_modules/")
+                || rel == "public/build"
+                || rel.starts_with("public/build/");
+            if skip {
+                continue;
+            }
+            collect_app_files(root, &path, out);
+        } else {
+            out.push(rel);
+        }
+    }
+}
+
+fn package_name_matches_token(name: &str, token: &str) -> bool {
+    // Match package-name word components so `@vue/reactivity` does not trip
+    // the `react` token while `react-dom`, `@types/react`, and `@vue/shared`
+    // still match their ecosystems.
+    if name == token
+        || name.starts_with(&format!("{token}/"))
+        || name.starts_with(&format!("{token}-"))
+    {
+        return true;
+    }
+    for component in name.split(['/', '-']) {
+        let trimmed = component.trim_start_matches('@');
+        let without_digits = trimmed.trim_end_matches(|ch: char| ch.is_ascii_digit());
+        if trimmed == token || without_digits == token {
+            return true;
+        }
+    }
+    false
+}
+
+fn package_json_dependency_names(package_json: &Value) -> Vec<String> {
+    let mut names = Vec::new();
+    for section in [
+        "dependencies",
+        "devDependencies",
+        "peerDependencies",
+        "optionalDependencies",
+        "overrides",
+    ] {
+        if let Some(map) = package_json.get(section).and_then(Value::as_object) {
+            names.extend(map.keys().cloned());
+        }
+    }
+    names
+}
+
+fn package_lock_names(lock_json: &Value) -> Vec<String> {
+    let mut names = Vec::new();
+    if let Some(packages) = lock_json.get("packages").and_then(Value::as_object) {
+        for (key, entry) in packages {
+            if !key.is_empty() {
+                names.push(key.rsplit("node_modules/").next().unwrap_or(key).to_owned());
+            }
+            // Resolution entries also carry peer/optional edges that never appear
+            // as their own `packages` keys when they are unmet or dev-only.
+            for section in ["dependencies", "peerDependencies", "optionalDependencies"] {
+                if let Some(map) = entry.get(section).and_then(Value::as_object) {
+                    names.extend(map.keys().cloned());
+                }
+            }
+        }
+    }
+    if let Some(dependencies) = lock_json.get("dependencies").and_then(Value::as_object) {
+        names.extend(dependencies.keys().cloned());
+    }
+    names
+}
+
+fn assert_dependencies_avoid(
+    label: &str,
+    source: &str,
+    names: &[String],
+    forbidden: &[&str],
+) {
+    for name in names {
+        for token in forbidden {
+            assert!(
+                !package_name_matches_token(name, token),
+                "{label}: {source} contains forbidden `{token}` package `{name}`"
+            );
+        }
+    }
+}
+
+fn assert_package_slug(app_dir: &Path, expected_slug: &str) {
+    let package_json: Value = serde_json::from_str(
+        &fs::read_to_string(app_dir.join("package.json")).expect("read package.json"),
+    )
+    .expect("parse package.json");
+    assert_eq!(package_json["name"], expected_slug);
+    let lock_json: Value = serde_json::from_str(
+        &fs::read_to_string(app_dir.join("package-lock.json")).expect("read package-lock.json"),
+    )
+    .expect("parse package-lock.json");
+    assert_eq!(lock_json["name"], expected_slug);
+    assert_eq!(lock_json["packages"][""]["name"], expected_slug);
+}
+
+fn assert_pages_present(app_dir: &Path, frontend: &str) {
+    let ext = match frontend {
+        "vue" => "vue",
+        "react" => "tsx",
+        "svelte" => "svelte",
+        other => panic!("unexpected frontend `{other}`"),
+    };
+    for page in ALL_PAGE_PATHS {
+        let path = app_dir.join(format!("resources/js/pages/{page}.{ext}"));
+        assert!(
+            path.is_file(),
+            "{frontend}: missing page {}",
+            path.display()
+        );
+    }
+    let mut files = Vec::new();
+    collect_app_files(app_dir, app_dir, &mut files);
+    let page_files: Vec<&String> = files
+        .iter()
+        .filter(|rel| rel.starts_with("resources/js/pages/"))
+        .collect();
+    assert_eq!(
+        page_files.len(),
+        36,
+        "{frontend}: expected exactly 36 page files, got {page_files:?}"
+    );
+    let suffix = format!(".{ext}");
+    for rel in page_files {
+        assert!(
+            rel.ends_with(&suffix),
+            "{frontend}: page with wrong extension: {rel}"
+        );
+    }
+}
+
+fn assert_no_cross_frontend_contamination(app_dir: &Path, frontend: &str) {
+    let mut files = Vec::new();
+    collect_app_files(app_dir, app_dir, &mut files);
+
+    let forbidden_extensions: &[&str] = match frontend {
+        "react" => &[".vue", ".svelte"],
+        "svelte" => &[".vue", ".tsx"],
+        "vue" => &[".tsx", ".svelte"],
+        other => panic!("unexpected frontend `{other}`"),
+    };
+    for file in &files {
+        for ext in forbidden_extensions {
+            assert!(
+                !file.ends_with(ext),
+                "{frontend}: cross-frontend file `{file}`"
+            );
+        }
+    }
+
+    let package_json: Value = serde_json::from_str(
+        &fs::read_to_string(app_dir.join("package.json")).expect("read package.json"),
+    )
+    .expect("parse package.json");
+    let lock_json: Value = serde_json::from_str(
+        &fs::read_to_string(app_dir.join("package-lock.json")).expect("read package-lock.json"),
+    )
+    .expect("parse package-lock.json");
+
+    let forbidden_dependencies: &[&str] = match frontend {
+        "react" => &["vue", "reka-ui", "svelte", "bits-ui"],
+        "svelte" => &["vue", "reka-ui", "react", "@radix-ui"],
+        "vue" => &["react", "@radix-ui", "svelte", "bits-ui"],
+        other => panic!("unexpected frontend `{other}`"),
+    };
+    assert_dependencies_avoid(
+        frontend,
+        "package.json",
+        &package_json_dependency_names(&package_json),
+        forbidden_dependencies,
+    );
+    assert_dependencies_avoid(
+        frontend,
+        "package-lock.json",
+        &package_lock_names(&lock_json),
+        forbidden_dependencies,
+    );
+
+    let app_html = fs::read_to_string(app_dir.join("resources/views/app.html"))
+        .expect("read resources/views/app.html");
+    match frontend {
+        "react" => assert!(
+            app_html.contains("resources/js/app.tsx"),
+            "react app.html must reference resources/js/app.tsx: {app_html}"
+        ),
+        "vue" | "svelte" => assert!(
+            app_html.contains("resources/js/app.ts"),
+            "{frontend} app.html must reference resources/js/app.ts: {app_html}"
+        ),
+        other => panic!("unexpected frontend `{other}`"),
+    }
+    // React Fast Refresh is the only frontend that needs the dev preamble.
+    if frontend == "react" {
+        assert!(
+            app_html.contains("vite_react_refresh()"),
+            "react app.html must call vite_react_refresh(): {app_html}"
+        );
+    } else {
+        assert!(
+            !app_html.contains("vite_react_refresh()"),
+            "{frontend} app.html must not call vite_react_refresh(): {app_html}"
+        );
+    }
+
+    // Debug-only CSP nonce keeps the Vite dev / Fast Refresh inline scripts alive
+    // without loosening production's `script-src 'self'`.
+    let security_headers =
+        fs::read_to_string(app_dir.join("src/http/middleware/security_headers.rs"))
+            .expect("read src/http/middleware/security_headers.rs");
+    for needle in [
+        "laravel::str::random(32)",
+        "laravel::view::use_csp_nonce(&nonce)",
+        "'nonce-{nonce}'",
+    ] {
+        assert!(
+            security_headers.contains(needle),
+            "{frontend}: security_headers.rs must contain `{needle}`: {security_headers}"
+        );
+    }
+    assert!(
+        app_dir.join(".gitignore").is_file(),
+        "{frontend}: missing .gitignore"
+    );
+    if frontend == "svelte" {
+        assert!(
+            app_dir.join("svelte.config.js").is_file(),
+            "svelte: missing svelte.config.js"
+        );
+        let dockerfile = fs::read_to_string(app_dir.join("Dockerfile")).expect("read Dockerfile");
+        assert!(
+            dockerfile.contains("svelte.config.js"),
+            "svelte: Dockerfile must copy svelte.config.js: {dockerfile}"
+        );
+    }
+}
+
+fn maybe_run_npm_check(app_dir: &Path, label: &str) {
+    if std::env::var("KIT_CLI_RUN_NPM").as_deref() != Ok("1") {
+        return;
+    }
+    let start = Instant::now();
+    let ci = Command::new("npm")
+        .args(["ci", "--no-audit", "--no-fund"])
+        .current_dir(app_dir)
+        .output()
+        .expect("execute npm ci");
+    assert!(
+        ci.status.success(),
+        "npm ci failed for {label}\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&ci.stdout),
+        String::from_utf8_lossy(&ci.stderr)
+    );
+    let check = Command::new("npm")
+        .args(["run", "check"])
+        .current_dir(app_dir)
+        .output()
+        .expect("execute npm run check");
+    let elapsed = start.elapsed();
+    eprintln!(
+        "[smoke] npm ci + npm run check ({label}) finished in {:.2}s (status={})",
+        elapsed.as_secs_f64(),
+        check.status
+    );
+    assert!(
+        check.status.success(),
+        "npm run check failed for {label}\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&check.stdout),
+        String::from_utf8_lossy(&check.stderr)
+    );
+}
+
+#[test]
+fn smoke_6_matrix_lean_all_three_frontends() {
+    let root = workspace_root();
+    let target_dir = shared_target_dir(&root);
+    let tmp = tempfile::tempdir().expect("tempdir");
+
+    for frontend in ["vue", "react", "svelte"] {
+        let ext = match frontend {
+            "vue" => "vue",
+            "react" => "tsx",
+            _ => "svelte",
+        };
+
+        // 1. Personal-only lean app: auth only, log mail.
+        let personal_name = format!("lean-{frontend}-personal");
+        let personal_dir = tmp.path().join(&personal_name);
+        let personal_json = stdout_json(&run_cli(&[
+            "new",
+            personal_dir.to_str().unwrap(),
+            "--name",
+            &personal_name,
+            "--frontend",
+            frontend,
+            "--account-mode",
+            "personal",
+            "--modules",
+            "auth",
+            "--mail-driver",
+            "log",
+            "--kit-path",
+            root.to_str().unwrap(),
+            "--json",
+        ]));
+        assert_eq!(personal_json["ok"], true);
+        assert_eq!(personal_json["frontend"], frontend);
+        assert_eq!(personal_json["accountMode"], "personal_only");
+        assert_eq!(personal_json["appSlug"], personal_name);
+
+        assert!(personal_dir
+            .join(format!("resources/js/pages/Auth/Login.{ext}"))
+            .is_file());
+        assert!(personal_dir
+            .join(format!("resources/js/pages/Settings/Security.{ext}"))
+            .is_file());
+        assert!(personal_dir.join("resources/js/types/auth.ts").is_file());
+        assert!(personal_dir
+            .join("resources/js/types/generated/auth.ts")
+            .is_file());
+        assert!(personal_dir
+            .join("resources/js/types/generated/LoginPageProps.ts")
+            .is_file());
+
+        let omitted_pages = vec![
+            format!("resources/js/pages/Organizations/Members.{ext}"),
+            format!("resources/js/pages/Billing/Overview.{ext}"),
+            format!("resources/js/pages/Storage/Index.{ext}"),
+            format!("resources/js/pages/Notifications/Index.{ext}"),
+            format!("resources/js/pages/Settings/Privacy.{ext}"),
+            format!("resources/js/pages/Settings/Connections.{ext}"),
+            format!("resources/js/pages/Settings/ApiKeys.{ext}"),
+            format!("resources/js/pages/Admin/Dashboard.{ext}"),
+        ];
+        for rel in &omitted_pages {
+            assert!(
+                !personal_dir.join(rel).exists(),
+                "{personal_name}: expected `{rel}` to be absent"
+            );
+        }
+        for rel in [
+            "resources/js/types/tenancy.ts",
+            "resources/js/types/billing.ts",
+            "resources/js/types/storage.ts",
+            "resources/js/types/privacy.ts",
+            "resources/js/types/notifications.ts",
+            "resources/js/types/oauth.ts",
+            "resources/js/types/api.ts",
+            "resources/js/types/flags.ts",
+            "resources/js/types/admin.ts",
+            "resources/js/types/generated/tenancy.ts",
+            "resources/js/types/generated/BillingIntervalDto.ts",
+            "resources/js/types/generated/StorageObjectDto.ts",
+            "resources/js/types/generated/FeatureFlagDto.ts",
+            "resources/js/types/generated/AccountSettingsPageProps.ts",
+        ] {
+            assert!(
+                !personal_dir.join(rel).exists(),
+                "{personal_name}: expected `{rel}` to be absent"
+            );
+        }
+        assert_no_cross_frontend_contamination(&personal_dir, frontend);
+        assert_package_slug(&personal_dir, &personal_name);
+        let status = stdout_json(&run_cli(&[
+            "status",
+            "--app",
+            personal_dir.to_str().unwrap(),
+            "--json",
+        ]));
+        assert_eq!(status["managedFilesClean"], true);
+        assert_eq!(status["frontend"], frontend);
+        assert_eq!(status["accountMode"], "personal_only");
+        assert_eq!(status["installedModules"], serde_json::json!(["auth"]));
+        cargo_check_all_targets(
+            &personal_dir.join("Cargo.toml"),
+            &target_dir,
+            &personal_name,
+        );
+        maybe_run_npm_check(&personal_dir, &personal_name);
+
+        // 2. Organizations-only app: auth + tenancy, Organizations pages present.
+        let orgs_name = format!("lean-{frontend}-orgs");
+        let orgs_dir = tmp.path().join(&orgs_name);
+        let orgs_json = stdout_json(&run_cli(&[
+            "new",
+            orgs_dir.to_str().unwrap(),
+            "--name",
+            &orgs_name,
+            "--frontend",
+            frontend,
+            "--account-mode",
+            "organizations",
+            "--modules",
+            "auth,tenancy",
+            "--mail-driver",
+            "log",
+            "--kit-path",
+            root.to_str().unwrap(),
+            "--json",
+        ]));
+        assert_eq!(orgs_json["ok"], true);
+        assert_eq!(orgs_json["frontend"], frontend);
+        assert_eq!(orgs_json["accountMode"], "organizations_only");
+        assert_eq!(orgs_json["appSlug"], orgs_name);
+        for page in ["Invitations", "Members", "Settings"] {
+            assert!(
+                orgs_dir
+                    .join(format!("resources/js/pages/Organizations/{page}.{ext}"))
+                    .is_file(),
+                "{orgs_name}: missing Organizations/{page}.{ext}"
+            );
+        }
+        assert!(orgs_dir.join("resources/js/types/tenancy.ts").is_file());
+        assert!(orgs_dir
+            .join("resources/js/types/generated/tenancy.ts")
+            .is_file());
+        assert!(orgs_dir
+            .join("resources/js/types/generated/AccountSettingsPageProps.ts")
+            .is_file());
+        let omitted_org_pages = vec![
+            format!("resources/js/pages/Billing/Overview.{ext}"),
+            format!("resources/js/pages/Storage/Index.{ext}"),
+            format!("resources/js/pages/Notifications/Index.{ext}"),
+            format!("resources/js/pages/Settings/Privacy.{ext}"),
+            format!("resources/js/pages/Settings/Connections.{ext}"),
+            format!("resources/js/pages/Settings/ApiKeys.{ext}"),
+            format!("resources/js/pages/Admin/Dashboard.{ext}"),
+        ];
+        for rel in &omitted_org_pages {
+            assert!(
+                !orgs_dir.join(rel).exists(),
+                "{orgs_name}: expected `{rel}` to be absent"
+            );
+        }
+        for rel in [
+            "resources/js/types/billing.ts",
+            "resources/js/types/storage.ts",
+            "resources/js/types/flags.ts",
+            "resources/js/types/admin.ts",
+            "resources/js/types/generated/BillingIntervalDto.ts",
+            "resources/js/types/generated/StorageObjectDto.ts",
+            "resources/js/types/generated/FeatureFlagDto.ts",
+        ] {
+            assert!(
+                !orgs_dir.join(rel).exists(),
+                "{orgs_name}: expected `{rel}` to be absent"
+            );
+        }
+        assert_no_cross_frontend_contamination(&orgs_dir, frontend);
+        assert_package_slug(&orgs_dir, &orgs_name);
+        let orgs_status = stdout_json(&run_cli(&[
+            "status",
+            "--app",
+            orgs_dir.to_str().unwrap(),
+            "--json",
+        ]));
+        assert_eq!(orgs_status["managedFilesClean"], true);
+        assert_eq!(orgs_status["frontend"], frontend);
+        assert_eq!(orgs_status["accountMode"], "organizations_only");
+        assert_eq!(
+            orgs_status["installedModules"],
+            serde_json::json!(["auth", "tenancy"])
+        );
+        cargo_check_all_targets(&orgs_dir.join("Cargo.toml"), &target_dir, &orgs_name);
+        maybe_run_npm_check(&orgs_dir, &orgs_name);
+    }
+}
+
+#[test]
+fn smoke_7_matrix_incremental_add_all_three_frontends() {
+    let root = workspace_root();
+    let target_dir = shared_target_dir(&root);
+    let tmp = tempfile::tempdir().expect("tempdir");
+
+    for frontend in ["vue", "react", "svelte"] {
+        let app_name = format!("incremental-{frontend}");
+        let app_dir = tmp.path().join(&app_name);
+        let app = app_dir.to_str().unwrap();
+
+        let json = stdout_json(&run_cli(&[
+            "new",
+            app,
+            "--name",
+            &app_name,
+            "--frontend",
+            frontend,
+            "--account-mode",
+            "both",
+            "--modules",
+            "auth",
+            "--mail-driver",
+            "log",
+            "--kit-path",
+            root.to_str().unwrap(),
+            "--json",
+        ]));
+        assert_eq!(json["ok"], true, "{frontend}: new failed: {json}");
+
+        let custom_files: &[(&str, &str)] = &[
+            ("src/modules/mod.rs", "\n// CUSTOM_MARKER: modules/mod.rs\n"),
+            (
+                "src/modules/product.rs",
+                "\n// CUSTOM_MARKER: modules/product.rs\n",
+            ),
+            ("src/policies/mod.rs", "\n// CUSTOM_MARKER: policies/mod.rs\n"),
+            (
+                "resources/css/app.css",
+                "\n/* CUSTOM_MARKER: resources/css/app.css */\n",
+            ),
+            (
+                "resources/js/lib/i18n.ts",
+                "\n// CUSTOM_MARKER: resources/js/lib/i18n.ts\n",
+            ),
+        ];
+
+        let mut before: Vec<(&str, Vec<u8>, String)> = Vec::new();
+        for (rel, marker) in custom_files {
+            let path = app_dir.join(rel);
+            let mut content = fs::read_to_string(&path)
+                .unwrap_or_else(|err| panic!("{frontend}: read {rel}: {err}"));
+            content.push_str(marker);
+            let bytes = content.into_bytes();
+            fs::write(&path, &bytes).expect("write customized file");
+            before.push((*rel, bytes.clone(), sha256_hex(&bytes)));
+        }
+
+        let err = stderr_json(&run_cli(&["add", "admin", "--app", app, "--json"]));
+        assert_eq!(
+            err["error"]["code"], "MissingDependencies",
+            "{frontend}: admin before flags: {err}"
+        );
+        assert_eq!(err["error"]["missing"], serde_json::json!(["flags"]));
+
+        let tenancy = stdout_json(&run_cli(&["add", "tenancy", "--app", app, "--json"]));
+        assert_eq!(tenancy["ok"], true, "{frontend}: add tenancy: {tenancy}");
+        let billing = stdout_json(&run_cli(&[
+            "add",
+            "billing",
+            "--app",
+            app,
+            "--billing-providers",
+            "stripe,woovi",
+            "--json",
+        ]));
+        assert_eq!(billing["ok"], true, "{frontend}: add billing: {billing}");
+        for module in [
+            "storage",
+            "privacy",
+            "notifications",
+            "oauth",
+            "api",
+            "mcp",
+            "flags",
+            "admin",
+        ] {
+            let plan = stdout_json(&run_cli(&["add", module, "--app", app, "--json"]));
+            assert_eq!(plan["ok"], true, "{frontend}: add {module}: {plan}");
+        }
+
+        for (rel, expected_bytes, expected_sha) in &before {
+            let actual_bytes = fs::read(app_dir.join(rel))
+                .unwrap_or_else(|err| panic!("{frontend}: read {rel} after adds: {err}"));
+            let actual_sha = sha256_hex(&actual_bytes);
+            assert_eq!(
+                &actual_bytes, expected_bytes,
+                "{frontend}: customized {rel} bytes changed"
+            );
+            assert_eq!(
+                &actual_sha, expected_sha,
+                "{frontend}: customized {rel} SHA-256 changed"
+            );
+        }
+
+        assert_no_cross_frontend_contamination(&app_dir, frontend);
+        assert_pages_present(&app_dir, frontend);
+        assert_package_slug(&app_dir, &app_name);
+
+        let status = stdout_json(&run_cli(&["status", "--app", app, "--json"]));
+        assert_eq!(status["managedFilesClean"], true);
+        assert_eq!(status["frontend"], frontend);
+        assert_eq!(
+            status["installedModules"],
+            serde_json::json!([
+                "admin",
+                "api",
+                "auth",
+                "billing",
+                "flags",
+                "mcp",
+                "notifications",
+                "oauth",
+                "privacy",
+                "storage",
+                "tenancy"
+            ])
+        );
+        cargo_check_all_targets(&app_dir.join("Cargo.toml"), &target_dir, &app_name);
+        maybe_run_npm_check(&app_dir, &app_name);
+    }
+}
+
+#[test]
+fn smoke_8_matrix_full_saas_all_three_frontends() {
+    let root = workspace_root();
+    let target_dir = shared_target_dir(&root);
+    let tmp = tempfile::tempdir().expect("tempdir");
+
+    for frontend in ["vue", "react", "svelte"] {
+        let app_name = format!("full-saas-{frontend}");
+        let app_dir = tmp.path().join(&app_name);
+        let app = app_dir.to_str().unwrap();
+
+        let json = stdout_json(&run_cli(&[
+            "new",
+            app,
+            "--name",
+            &app_name,
+            "--frontend",
+            frontend,
+            "--account-mode",
+            "both",
+            "--modules",
+            "admin,api,auth,billing,flags,mcp,notifications,oauth,privacy,storage,tenancy",
+            "--billing-providers",
+            "stripe,abacate_pay,polar,woovi",
+            "--mail-driver",
+            "smtp",
+            "--kit-path",
+            root.to_str().unwrap(),
+            "--json",
+        ]));
+        assert_eq!(json["ok"], true, "{frontend}: new failed: {json}");
+        assert_eq!(json["frontend"], frontend);
+        assert_eq!(
+            json["billingProviders"],
+            serde_json::json!(["abacate_pay", "polar", "stripe", "woovi"])
+        );
+
+        assert_pages_present(&app_dir, frontend);
+        let generated_dir = app_dir.join("resources/js/types/generated");
+        let mut generated_ts = 0usize;
+        for entry in fs::read_dir(&generated_dir).expect("read generated types") {
+            let path = entry.expect("generated entry").path();
+            if path.extension().and_then(|ext| ext.to_str()) == Some("ts") {
+                generated_ts += 1;
+            }
+        }
+        assert_eq!(generated_ts, 124, "{frontend}: generated DTO count");
+        for required in [
+            "index.ts",
+            "admin.ts",
+            "api.ts",
+            "auth.ts",
+            "billing.ts",
+            "flags.ts",
+            "notifications.ts",
+            "oauth.ts",
+            "privacy.ts",
+            "storage.ts",
+            "tenancy.ts",
+        ] {
+            assert!(
+                generated_dir.join(required).is_file(),
+                "{frontend}: missing generated `{required}`"
+            );
+        }
+        assert_no_cross_frontend_contamination(&app_dir, frontend);
+        assert_package_slug(&app_dir, &app_name);
+
+        let status = stdout_json(&run_cli(&["status", "--app", app, "--json"]));
+        assert_eq!(status["managedFilesClean"], true);
+        assert_eq!(status["frontend"], frontend);
+        assert_eq!(status["accountMode"], "both");
+        cargo_check_all_targets(&app_dir.join("Cargo.toml"), &target_dir, &app_name);
+        maybe_run_npm_check(&app_dir, &app_name);
+    }
+}
