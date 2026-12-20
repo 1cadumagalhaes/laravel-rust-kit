@@ -263,9 +263,7 @@ function submitNote(): void {
               <Select
                 id="billing-provider"
                 v-model="providerFilter"
-                name="provider"
                 :options="providerOptions"
-                :aria-label="t('admin.filter.provider')"
               />
             </div>
 

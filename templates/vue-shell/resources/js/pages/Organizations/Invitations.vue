@@ -33,14 +33,13 @@ type InvitationStatus = 'pending' | 'accepted' | 'revoked' | 'expired';
 interface StatusAppearance {
   icon: Component;
   variant: BadgeVariant;
-  label: string;
 }
 
 const STATUS_APPEARANCE: Record<InvitationStatus, StatusAppearance> = {
-  pending: { icon: Clock, variant: 'warning', label: 'Pending' },
-  accepted: { icon: CircleCheck, variant: 'success', label: 'Accepted' },
-  revoked: { icon: Ban, variant: 'outline', label: 'Revoked' },
-  expired: { icon: XCircle, variant: 'destructive', label: 'Expired' },
+  pending: { icon: Clock, variant: 'warning' },
+  accepted: { icon: CircleCheck, variant: 'success' },
+  revoked: { icon: Ban, variant: 'outline' },
+  expired: { icon: XCircle, variant: 'destructive' },
 };
 
 /* Owner is never offered: an invitation cannot grant ownership. */
@@ -88,6 +87,10 @@ function roleLabel(role: AccountRole): string {
   return label === key ? role : label;
 }
 
+function statusLabel(status: InvitationStatus): string {
+  return t(`org.invitations.status.${status}`);
+}
+
 function submitInvite(): void {
   inviteForm.post('/organizations/invitations', {
     preserveScroll: true,
@@ -129,9 +132,9 @@ function confirmRevoke(): void {
 
       <Card v-if="props.canInvite">
         <CardHeader>
-          <CardTitle as="h2">Invite someone</CardTitle>
+          <CardTitle as="h2">{{ t('org.invitations.inviteTitle') }}</CardTitle>
           <CardDescription>
-            Send an invitation to join {{ props.account.name }}.
+            {{ t('org.invitations.inviteDescription', { org: props.account.name }) }}
           </CardDescription>
         </CardHeader>
 
@@ -163,7 +166,7 @@ function confirmRevoke(): void {
             </div>
 
             <div class="grid gap-2">
-              <Label for="invitation-role">Role</Label>
+              <Label for="invitation-role">{{ t('org.invitations.roleLabel') }}</Label>
               <Select
                 id="invitation-role"
                 v-model="inviteForm.role"
@@ -187,7 +190,7 @@ function confirmRevoke(): void {
           <CardFooter>
             <Button type="submit" :disabled="inviteForm.processing">
               <Mail class="size-4" aria-hidden="true" />
-              Send invitation
+              {{ t('org.invitations.sendAction') }}
             </Button>
           </CardFooter>
         </form>
@@ -195,10 +198,14 @@ function confirmRevoke(): void {
 
       <Card>
         <CardHeader>
-          <CardTitle as="h2">Pending and past invitations</CardTitle>
+          <CardTitle as="h2">{{ t('org.invitations.listTitle') }}</CardTitle>
           <CardDescription>
-            <span class="tabular-nums">{{ pendingCount }}</span> pending of
-            <span class="tabular-nums">{{ props.pendingInvitations.length }}</span> total.
+            {{
+              t('org.invitations.listDescription', {
+                pending: pendingCount,
+                total: props.pendingInvitations.length,
+              })
+            }}
           </CardDescription>
         </CardHeader>
 
@@ -208,23 +215,25 @@ function confirmRevoke(): void {
             class="flex flex-col items-center gap-2 rounded-lg border border-dashed border-border px-6 py-10 text-center"
           >
             <ShieldQuestion class="size-6 text-muted-foreground" aria-hidden="true" />
-            <p class="text-sm font-medium">No invitations yet</p>
+            <p class="text-sm font-medium">{{ t('org.invitations.emptyTitle') }}</p>
             <p class="text-sm text-muted-foreground">
               <template v-if="props.canInvite">
-                Invite a teammate with the form above.
+                {{ t('org.invitations.emptyCanInvite') }}
               </template>
-              <template v-else> Nobody has been invited to this organization. </template>
+              <template v-else> {{ t('org.invitations.emptyReadOnly') }} </template>
             </p>
           </div>
 
-          <Table v-else caption="Organization invitations">
+          <Table v-else :caption="t('org.invitations.caption')">
             <thead>
               <tr>
                 <th scope="col">{{ t('auth.email') }}</th>
-                <th scope="col">Role</th>
-                <th scope="col">Status</th>
-                <th scope="col">Expires</th>
-                <th scope="col"><span class="sr-only">Actions</span></th>
+                <th scope="col">{{ t('org.invitations.colRole') }}</th>
+                <th scope="col">{{ t('org.invitations.colStatus') }}</th>
+                <th scope="col">{{ t('org.invitations.colExpires') }}</th>
+                <th scope="col">
+                  <span class="sr-only">{{ t('org.invitations.colActions') }}</span>
+                </th>
               </tr>
             </thead>
             <tbody>
@@ -238,7 +247,7 @@ function confirmRevoke(): void {
                       class="size-3.5 shrink-0"
                       aria-hidden="true"
                     />
-                    {{ STATUS_APPEARANCE[invitationStatus(invitation)].label }}
+                    {{ statusLabel(invitationStatus(invitation)) }}
                   </Badge>
                 </td>
                 <td class="whitespace-nowrap tabular-nums">
@@ -251,7 +260,7 @@ function confirmRevoke(): void {
                     size="sm"
                     @click="askRevoke(invitation)"
                   >
-                    Revoke
+                    {{ t('org.invitations.revokeAction') }}
                     <span class="sr-only">{{ invitation.email }}</span>
                   </Button>
                 </td>
@@ -263,26 +272,24 @@ function confirmRevoke(): void {
 
       <Dialog
         v-model:open="revokeOpen"
-        title="Revoke invitation"
-        description="The invitation link stops working immediately."
+        :title="t('org.invitations.revokeDialogTitle')"
+        :description="t('org.invitations.revokeDialogDescription')"
       >
         <p class="text-sm text-muted-foreground">
           <template v-if="revokeTarget">
-            Revoke the pending invitation for {{ revokeTarget.email }}?
+            {{ t('org.invitations.revokeDialogBody', { email: revokeTarget.email }) }}
           </template>
           <template v-else>
-            Revoke one of the
-            <span class="tabular-nums">{{ revocableTargets.length }}</span>
-            pending invitations?
+            {{ t('org.invitations.revokeDialogBodyFallback', { count: revocableTargets.length }) }}
           </template>
         </p>
         <p v-if="revokeForm.hasErrors" class="text-sm font-medium text-destructive" role="alert">
-          The invitation could not be revoked. Try again.
+          {{ t('org.invitations.revokeError') }}
         </p>
         <template #footer>
           <Button variant="outline" @click="revokeOpen = false">{{ t('common.cancel') }}</Button>
           <Button variant="destructive" :disabled="revokeForm.processing" @click="confirmRevoke">
-            Revoke
+            {{ t('org.invitations.revokeAction') }}
           </Button>
         </template>
       </Dialog>

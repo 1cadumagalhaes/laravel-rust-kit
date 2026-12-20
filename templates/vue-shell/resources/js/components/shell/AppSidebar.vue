@@ -2,6 +2,7 @@
 import { computed, defineComponent, h, ref, watch, type Component, type PropType } from 'vue';
 import { Link } from '@inertiajs/vue3';
 import {
+  BarChart3,
   Bell,
   Building2,
   CreditCard,
@@ -70,6 +71,7 @@ const ICONS: Record<string, Component> = {
   'hard-drive': HardDrive,
   link: LinkIcon,
   'folder-kanban': FolderKanban,
+  'bar-chart-3': BarChart3,
   gauge: Gauge,
   flag: Flag,
   'scroll-text': ScrollText,
@@ -78,6 +80,8 @@ const ICONS: Record<string, Component> = {
 
 const KNOWN_LABELS_BY_PATH: Readonly<Record<string, string>> = {
   '/dashboard': 'nav.dashboard',
+  '/analytics': 'nav.analytics',
+  '/onboarding': 'nav.onboarding',
   '/projects': 'nav.projects',
   '/notifications': 'nav.notifications',
   '/storage': 'nav.storage',
@@ -151,9 +155,14 @@ const {
   showAccountSwitcher,
   sortedNavigation,
   adminNavigation,
+  unreadNotificationsCount,
 } = useShell();
 const { t } = useI18n();
 const { resolvedTheme, toggleTheme } = useTheme();
+
+const notificationBadgeText = computed(() =>
+  unreadNotificationsCount.value > 99 ? '99+' : String(unreadNotificationsCount.value),
+);
 
 const mobileOpen = ref(false);
 const menuButton = ref<HTMLButtonElement | null>(null);
@@ -550,6 +559,12 @@ const surfaces = computed<
                       aria-hidden="true"
                     />
                     <span class="truncate">{{ item.label }}</span>
+                    <span
+                      v-if="normalizePath(item.href) === '/notifications' && unreadNotificationsCount > 0"
+                      class="ms-auto inline-flex min-w-5 items-center justify-center rounded-full bg-primary px-1.5 py-0.5 text-[11px] font-semibold leading-none text-primary-foreground tabular-nums"
+                    >
+                      {{ notificationBadgeText }}
+                    </span>
                   </Link>
                 </li>
               </ul>

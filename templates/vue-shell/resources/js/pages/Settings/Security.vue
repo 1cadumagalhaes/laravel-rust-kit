@@ -1,7 +1,9 @@
 <script setup lang="ts">
-import { computed, nextTick, ref } from 'vue';
+import { computed, nextTick, reactive, ref } from 'vue';
 import { Head, router, useForm } from '@inertiajs/vue3';
 import {
+  Check,
+  Circle,
   CircleAlert,
   CircleCheck,
   KeyRound,
@@ -17,6 +19,9 @@ import {
   Unlink,
 } from 'lucide-vue-next';
 import SettingsLayout from '@/layouts/SettingsLayout.vue';
+import SocialProviderIcon, {
+  canonicalProviderLabel,
+} from '@/components/auth/SocialProviderIcon.vue';
 import Alert from '@/components/ui/Alert.vue';
 import AlertDescription from '@/components/ui/AlertDescription.vue';
 import AlertTitle from '@/components/ui/AlertTitle.vue';
@@ -29,8 +34,10 @@ import CardHeader from '@/components/ui/CardHeader.vue';
 import CardTitle from '@/components/ui/CardTitle.vue';
 import Dialog from '@/components/ui/Dialog.vue';
 import Input from '@/components/ui/Input.vue';
+import PasswordInput from '@/components/ui/PasswordInput.vue';
 import Table from '@/components/ui/Table.vue';
 import { useI18n } from '@/composables/useI18n';
+import { evaluatePasswordStrength } from '@/lib/validation';
 import {
   csrfHeaders,
   extractErrorMessage,
@@ -56,6 +63,12 @@ const passwordForm = useForm({
   password: '',
   password_confirmation: '',
 });
+const passwordDirty = reactive({
+  current_password: false,
+  password: false,
+  password_confirmation: false,
+});
+const passwordSubmitAttempted = ref(false);
 const passkeyName = ref('');
 const totpConfirmCode = ref('');
 const totpConfirmError = ref<string | null>(null);
@@ -116,16 +129,140 @@ function focusById(id: string): void {
   });
 }
 
-function focusFirstPasswordError(): void {
+const currentPasswordError = computed<string | null>(() => {
+  if (!passwordDirty.current_password && !passwordSubmitAttempted.value) {
+    return null;
+  }
+  return passwordForm.current_password.length === 0
+    ? t('validation.currentPasswordRequired')
+    : null;
+});
+const passwordStrength = computed(() => evaluatePasswordStrength(passwordForm.password));
+const showPasswordStrength = computed(() => passwordForm.password.length > 0);
+const strengthSegmentClass = computed(() => {
+  switch (passwordStrength.value.level) {
+    case 'weak':
+      return 'bg-destructive';
+    case 'fair':
+      return 'bg-warning';
+    case 'good':
+      return 'bg-info';
+    case 'strong':
+      return 'bg-success';
+  }
+});
+const strengthTextClass = computed(() => {
+  switch (passwordStrength.value.level) {
+    case 'weak':
+      return 'text-destructive';
+    case 'fair':
+      return 'text-warning';
+    case 'good':
+      return 'text-info';
+    case 'strong':
+      return 'text-success';
+  }
+});
+const passwordRuleItems = computed(() => [
+  {
+    key: 'minLength',
+    met: passwordStrength.value.rules.minLength,
+    label: t('validation.passwordRules.minLength'),
+  },
+  {
+    key: 'uppercase',
+    met: passwordStrength.value.rules.uppercase,
+    label: t('validation.passwordRules.uppercase'),
+  },
+  {
+    key: 'lowercase',
+    met: passwordStrength.value.rules.lowercase,
+    label: t('validation.passwordRules.lowercase'),
+  },
+  {
+    key: 'numberOrSymbol',
+    met: passwordStrength.value.rules.numberOrSymbol,
+    label: t('validation.passwordRules.numberOrSymbol'),
+  },
+]);
+const newPasswordError = computed<string | null>(() => {
+  if (!passwordDirty.password && !passwordSubmitAttempted.value) {
+    return null;
+  }
+  return passwordForm.password.length === 0 ? t('validation.passwordRequired') : null;
+});
+const confirmMatchState = computed<'idle' | 'match' | 'mismatch'>(() => {
+  if (passwordForm.password_confirmation.length === 0) {
+    return 'idle';
+  }
+  return passwordForm.password_confirmation === passwordForm.password ? 'match' : 'mismatch';
+});
+const confirmPasswordError = computed<string | null>(() => {
+  if (!passwordDirty.password_confirmation && !passwordSubmitAttempted.value) {
+    return null;
+  }
+  if (passwordForm.password_confirmation.length === 0) {
+    return t('validation.confirmPasswordRequired');
+  }
+  if (passwordForm.password_confirmation !== passwordForm.password) {
+    return t('validation.passwordMismatch');
+  }
+  return null;
+});
+const hasPasswordClientErrors = computed(
+  () =>
+    currentPasswordError.value !== null ||
+    newPasswordError.value !== null ||
+    confirmPasswordError.value !== null,
+);
+const currentPasswordDescribedBy = computed(() => {
   if (passwordForm.errors.current_password) {
+    return 'security-current-password-server-error';
+  }
+  if (currentPasswordError.value) {
+    return 'security-current-password-error';
+  }
+  return undefined;
+});
+const newPasswordDescribedBy = computed(() => {
+  const ids: string[] = [];
+  if (passwordForm.errors.password) {
+    ids.push('security-password-server-error');
+  } else if (newPasswordError.value) {
+    ids.push('security-password-error');
+  }
+  if (showPasswordStrength.value) {
+    ids.push('security-password-strength');
+  }
+  return ids.length > 0 ? ids.join(' ') : undefined;
+});
+const confirmPasswordDescribedBy = computed(() => {
+  if (passwordForm.errors.password_confirmation) {
+    return 'security-password-confirmation-server-error';
+  }
+  if (confirmMatchState.value !== 'idle') {
+    return 'security-password-confirmation-match';
+  }
+  if (confirmPasswordError.value) {
+    return 'security-password-confirmation-error';
+  }
+  return undefined;
+});
+
+function focusFirstPasswordError(): void {
+  if (passwordForm.errors.current_password || currentPasswordError.value) {
     focusById('security-current-password');
     return;
   }
-  if (passwordForm.errors.password) {
+  if (passwordForm.errors.password || newPasswordError.value) {
     focusById('security-password');
     return;
   }
-  if (passwordForm.errors.password_confirmation) {
+  if (
+    passwordForm.errors.password_confirmation ||
+    confirmMatchState.value === 'mismatch' ||
+    confirmPasswordError.value
+  ) {
     focusById('security-password-confirmation');
   }
 }
@@ -144,9 +281,23 @@ function socialRedirectHref(providerId: string): string {
 }
 
 function savePassword(): void {
+  passwordSubmitAttempted.value = true;
+  passwordDirty.current_password = true;
+  passwordDirty.password = true;
+  passwordDirty.password_confirmation = true;
+  if (hasPasswordClientErrors.value) {
+    focusFirstPasswordError();
+    return;
+  }
   passwordForm.put('/user/password', {
     preserveScroll: true,
-    onSuccess: () => passwordForm.reset(),
+    onSuccess: () => {
+      passwordForm.reset();
+      passwordDirty.current_password = false;
+      passwordDirty.password = false;
+      passwordDirty.password_confirmation = false;
+      passwordSubmitAttempted.value = false;
+    },
     onError: () => focusFirstPasswordError(),
   });
 }
@@ -533,6 +684,17 @@ async function unlinkSocialProvider(providerId: string): Promise<void> {
         </CardHeader>
         <CardContent>
           <form class="grid gap-4" novalidate @submit.prevent="savePassword">
+            <Alert
+              v-if="passwordSubmitAttempted && hasPasswordClientErrors"
+              variant="destructive"
+              role="alert"
+            >
+              <CircleAlert class="mt-0.5 size-5 shrink-0 text-destructive" aria-hidden="true" />
+              <AlertDescription class="text-foreground/90">
+                {{ t('validation.fixErrors') }}
+              </AlertDescription>
+            </Alert>
+
             <div class="grid gap-2">
               <label
                 for="security-current-password"
@@ -540,27 +702,37 @@ async function unlinkSocialProvider(providerId: string): Promise<void> {
               >
                 {{ t('settings.security.password.current') }}
               </label>
-              <Input
+              <PasswordInput
                 id="security-current-password"
                 v-model="passwordForm.current_password"
-                type="password"
                 autocomplete="current-password"
                 name="current_password"
                 required
-                :aria-invalid="passwordForm.errors.current_password ? 'true' : undefined"
-                :aria-describedby="
-                  passwordForm.errors.current_password
-                    ? 'security-current-password-error'
+                :aria-invalid="
+                  passwordForm.errors.current_password || currentPasswordError
+                    ? 'true'
                     : undefined
                 "
+                :aria-describedby="currentPasswordDescribedBy"
+                @blur="passwordDirty.current_password = true"
               />
               <p
                 v-if="passwordForm.errors.current_password"
+                id="security-current-password-server-error"
+                role="alert"
+                class="flex items-center gap-1.5 text-sm font-medium text-destructive"
+              >
+                <CircleAlert class="size-4 shrink-0" aria-hidden="true" />
+                <span>{{ passwordForm.errors.current_password }}</span>
+              </p>
+              <p
+                v-else-if="currentPasswordError"
                 id="security-current-password-error"
                 role="alert"
-                class="text-sm font-medium text-destructive"
+                class="flex items-center gap-1.5 text-sm font-medium text-destructive"
               >
-                {{ passwordForm.errors.current_password }}
+                <CircleAlert class="size-4 shrink-0" aria-hidden="true" />
+                <span>{{ currentPasswordError }}</span>
               </p>
             </div>
 
@@ -571,26 +743,82 @@ async function unlinkSocialProvider(providerId: string): Promise<void> {
               >
                 {{ t('auth.newPassword') }}
               </label>
-              <Input
+              <PasswordInput
                 id="security-password"
                 v-model="passwordForm.password"
-                type="password"
                 autocomplete="new-password"
                 name="password"
                 required
-                :aria-invalid="passwordForm.errors.password ? 'true' : undefined"
-                :aria-describedby="
-                  passwordForm.errors.password ? 'security-password-error' : undefined
+                :aria-invalid="
+                  passwordForm.errors.password || newPasswordError ? 'true' : undefined
                 "
+                :aria-describedby="newPasswordDescribedBy"
+                @blur="passwordDirty.password = true"
               />
               <p
                 v-if="passwordForm.errors.password"
+                id="security-password-server-error"
+                role="alert"
+                class="flex items-center gap-1.5 text-sm font-medium text-destructive"
+              >
+                <CircleAlert class="size-4 shrink-0" aria-hidden="true" />
+                <span>{{ passwordForm.errors.password }}</span>
+              </p>
+              <p
+                v-else-if="newPasswordError"
                 id="security-password-error"
                 role="alert"
-                class="text-sm font-medium text-destructive"
+                class="flex items-center gap-1.5 text-sm font-medium text-destructive"
               >
-                {{ passwordForm.errors.password }}
+                <CircleAlert class="size-4 shrink-0" aria-hidden="true" />
+                <span>{{ newPasswordError }}</span>
               </p>
+              <div
+                v-if="showPasswordStrength"
+                id="security-password-strength"
+                class="grid gap-2 pt-1"
+              >
+                <div class="flex items-center justify-between gap-2 text-xs">
+                  <span class="text-muted-foreground">
+                    {{ t('validation.passwordStrength.label') }}
+                  </span>
+                  <span aria-live="polite" :class="['font-medium', strengthTextClass]">
+                    {{ t(`validation.passwordStrength.${passwordStrength.level}`) }}
+                  </span>
+                </div>
+                <div class="grid grid-cols-4 gap-1.5" aria-hidden="true">
+                  <span
+                    v-for="segment in 4"
+                    :key="segment"
+                    :class="[
+                      'h-1.5 rounded-full transition-colors',
+                      segment <= passwordStrength.score ? strengthSegmentClass : 'bg-muted',
+                    ]"
+                  />
+                </div>
+                <ul class="grid gap-1 text-xs sm:grid-cols-2">
+                  <li
+                    v-for="rule in passwordRuleItems"
+                    :key="rule.key"
+                    :class="[
+                      'flex items-center gap-1.5',
+                      rule.met ? 'text-foreground' : 'text-muted-foreground',
+                    ]"
+                  >
+                    <Check
+                      v-if="rule.met"
+                      class="size-3.5 shrink-0 text-success"
+                      aria-hidden="true"
+                    />
+                    <Circle
+                      v-else
+                      class="size-3.5 shrink-0 text-muted-foreground"
+                      aria-hidden="true"
+                    />
+                    <span>{{ rule.label }}</span>
+                  </li>
+                </ul>
+              </div>
             </div>
 
             <div class="grid gap-2">
@@ -600,29 +828,62 @@ async function unlinkSocialProvider(providerId: string): Promise<void> {
               >
                 {{ t('auth.confirmPassword') }}
               </label>
-              <Input
+              <PasswordInput
                 id="security-password-confirmation"
                 v-model="passwordForm.password_confirmation"
-                type="password"
                 autocomplete="new-password"
                 name="password_confirmation"
                 required
                 :aria-invalid="
-                  passwordForm.errors.password_confirmation ? 'true' : undefined
-                "
-                :aria-describedby="
-                  passwordForm.errors.password_confirmation
-                    ? 'security-password-confirmation-error'
+                  passwordForm.errors.password_confirmation ||
+                  confirmMatchState === 'mismatch' ||
+                  confirmPasswordError
+                    ? 'true'
                     : undefined
                 "
+                :aria-describedby="confirmPasswordDescribedBy"
+                @blur="passwordDirty.password_confirmation = true"
               />
               <p
                 v-if="passwordForm.errors.password_confirmation"
+                id="security-password-confirmation-server-error"
+                role="alert"
+                class="flex items-center gap-1.5 text-sm font-medium text-destructive"
+              >
+                <CircleAlert class="size-4 shrink-0" aria-hidden="true" />
+                <span>{{ passwordForm.errors.password_confirmation }}</span>
+              </p>
+              <p
+                v-if="confirmMatchState !== 'idle' && !passwordForm.errors.password_confirmation"
+                id="security-password-confirmation-match"
+                aria-live="polite"
+                :class="[
+                  'flex items-center gap-1.5 text-sm font-medium',
+                  confirmMatchState === 'match' ? 'text-success' : 'text-destructive',
+                ]"
+              >
+                <CircleCheck
+                  v-if="confirmMatchState === 'match'"
+                  class="size-4 shrink-0"
+                  aria-hidden="true"
+                />
+                <CircleAlert v-else class="size-4 shrink-0" aria-hidden="true" />
+                <span>
+                  {{
+                    confirmMatchState === 'match'
+                      ? t('validation.passwordMatch')
+                      : t('validation.passwordMismatch')
+                  }}
+                </span>
+              </p>
+              <p
+                v-else-if="confirmPasswordError && !passwordForm.errors.password_confirmation"
                 id="security-password-confirmation-error"
                 role="alert"
-                class="text-sm font-medium text-destructive"
+                class="flex items-center gap-1.5 text-sm font-medium text-destructive"
               >
-                {{ passwordForm.errors.password_confirmation }}
+                <CircleAlert class="size-4 shrink-0" aria-hidden="true" />
+                <span>{{ confirmPasswordError }}</span>
               </p>
             </div>
 
@@ -918,7 +1179,10 @@ async function unlinkSocialProvider(providerId: string): Promise<void> {
               class="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border p-4"
             >
               <div class="flex flex-wrap items-center gap-2">
-                <span class="font-medium text-foreground">{{ provider.label }}</span>
+                <SocialProviderIcon :provider-id="provider.id" />
+                <span class="font-medium text-foreground">
+                  {{ canonicalProviderLabel(provider.id, provider.label) }}
+                </span>
                 <Badge v-if="isSocialLinked(provider.id)" variant="success">
                   <CircleCheck class="size-3" aria-hidden="true" />
                   {{ t('settings.security.social.connected') }}

@@ -32,6 +32,7 @@ import Label from '@/components/ui/Label.vue';
 import Select from '@/components/ui/Select.vue';
 import AppLayout from '@/layouts/AppLayout.vue';
 import { useI18n } from '@/composables/useI18n';
+import { useShell } from '@/composables/useShell';
 import { csrfHeaders, extractErrorMessage } from '@/lib/webauthn';
 import type { SelectOption } from '@/components/ui';
 import type {
@@ -83,31 +84,13 @@ const CAPABILITY_FLAGS: CapabilityFlag[] = [
   { flag: 'isMerchantOfRecord', labelKey: 'billing.capability.isMerchantOfRecord', icon: Building2 },
 ];
 
-const PROVIDER_LABELS: Record<BillingProviderId, string> = {
-  stripe: 'Stripe',
-  polar: 'Polar.sh',
-  abacate_pay: 'AbacatePay',
-  woovi: 'Woovi',
+const PAYMENT_METHOD_KEYS: Record<PaymentMethodKindDto, string> = {
+  card: 'billing.common.card',
+  pix_automatico: 'billing.common.pixAutomatico',
+  pix_manual: 'billing.common.pixManual',
+  boleto: 'billing.common.boleto',
+  other: 'billing.common.other',
 };
-
-const PAYMENT_METHOD_LABELS: Record<PaymentMethodKindDto, string> = {
-  card: 'Card',
-  pix_automatico: 'Pix Automático',
-  pix_manual: 'Pix',
-  boleto: 'Boleto',
-  other: 'Other',
-};
-
-const TAX_ID_POLICY_LABELS: Record<TaxIdPolicy, string> = {
-  required: 'Tax ID required',
-  optional: 'Tax ID optional',
-  prohibited: 'Tax ID not accepted',
-};
-
-const TAX_ID_TYPE_OPTIONS: SelectOption[] = [
-  { value: 'cpf', label: 'CPF (individual)' },
-  { value: 'cnpj', label: 'CNPJ (company)' },
-];
 
 const ACTIVE_SUBSCRIPTION_STATUSES = new Set([
   'active',
@@ -119,9 +102,25 @@ const ACTIVE_SUBSCRIPTION_STATUSES = new Set([
 
 const props = defineProps<BillingOverviewPageProps>();
 const { t, formatMoney } = useI18n();
+const { activeFlags, activeExperiments } = useShell();
+
+const taxIdTypeOptions = computed<SelectOption[]>(() => [
+  { value: 'cpf', label: t('billing.taxIdType.cpf') },
+  { value: 'cnpj', label: t('billing.taxIdType.cnpj') },
+]);
 
 function providerLabel(id: BillingProviderId): string {
-  return PROVIDER_LABELS[id] ?? id;
+  const key = `billing.provider.${id}`;
+  const label = t(key);
+  return label === key ? id : label;
+}
+
+function paymentMethodLabel(kind: PaymentMethodKindDto): string {
+  return t(PAYMENT_METHOD_KEYS[kind]);
+}
+
+function taxIdPolicyLabel(policy: TaxIdPolicy): string {
+  return t(`billing.taxIdPolicy.${policy}`);
 }
 
 function supportedMethods(capabilities: ProviderCapabilities): PaymentMethodKindDto[] {
@@ -202,7 +201,7 @@ const selectedMethods = computed<PaymentMethodKindDto[]>(() =>
 const paymentMethodOptions = computed<SelectOption[]>(() =>
   selectedMethods.value.map((method) => ({
     value: method,
-    label: PAYMENT_METHOD_LABELS[method],
+    label: paymentMethodLabel(method),
   })),
 );
 
@@ -210,10 +209,21 @@ const canCheckout = computed(
   () => selectedProvider.value !== null && paymentMethodOptions.value.length > 0,
 );
 
+const pixAutoEnabled = computed(() => activeFlags.value['billing.pix_auto'] === true);
+
+const pricingVariant = computed<string | null>(
+  () => activeExperiments.value['pricing_cta_copy'] ?? null,
+);
+
+/**
+ * Price used for display. Falls back to any active price when no provider is
+ * selected, so the plans grid still renders readable pricing on a deployment
+ * without billing adapters.
+ */
 function priceFor(plan: PlanDto): PlanPriceDto | null {
   const provider = selectedProvider.value;
   if (!provider) {
-    return null;
+    return plan.prices.find((price) => price.active) ?? plan.prices[0] ?? null;
   }
   return (
     plan.prices.find(
@@ -241,6 +251,52 @@ function intervalLabel(interval: BillingIntervalDto): string {
 
 function isCurrentPlan(plan: PlanDto): boolean {
   return currentSubscription.value !== null && currentSubscription.value.planKey === plan.planKey;
+}
+
+/** Pro plan (or the first paid plan) that carries the A/B tested CTA copy. */
+const experimentPlanKey = computed<string | null>(() => {
+  const paid = activePlans.value.filter((plan) => !plan.isFree);
+  const pro = paid.find((plan) => plan.planKey.toLowerCase().includes('pro'));
+  return (pro ?? paid[0])?.planKey ?? null;
+});
+
+const checkoutEnabled = computed(() => props.providers.length > 0);
+
+function checkoutButtonLabel(plan: PlanDto): string {
+  if (isCurrentPlan(plan)) {
+    return t('billing.common.currentPlan');
+  }
+  if (!checkoutEnabled.value) {
+    return t('billing.plans.checkoutDisabledNoProvider');
+  }
+  return ctaLabel(plan);
+}
+
+function ctaLabel(plan: PlanDto): string {
+  if (isCurrentPlan(plan)) {
+    return t('billing.common.currentPlan');
+  }
+  if (pricingVariant.value !== null && plan.planKey === experimentPlanKey.value) {
+    if (pricingVariant.value === 'control') {
+      return t('billing.plans.ctaControl');
+    }
+    if (pricingVariant.value === 'variant_a') {
+      return t('billing.plans.ctaVariantA');
+    }
+  }
+  return t('billing.plans.choosePlan');
+}
+
+function trackCheckoutStarted(): void {
+  if (pricingVariant.value === null) {
+    return;
+  }
+  void fetch('/experiments/pricing_cta_copy/outcome', {
+    method: 'POST',
+    credentials: 'same-origin',
+    headers: csrfHeaders(),
+    body: JSON.stringify({ outcomeKey: 'checkout_started' }),
+  }).catch(() => undefined);
 }
 
 const checkoutOpen = ref(false);
@@ -301,6 +357,10 @@ function openCheckout(plan: PlanDto): void {
   const price = priceFor(plan);
   if (!provider || !price) {
     return;
+  }
+  /** Only the experiment plan may be attributed to `pricing_cta_copy`. */
+  if (plan.planKey === experimentPlanKey.value) {
+    trackCheckoutStarted();
   }
   const baseUrl =
     typeof window !== 'undefined' ? window.location.origin : '';
@@ -419,156 +479,172 @@ async function submitCheckout(): Promise<void> {
       <Alert v-if="props.providers.length === 0" variant="warning" role="status">
         <CircleAlert class="mt-0.5 size-5 shrink-0 text-warning" aria-hidden="true" />
         <AlertDescription class="text-foreground/90">
-          No billing provider is configured for this application.
+          {{ t('billing.plans.noProviderNotice') }}
         </AlertDescription>
       </Alert>
 
-      <template v-else>
-        <Card>
-          <CardHeader>
-            <CardTitle as="h2">Provider</CardTitle>
-            <CardDescription>
-              Prices, payment methods and payer fields below follow the selected provider's declared
-              capabilities. Merchant country: {{ props.merchantCountry }}.
-            </CardDescription>
-          </CardHeader>
+      <Card v-if="props.providers.length > 0">
+        <CardHeader>
+          <CardTitle as="h2">{{ t('billing.common.provider') }}</CardTitle>
+          <CardDescription>
+            {{ t('billing.plans.providerDescription', { country: props.merchantCountry }) }}
+          </CardDescription>
+        </CardHeader>
 
-          <CardContent class="grid gap-6">
-            <div class="grid gap-2 sm:max-w-sm">
-              <Label for="billing-provider">Billing provider</Label>
-              <Select
-                id="billing-provider"
-                v-model="selectedProviderValue"
-                name="provider"
-                :options="providerOptions"
-                placeholder="Select a provider"
-              />
+        <CardContent class="grid gap-6">
+          <div class="grid gap-2 sm:max-w-sm">
+            <Label for="billing-provider">{{ t('billing.plans.selectProviderLabel') }}</Label>
+            <Select
+              id="billing-provider"
+              v-model="selectedProviderValue"
+              name="provider"
+              :options="providerOptions"
+              :placeholder="t('billing.plans.selectProviderPlaceholder')"
+            />
+          </div>
+
+          <div v-if="selectedProvider && capabilities" class="grid gap-3">
+            <div class="flex flex-wrap items-center gap-2">
+              <Badge variant="secondary">
+                <Building2 class="size-3.5 shrink-0" aria-hidden="true" />
+                {{ selectedProvider.environment }}
+              </Badge>
+              <Badge v-if="capabilities.isMerchantOfRecord" variant="info">
+                <Building2 class="size-3.5 shrink-0" aria-hidden="true" />
+                {{ t('billing.provider.merchantOfRecord') }}
+              </Badge>
+              <Badge variant="outline">
+                <ShieldCheck class="size-3.5 shrink-0" aria-hidden="true" />
+                {{ taxIdPolicyLabel(taxIdPolicy) }}
+              </Badge>
+              <Badge :variant="selectedMethods.length > 0 ? 'info' : 'destructive'">
+                <CreditCard class="size-3.5 shrink-0" aria-hidden="true" />
+                {{ t('billing.plans.paymentMethodsCount', { count: selectedMethods.length }) }}
+              </Badge>
             </div>
 
-            <div v-if="selectedProvider && capabilities" class="grid gap-3">
-              <div class="flex flex-wrap items-center gap-2">
-                <Badge variant="secondary">
-                  <Building2 class="size-3.5 shrink-0" aria-hidden="true" />
-                  {{ selectedProvider.environment }}
-                </Badge>
-                <Badge v-if="capabilities.isMerchantOfRecord" variant="info">
-                  <Building2 class="size-3.5 shrink-0" aria-hidden="true" />
-                  {{ t('billing.provider.merchantOfRecord') }}
-                </Badge>
-                <Badge variant="outline">
-                  <ShieldCheck class="size-3.5 shrink-0" aria-hidden="true" />
-                  {{ TAX_ID_POLICY_LABELS[taxIdPolicy] }}
-                </Badge>
-                <Badge :variant="selectedMethods.length > 0 ? 'info' : 'destructive'">
-                  <CreditCard class="size-3.5 shrink-0" aria-hidden="true" />
-                  <span class="tabular-nums">{{ selectedMethods.length }}</span>
-                  payment methods
-                </Badge>
-              </div>
+            <Alert
+              v-if="selectedProvider.provider === 'polar' && capabilities.isMerchantOfRecord"
+              variant="info"
+              role="note"
+            >
+              <Building2 class="mt-0.5 size-4 shrink-0 text-info" aria-hidden="true" />
+              <AlertDescription>
+                {{ t('billing.provider.polarBrazilNote') }}
+              </AlertDescription>
+            </Alert>
 
-              <Alert
-                v-if="selectedProvider.provider === 'polar' && capabilities.isMerchantOfRecord"
-                variant="info"
-                role="note"
-              >
-                <Building2 class="mt-0.5 size-4 shrink-0 text-info" aria-hidden="true" />
-                <AlertDescription>
-                  {{ t('billing.provider.polarBrazilNote') }}
-                </AlertDescription>
-              </Alert>
+            <ul class="flex flex-wrap gap-2">
+              <li v-for="entry in CAPABILITY_FLAGS" :key="entry.flag">
+                <Badge :variant="capabilities[entry.flag] ? 'success' : 'outline'">
+                  <component
+                    :is="capabilities[entry.flag] ? CheckCircle2 : MinusCircle"
+                    class="size-3.5 shrink-0"
+                    aria-hidden="true"
+                  />
+                  <component :is="entry.icon" class="size-3.5 shrink-0" aria-hidden="true" />
+                  <span>
+                    {{ capabilities[entry.flag] ? '' : `${t('billing.capability.noPrefix')} ` }}{{ t(entry.labelKey) }}
+                  </span>
+                </Badge>
+              </li>
+            </ul>
+          </div>
+        </CardContent>
+      </Card>
 
-              <ul class="flex flex-wrap gap-2">
-                <li v-for="entry in CAPABILITY_FLAGS" :key="entry.flag">
-                  <Badge :variant="capabilities[entry.flag] ? 'success' : 'outline'">
-                    <component
-                      :is="capabilities[entry.flag] ? CheckCircle2 : MinusCircle"
-                      class="size-3.5 shrink-0"
-                      aria-hidden="true"
-                    />
-                    <component :is="entry.icon" class="size-3.5 shrink-0" aria-hidden="true" />
-                    <span>
-                      {{ capabilities[entry.flag] ? '' : `${t('billing.capability.noPrefix')} ` }}{{ t(entry.labelKey) }}
-                    </span>
-                  </Badge>
-                </li>
-              </ul>
-            </div>
-          </CardContent>
-        </Card>
-
-        <section class="grid gap-4" aria-labelledby="billing-plans-heading">
+      <section class="grid gap-4" aria-labelledby="billing-plans-heading">
+        <div class="flex flex-wrap items-center gap-2">
           <h2 id="billing-plans-heading" class="text-lg font-semibold tracking-tight">
             {{ t('nav.plans') }}
           </h2>
+          <Badge v-if="pixAutoEnabled" variant="info">{{ t('billing.plans.pixAutoBadge') }}</Badge>
+          <Badge v-if="pricingVariant" variant="secondary">
+            {{ t('billing.plans.experimentBadge', { variant: pricingVariant }) }}
+          </Badge>
+        </div>
 
-          <p v-if="activePlans.length === 0" class="text-sm text-muted-foreground">
-            {{ t('common.empty') }}
-          </p>
+        <p v-if="activePlans.length === 0" class="text-sm text-muted-foreground">
+          {{ t('common.empty') }}
+        </p>
 
-          <div v-else class="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
-            <Card v-for="card in planCards" :key="card.plan.id">
-              <CardHeader>
-                <div class="flex flex-wrap items-center gap-2">
-                  <CardTitle as="h3">{{ card.plan.name }}</CardTitle>
-                  <Badge v-if="isCurrentPlan(card.plan)" variant="success">
-                    <CheckCircle2 class="size-3.5 shrink-0" aria-hidden="true" />
-                    Current plan
-                  </Badge>
-                </div>
-                <CardDescription>{{ card.plan.description ?? '' }}</CardDescription>
-              </CardHeader>
+        <div v-else class="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
+          <Card v-for="card in planCards" :key="card.plan.id">
+            <CardHeader>
+              <div class="flex flex-wrap items-center gap-2">
+                <CardTitle as="h3">{{ card.plan.name }}</CardTitle>
+                <Badge v-if="isCurrentPlan(card.plan)" variant="success">
+                  <CheckCircle2 class="size-3.5 shrink-0" aria-hidden="true" />
+                  {{ t('billing.common.currentPlan') }}
+                </Badge>
+              </div>
+              <CardDescription>{{ card.plan.description ?? '' }}</CardDescription>
+            </CardHeader>
 
-              <CardContent class="grid gap-4">
-                <div class="grid gap-1">
-                  <p v-if="card.price" class="flex flex-wrap items-baseline gap-2">
-                    <span class="text-2xl font-semibold tabular-nums">
-                      {{ formatMoney(card.price.amount) }}
-                    </span>
-                    <span class="text-sm text-muted-foreground">
-                      {{ intervalLabel(card.price.interval) }}
-                    </span>
-                  </p>
-                  <p v-else-if="card.plan.isFree" class="text-2xl font-semibold tabular-nums">
-                    Free
-                  </p>
-                  <p v-else class="text-sm text-muted-foreground">
-                    Not available from this provider.
-                  </p>
-                </div>
+            <CardContent class="grid gap-4">
+              <div class="grid gap-1">
+                <p v-if="card.price" class="flex flex-wrap items-baseline gap-2">
+                  <span class="text-2xl font-semibold tabular-nums">
+                    {{ formatMoney(card.price.amount) }}
+                  </span>
+                  <span class="text-sm text-muted-foreground">
+                    {{ intervalLabel(card.price.interval) }}
+                  </span>
+                </p>
+                <p v-else-if="card.plan.isFree" class="text-2xl font-semibold tabular-nums">
+                  {{ t('billing.common.free') }}
+                </p>
+                <p v-else class="text-sm text-muted-foreground">
+                  {{ t('billing.plans.notAvailableFromProvider') }}
+                </p>
+              </div>
 
-                <ul v-if="card.plan.features.length > 0" class="grid gap-2">
-                  <li
-                    v-for="feature in card.plan.features"
-                    :key="feature"
-                    class="flex items-start gap-2 text-sm"
-                  >
-                    <CheckCircle2 class="mt-0.5 size-4 shrink-0 text-success" aria-hidden="true" />
-                    <span>{{ feature }}</span>
-                  </li>
-                </ul>
-              </CardContent>
-
-              <CardFooter>
-                <Button
-                  v-if="card.price && !card.plan.isFree"
-                  :disabled="!canCheckout || isCurrentPlan(card.plan)"
-                  @click="openCheckout(card.plan)"
+              <ul v-if="card.plan.features.length > 0" class="grid gap-2">
+                <li
+                  v-for="feature in card.plan.features"
+                  :key="feature"
+                  class="flex items-start gap-2 text-sm"
                 >
-                  {{ isCurrentPlan(card.plan) ? 'Current plan' : 'Choose plan' }}
-                  <span class="sr-only">{{ card.plan.name }}</span>
-                </Button>
-                <Button v-else-if="card.plan.isFree" variant="outline" disabled>Included</Button>
-                <Button v-else variant="outline" disabled>Unavailable</Button>
-              </CardFooter>
-            </Card>
-          </div>
-        </section>
-      </template>
+                  <CheckCircle2 class="mt-0.5 size-4 shrink-0 text-success" aria-hidden="true" />
+                  <span>{{ feature }}</span>
+                </li>
+              </ul>
+            </CardContent>
+
+            <CardFooter class="flex-col items-stretch gap-2">
+              <Button
+                v-if="card.price && !card.plan.isFree"
+                :disabled="!canCheckout || isCurrentPlan(card.plan)"
+                @click="openCheckout(card.plan)"
+              >
+                {{ checkoutButtonLabel(card.plan) }}
+                <span class="sr-only">{{ card.plan.name }}</span>
+              </Button>
+              <Button v-else-if="card.plan.isFree" variant="outline" disabled>
+                {{ t('billing.common.included') }}
+              </Button>
+              <Button v-else variant="outline" disabled>
+                {{ t('billing.common.unavailable') }}
+              </Button>
+              <p
+                v-if="!card.plan.isFree && !canCheckout"
+                class="text-xs text-muted-foreground"
+              >
+                {{ t('billing.plans.noProviderCheckoutHint') }}
+              </p>
+            </CardFooter>
+          </Card>
+        </div>
+      </section>
 
       <Dialog
         v-model:open="checkoutOpen"
-        :title="selectedPlan ? `Checkout: ${selectedPlan.name}` : 'Checkout'"
-        description="Confirm the payment method and payer details for this plan."
+        :title="
+          selectedPlan
+            ? t('billing.plans.checkoutTitle', { plan: selectedPlan.name })
+            : t('billing.plans.checkoutTitleDefault')
+        "
+        :description="t('billing.plans.checkoutDescription')"
       >
         <form class="grid gap-4" novalidate @submit.prevent="submitCheckout">
           <div v-if="selectedPlan" class="rounded-lg border border-border p-3 text-sm">
@@ -584,13 +660,13 @@ async function submitCheckout(): Promise<void> {
           </div>
 
           <div class="grid gap-2">
-            <Label for="checkout-payment-method">Payment method</Label>
+            <Label for="checkout-payment-method">{{ t('billing.plans.paymentMethodLabel') }}</Label>
             <Select
               id="checkout-payment-method"
               v-model="checkoutForm.paymentMethod"
               name="payment_method"
               :options="paymentMethodOptions"
-              placeholder="Select a payment method"
+              :placeholder="t('billing.plans.paymentMethodPlaceholder')"
               :disabled="checkoutProcessing || paymentMethodOptions.length === 0"
             />
           </div>
@@ -611,7 +687,7 @@ async function submitCheckout(): Promise<void> {
           </div>
 
           <div class="grid gap-2">
-            <Label for="checkout-name">{{ t('auth.name') }} (optional)</Label>
+            <Label for="checkout-name">{{ t('billing.plans.nameOptional') }}</Label>
             <Input
               id="checkout-name"
               :model-value="checkoutForm.payer.name ?? ''"
@@ -627,34 +703,32 @@ async function submitCheckout(): Promise<void> {
 
           <fieldset v-if="collectsPayerTaxFields" class="grid gap-4 rounded-lg border border-border p-4">
             <legend class="px-1 text-sm font-medium">
-              Payer tax details
+              {{ t('billing.plans.taxDetailsLegend') }}
               <span v-if="requiresPayerTaxFields" class="text-destructive">*</span>
             </legend>
             <p id="checkout-tax-hint" class="text-sm text-muted-foreground">
-              <template v-if="requiresPayerTaxFields">
-                This provider requires a tax identifier and phone number for the selected payment
-                method.
-              </template>
-              <template v-else>
-                This provider accepts optional tax details. Leave them blank to skip.
-              </template>
+              {{
+                requiresPayerTaxFields
+                  ? t('billing.plans.taxDetailsRequiredHint')
+                  : t('billing.plans.taxDetailsOptionalHint')
+              }}
             </p>
 
             <div class="grid gap-4 sm:grid-cols-2">
               <div class="grid gap-2">
-                <Label for="checkout-tax-id-type">Tax identifier type</Label>
+                <Label for="checkout-tax-id-type">{{ t('billing.plans.taxIdTypeLabel') }}</Label>
                 <Select
                   id="checkout-tax-id-type"
                   :model-value="checkoutForm.payer.taxIdType ?? 'cpf'"
                   name="tax_id_type"
-                  :options="TAX_ID_TYPE_OPTIONS"
+                  :options="taxIdTypeOptions"
                   :disabled="checkoutProcessing"
                   @update:model-value="setTaxIdType"
                 />
               </div>
 
               <div class="grid gap-2">
-                <Label for="checkout-tax-id">Tax identifier</Label>
+                <Label for="checkout-tax-id">{{ t('billing.plans.taxIdLabel') }}</Label>
                 <Input
                   id="checkout-tax-id"
                   :model-value="checkoutForm.payer.taxId ?? ''"
@@ -673,7 +747,7 @@ async function submitCheckout(): Promise<void> {
               </div>
 
               <div class="grid gap-2">
-                <Label for="checkout-phone">Phone</Label>
+                <Label for="checkout-phone">{{ t('billing.plans.phoneLabel') }}</Label>
                 <Input
                   id="checkout-phone"
                   :model-value="checkoutForm.payer.phone ?? ''"
@@ -691,7 +765,7 @@ async function submitCheckout(): Promise<void> {
               </div>
 
               <div class="grid gap-2">
-                <Label for="checkout-country">Country</Label>
+                <Label for="checkout-country">{{ t('billing.plans.countryLabel') }}</Label>
                 <Input
                   id="checkout-country"
                   :model-value="checkoutForm.payer.country ?? ''"
@@ -724,7 +798,7 @@ async function submitCheckout(): Promise<void> {
               type="submit"
               :disabled="checkoutProcessing || !canCheckout || checkoutForm.paymentMethod === ''"
             >
-              Continue to payment
+              {{ t('billing.plans.continueToPayment') }}
             </Button>
           </div>
         </form>

@@ -2,6 +2,7 @@
 import { ref } from 'vue';
 import { Head, useForm } from '@inertiajs/vue3';
 import { TriangleAlert } from 'lucide-vue-next';
+import Badge from '@/components/ui/Badge.vue';
 import Button from '@/components/ui/Button.vue';
 import Card from '@/components/ui/Card.vue';
 import CardContent from '@/components/ui/CardContent.vue';
@@ -14,16 +15,10 @@ import Input from '@/components/ui/Input.vue';
 import Label from '@/components/ui/Label.vue';
 import AppLayout from '@/layouts/AppLayout.vue';
 import { useI18n } from '@/composables/useI18n';
-import type { AccountMode, AccountRole, AccountSettingsPageProps } from '@/types/tenancy';
+import type { AccountRole, AccountSettingsPageProps } from '@/types/tenancy';
 
 const props = defineProps<AccountSettingsPageProps>();
 const { t } = useI18n();
-
-const ACCOUNT_MODE_LABELS: Record<AccountMode, string> = {
-  personal_only: 'Personal accounts only',
-  organizations_only: 'Organization accounts only',
-  both: 'Personal and organization accounts',
-};
 
 function roleLabel(role: AccountRole): string {
   const key = `org.role.${role}`;
@@ -65,15 +60,11 @@ function confirmDelete(): void {
 
       <Card>
         <CardHeader>
-          <CardTitle as="h2">Organization profile</CardTitle>
-          <CardDescription>
-            {{ props.account.name }}
-            <span class="ms-1 inline-flex rounded-md border border-border px-2 py-0.5 text-xs font-semibold tabular-nums">
-              {{ roleLabel(props.account.role) }}
-            </span>
-            <span class="ms-2 text-xs text-muted-foreground">
-              {{ ACCOUNT_MODE_LABELS[props.accountMode] }}
-            </span>
+          <CardTitle as="h2">{{ t('org.settings.profileTitle') }}</CardTitle>
+          <CardDescription class="flex flex-wrap items-center gap-2">
+            <span>{{ props.account.name }}</span>
+            <Badge variant="outline">{{ roleLabel(props.account.role) }}</Badge>
+            <span class="text-xs">{{ t('org.settings.accountMode.' + props.accountMode) }}</span>
           </CardDescription>
         </CardHeader>
 
@@ -101,7 +92,7 @@ function confirmDelete(): void {
             </div>
 
             <div class="grid gap-2">
-              <Label for="organization-slug">Slug</Label>
+              <Label for="organization-slug">{{ t('org.settings.slugLabel') }}</Label>
               <Input
                 id="organization-slug"
                 v-model="profileForm.slug"
@@ -115,7 +106,7 @@ function confirmDelete(): void {
                 :aria-describedby="profileForm.errors.slug ? 'organization-slug-hint organization-slug-error' : 'organization-slug-hint'"
               />
               <p id="organization-slug-hint" class="text-sm text-muted-foreground">
-                Used in organization URLs. Changing it breaks existing links.
+                {{ t('org.settings.slugHint') }}
               </p>
               <p
                 v-if="profileForm.errors.slug"
@@ -128,7 +119,7 @@ function confirmDelete(): void {
             </div>
 
             <p v-if="!props.canUpdate" class="text-sm text-muted-foreground">
-              Your role cannot change the organization profile.
+              {{ t('org.settings.cannotUpdate') }}
             </p>
           </CardContent>
 
@@ -144,20 +135,19 @@ function confirmDelete(): void {
         <CardHeader>
           <CardTitle as="h2" class="flex items-center gap-2">
             <TriangleAlert class="size-5 shrink-0 text-destructive" aria-hidden="true" />
-            Danger zone
+            {{ t('org.settings.dangerZoneTitle') }}
           </CardTitle>
           <CardDescription>
-            Deleting the organization removes its members, invitations, subscriptions and payment
-            history. This cannot be undone.
+            {{ t('org.settings.dangerZoneDescription') }}
           </CardDescription>
         </CardHeader>
 
         <CardContent class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <p class="text-sm text-muted-foreground">
             <template v-if="props.canDelete">
-              Permanently removes {{ props.account.name }} and everything it owns.
+              {{ t('org.settings.deleteWarning', { name: props.account.name }) }}
             </template>
-            <template v-else> Your role cannot delete this organization. </template>
+            <template v-else> {{ t('org.settings.cannotDelete') }} </template>
           </p>
 
           <Button variant="destructive" :disabled="!props.canDelete" @click="deleteOpen = true">
@@ -168,19 +158,18 @@ function confirmDelete(): void {
 
       <Dialog
         v-model:open="deleteOpen"
-        title="Delete organization"
-        description="This permanently deletes the organization and all of its data."
+        :title="t('org.settings.deleteDialogTitle')"
+        :description="t('org.settings.deleteDialogDescription')"
       >
         <p class="text-sm text-muted-foreground">
-          Members lose access immediately and the organization slug becomes available to other
-          accounts. This action cannot be undone.
+          {{ t('org.settings.deleteDialogBody') }}
         </p>
         <p
           v-if="deleteForm.hasErrors"
           class="text-sm font-medium text-destructive"
           role="alert"
         >
-          The organization could not be deleted. Try again.
+          {{ t('org.settings.deleteError') }}
         </p>
         <template #footer>
           <Button variant="outline" @click="deleteOpen = false">{{ t('common.cancel') }}</Button>

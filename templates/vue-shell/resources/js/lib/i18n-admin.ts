@@ -332,6 +332,35 @@ export const adminEnMessages: Readonly<Record<string, string>> = {
   'admin.flags.resultsNoOutcomes': 'No outcomes recorded for this variant.',
   'admin.flags.manageDenied': 'You need the admin.flags.manage permission to change flags or experiments.',
 
+  // Flags: inline toggle and live simulator
+  'admin.flags.toggleAria': 'Toggle flag {key}',
+  'admin.flags.toggleSuccess': 'Flag updated.',
+  'admin.flags.toggleError': 'Could not update the flag. Try again.',
+  'admin.flags.simulator.title': 'Live Demo & Simulator',
+  'admin.flags.simulator.description':
+    'Feature flags are on/off switches that take effect the moment you toggle them and change what the app shows. A/B experiments instead split people between weighted variants, record exposures and conversions, and let you compare which variant wins.',
+  'admin.flags.simulator.liveScreensHeading': 'Live screens',
+  'admin.flags.simulator.screenDashboard':
+    'Controls the cohort & conversion insights card on the dashboard.',
+  'admin.flags.simulator.screenPixAuto':
+    'Highlights automatic Pix checkout messaging on the plans page.',
+  'admin.flags.simulator.screenPricingCta':
+    'A/B test switching the Pro plan CTA copy and tracking checkout starts.',
+  'admin.flags.simulator.openScreen': 'Open screen',
+  'admin.flags.simulator.flagLabel': 'Flag',
+  'admin.flags.simulator.flagPlaceholder': 'Select a flag',
+  'admin.flags.simulator.evaluateAction': 'Evaluate now',
+  'admin.flags.simulator.evaluating': 'Evaluating…',
+  'admin.flags.simulator.evaluateError': 'Could not evaluate the flag. Try again.',
+  'admin.flags.simulator.noFlags': 'Create a feature flag to try the simulator.',
+  'admin.flags.simulator.resultEnabled': 'Enabled',
+  'admin.flags.simulator.resultDisabled': 'Disabled',
+  'admin.flags.simulator.resultReason': 'Reason',
+  'admin.flags.simulator.resultBucket': 'Bucket',
+  'admin.flags.simulator.resultRollout': 'Rollout',
+  'admin.flags.simulator.resultScope': 'Scope',
+  'admin.flags.simulator.resultNone': 'Select a flag and evaluate to see the result.',
+
   // Audit log
   'admin.audit.title': 'Audit log',
   'admin.audit.description': 'Append-only audit events with redacted metadata.',
@@ -708,6 +737,35 @@ export const adminPtBrMessages: Readonly<Record<string, string>> = {
   'admin.flags.resultsAverage': 'Média',
   'admin.flags.resultsNoOutcomes': 'Nenhum resultado registrado para esta variante.',
   'admin.flags.manageDenied': 'Você precisa da permissão admin.flags.manage para alterar flags ou experimentos.',
+
+  // Flags: inline toggle and live simulator
+  'admin.flags.toggleAria': 'Alternar a flag {key}',
+  'admin.flags.toggleSuccess': 'Flag atualizada.',
+  'admin.flags.toggleError': 'Não foi possível atualizar a flag. Tente novamente.',
+  'admin.flags.simulator.title': 'Demonstração e Simulador ao Vivo',
+  'admin.flags.simulator.description':
+    'Feature flags são chaves liga/desliga que valem no instante em que você alterna o switch e mudam o que o app mostra. Já os experimentos A/B dividem as pessoas entre variantes com pesos, registram exposições e conversões e permitem comparar qual variante vence.',
+  'admin.flags.simulator.liveScreensHeading': 'Telas ao vivo',
+  'admin.flags.simulator.screenDashboard':
+    'Controla o painel de retenção e conversão no painel principal.',
+  'admin.flags.simulator.screenPixAuto':
+    'Destaca o aviso de Pix Automático na página de planos.',
+  'admin.flags.simulator.screenPricingCta':
+    'Teste A/B que alterna o texto do botão do plano Pro e registra cliques.',
+  'admin.flags.simulator.openScreen': 'Abrir tela',
+  'admin.flags.simulator.flagLabel': 'Flag',
+  'admin.flags.simulator.flagPlaceholder': 'Selecione uma flag',
+  'admin.flags.simulator.evaluateAction': 'Avaliar agora',
+  'admin.flags.simulator.evaluating': 'Avaliando…',
+  'admin.flags.simulator.evaluateError': 'Não foi possível avaliar a flag. Tente novamente.',
+  'admin.flags.simulator.noFlags': 'Crie uma feature flag para testar o simulador.',
+  'admin.flags.simulator.resultEnabled': 'Ativada',
+  'admin.flags.simulator.resultDisabled': 'Desativada',
+  'admin.flags.simulator.resultReason': 'Motivo',
+  'admin.flags.simulator.resultBucket': 'Bucket',
+  'admin.flags.simulator.resultRollout': 'Rollout',
+  'admin.flags.simulator.resultScope': 'Escopo',
+  'admin.flags.simulator.resultNone': 'Selecione uma flag e avalie para ver o resultado.',
 
   // Audit log
   'admin.audit.title': 'Registro de auditoria',

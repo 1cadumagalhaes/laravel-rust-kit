@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { computed } from 'vue';
 import { X } from 'lucide-vue-next';
 import {
   DialogClose,
@@ -11,6 +12,7 @@ import {
   DialogTrigger,
 } from 'reka-ui';
 import { cn } from '@/lib/utils';
+import { useI18n } from '@/composables/useI18n';
 
 const open = defineModel<boolean>('open', { default: false });
 
@@ -23,10 +25,13 @@ const props = withDefaults(
   }>(),
   {
     description: '',
-    closeLabel: 'Close',
+    closeLabel: undefined,
     class: undefined,
   },
 );
+
+const { t } = useI18n();
+const resolvedCloseLabel = computed(() => props.closeLabel ?? t('app.close'));
 
 defineSlots<{
   trigger?: () => unknown;
@@ -67,7 +72,7 @@ defineSlots<{
           </div>
           <DialogClose
             class="-me-2 -mt-2 inline-flex size-10 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
-            :aria-label="props.closeLabel"
+            :aria-label="resolvedCloseLabel"
           >
             <X class="size-4" aria-hidden="true" />
           </DialogClose>
