@@ -2,6 +2,7 @@
 import { computed, ref } from 'vue';
 import { Head, Link, router, useForm } from '@inertiajs/vue3';
 import {
+  CircleAlert,
   CircleCheck,
   ExternalLink,
   Eye,
@@ -68,6 +69,7 @@ const { hasPermission } = useShell();
 const canManage = computed(() => hasPermission('admin.flags.manage'));
 const activeTab = ref<string>('flags');
 const notice = ref('');
+const noticeVariant = ref<'success' | 'destructive'>('success');
 
 const tabs = computed<TabItem[]>(() => [
   { value: 'flags', label: t('admin.flags.tabs.flags') },
@@ -109,8 +111,9 @@ const flagDeleteTarget = ref<FeatureFlagDto | null>(null);
 const flagDeleteError = ref('');
 const flagDeleteForm = useForm({});
 
-function showNotice(message: string): void {
+function showNotice(message: string, variant: 'success' | 'destructive' = 'success'): void {
   notice.value = message;
+  noticeVariant.value = variant;
 }
 
 function openCreateFlag(): void {
@@ -661,7 +664,7 @@ function toggleFlag(flag: FeatureFlagDto, nextEnabled: boolean): void {
       showNotice(t('admin.flags.toggleSuccess'));
     },
     onError: () => {
-      showNotice(t('admin.flags.toggleError'));
+      showNotice(t('admin.flags.toggleError'), 'destructive');
     },
     onFinish: () => {
       togglingFlagKey.value = null;
@@ -814,8 +817,17 @@ async function evaluateSimulatorFlag(): Promise<void> {
         {{ t('admin.flags.manageDenied') }}
       </p>
 
-      <Alert v-if="notice" variant="success" role="status">
-        <CircleCheck class="mt-0.5 size-5 shrink-0 text-success" aria-hidden="true" />
+      <Alert
+        v-if="notice"
+        :variant="noticeVariant"
+        :role="noticeVariant === 'destructive' ? 'alert' : 'status'"
+      >
+        <CircleAlert
+          v-if="noticeVariant === 'destructive'"
+          class="mt-0.5 size-5 shrink-0 text-destructive"
+          aria-hidden="true"
+        />
+        <CircleCheck v-else class="mt-0.5 size-5 shrink-0 text-success" aria-hidden="true" />
         <AlertDescription class="flex-1 text-foreground/90">{{ notice }}</AlertDescription>
         <Button variant="ghost" size="sm" :aria-label="t('admin.close')" @click="notice = ''">
           <X class="size-4" aria-hidden="true" />
@@ -852,7 +864,7 @@ async function evaluateSimulatorFlag(): Promise<void> {
                 <p class="text-sm text-muted-foreground">{{ t(screen.labelKey) }}</p>
                 <Link
                   :href="screen.href"
-                  class="inline-flex items-center gap-1 text-sm font-medium text-primary underline-offset-4 hover:underline"
+                  class="inline-flex min-h-10 items-center gap-1 rounded-sm text-sm font-medium text-primary underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
                 >
                   <ExternalLink class="size-3.5 shrink-0" aria-hidden="true" />
                   {{ t('admin.flags.simulator.openScreen') }}
@@ -902,11 +914,21 @@ async function evaluateSimulatorFlag(): Promise<void> {
               </p>
               <template v-else>
                 <div class="flex flex-wrap items-center gap-2">
-                  <Badge :variant="simulatorResult.enabled ? 'success' : 'outline'">
+                  <Badge
+                    :variant="
+                      simulatorResult.enabled === null
+                        ? 'outline'
+                        : simulatorResult.enabled
+                          ? 'success'
+                          : 'outline'
+                    "
+                  >
                     {{
-                      simulatorResult.enabled
-                        ? t('admin.flags.simulator.resultEnabled')
-                        : t('admin.flags.simulator.resultDisabled')
+                      simulatorResult.enabled === null
+                        ? t('admin.dash')
+                        : simulatorResult.enabled
+                          ? t('admin.flags.simulator.resultEnabled')
+                          : t('admin.flags.simulator.resultDisabled')
                     }}
                   </Badge>
                 </div>

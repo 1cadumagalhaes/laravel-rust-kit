@@ -1136,11 +1136,13 @@ export const defaultMessages: Readonly<Record<string, string>> = {
   'onboarding.project.projectDescLabel': 'Description (optional)',
   'onboarding.project.projectDescPlaceholder': 'Short summary of the scope',
   'onboarding.project.createProject': 'Create project',
+  'onboarding.project.projectCreated': 'Project created.',
   'onboarding.project.projectCountHint': 'You already have {count} project(s).',
   'onboarding.project.inviteTitle': 'Invite your teammates',
   'onboarding.project.inviteEmailLabel': 'E-mail address',
   'onboarding.project.inviteRoleLabel': 'Role',
   'onboarding.project.sendInvite': 'Send invitation',
+  'onboarding.project.inviteSent': 'Invitation sent.',
   'onboarding.project.inviteDisabledHint':
     'Create an organization to invite teammates.',
 
@@ -2301,11 +2303,13 @@ export const ptBrMessages: Readonly<Record<string, string>> = {
   'onboarding.project.projectDescLabel': 'Descrição (opcional)',
   'onboarding.project.projectDescPlaceholder': 'Resumo curto do escopo',
   'onboarding.project.createProject': 'Criar projeto',
+  'onboarding.project.projectCreated': 'Projeto criado.',
   'onboarding.project.projectCountHint': 'Você já tem {count} projeto(s).',
   'onboarding.project.inviteTitle': 'Convide sua equipe',
   'onboarding.project.inviteEmailLabel': 'Endereço de e-mail',
   'onboarding.project.inviteRoleLabel': 'Função',
   'onboarding.project.sendInvite': 'Enviar convite',
+  'onboarding.project.inviteSent': 'Convite enviado.',
   'onboarding.project.inviteDisabledHint':
     'Crie uma organização para convidar sua equipe.',
 

@@ -170,6 +170,12 @@ async function requestUnreadSnapshot(): Promise<void> {
     }
 
     applyNotificationPayload(await response.json(), true);
+
+    /**
+     * A successful seed marks the baseline even when the account has no
+     * notifications yet, so the very first real one still pops a toast.
+     */
+    hasSeededLatest.value = true;
   } catch {
     /* Transient network failures keep the previous badge value. */
   } finally {
@@ -188,7 +194,18 @@ function handleVisibilityChange(): void {
   }
 }
 
-function handleNotificationUpdated(): void {
+function handleNotificationUpdated(event?: Event): void {
+  const detail = (event as CustomEvent<NotificationUpdatedDetail> | undefined)?.detail;
+
+  /** A caller that already delivered a fresh count needs no extra round-trip. */
+  if (
+    detail !== undefined &&
+    typeof detail.unreadCount === 'number' &&
+    Number.isFinite(detail.unreadCount)
+  ) {
+    return;
+  }
+
   if (shouldPoll()) {
     void requestUnreadSnapshot();
   }
@@ -289,6 +306,18 @@ function ensureShellWatchers(): void {
           lastSeenLatestId.value = null;
           hasSeededLatest.value = false;
           activeToast.value = null;
+
+          /** Signed out: no interval may keep ticking for an absent actor. */
+          if (subscriberCount > 0) {
+            stopPolling();
+          }
+
+          return;
+        }
+
+        /** Signed in again: resume polling for the still-mounted shell. */
+        if (subscriberCount > 0) {
+          startPolling();
         }
       },
     );
@@ -349,13 +378,29 @@ export async function triggerTestNotification(
     body = null;
   }
 
+  const record =
+    body !== null && typeof body === 'object' ? (body as Record<string, unknown>) : null;
+  const rawCount = record?.unreadCount ?? record?.unread_count;
+  const bodyUnreadCount =
+    typeof rawCount === 'number' && Number.isFinite(rawCount) ? rawCount : undefined;
+
   const latest = applyNotificationPayload(body, false);
 
-  if (latest !== null) {
-    emitNotificationUpdated({ latest });
-  } else {
-    emitNotificationUpdated();
+  /**
+   * Publish the `POST` response itself. When it already carries the unread
+   * count, attached listeners skip their own `GET /notifications/unread-count`.
+   */
+  const detail: NotificationUpdatedDetail = {};
+
+  if (bodyUnreadCount !== undefined) {
+    detail.unreadCount = bodyUnreadCount;
   }
+
+  if (latest !== null) {
+    detail.latest = latest;
+  }
+
+  emitNotificationUpdated(detail);
 
   if (!listenersAttached) {
     void refreshUnreadNotifications();

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue';
+import { computed, onUnmounted, ref } from 'vue';
 import { Head, Link, router } from '@inertiajs/vue3';
 import {
   Bell,
@@ -43,6 +43,7 @@ const simCategory = ref('system');
 const simKind = ref('info');
 const simSending = ref(false);
 const simScheduled = ref(false);
+let simScheduledTimer: number | null = null;
 const simFeedback = ref<{ type: 'success' | 'error'; message: string } | null>(null);
 
 const simCategoryOptions = computed<SelectOption[]>(() => [
@@ -65,6 +66,7 @@ async function sendTestNow(): Promise<void> {
   }
   simSending.value = true;
   simFeedback.value = null;
+  clearScheduledHint();
   try {
     await triggerTestNotification({ category: simCategory.value, kind: simKind.value });
     simFeedback.value = { type: 'success', message: t('notifications.simulator.sentSuccess') };
@@ -80,7 +82,38 @@ function sendTestDelayed(): void {
   simFeedback.value = null;
   scheduleTestNotification({ category: simCategory.value, kind: simKind.value }, 3000);
   simScheduled.value = true;
+  scheduleHintClear();
 }
+
+/**
+ * The scheduled toast is still created by the module-level timer; only the UI
+ * hint needs to expire, otherwise it would stay on screen forever.
+ */
+function clearScheduledHint(): void {
+  if (simScheduledTimer !== null && typeof window !== 'undefined') {
+    window.clearTimeout(simScheduledTimer);
+  }
+
+  simScheduledTimer = null;
+  simScheduled.value = false;
+}
+
+function scheduleHintClear(): void {
+  if (typeof window === 'undefined') {
+    return;
+  }
+
+  if (simScheduledTimer !== null) {
+    window.clearTimeout(simScheduledTimer);
+  }
+
+  simScheduledTimer = window.setTimeout(() => {
+    simScheduledTimer = null;
+    simScheduled.value = false;
+  }, 3500);
+}
+
+onUnmounted(clearScheduledHint);
 
 const ALL_CATEGORIES = '__all__';
 

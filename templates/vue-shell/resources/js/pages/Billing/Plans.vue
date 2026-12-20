@@ -287,7 +287,8 @@ function ctaLabel(plan: PlanDto): string {
   return t('billing.plans.choosePlan');
 }
 
-function trackCheckoutStarted(): void {  if (pricingVariant.value === null) {
+function trackCheckoutStarted(): void {
+  if (pricingVariant.value === null) {
     return;
   }
   void fetch('/experiments/pricing_cta_copy/outcome', {
@@ -357,7 +358,10 @@ function openCheckout(plan: PlanDto): void {
   if (!provider || !price) {
     return;
   }
-  trackCheckoutStarted();
+  /** Only the experiment plan may be attributed to `pricing_cta_copy`. */
+  if (plan.planKey === experimentPlanKey.value) {
+    trackCheckoutStarted();
+  }
   const baseUrl =
     typeof window !== 'undefined' ? window.location.origin : '';
   selectedPlan.value = plan;

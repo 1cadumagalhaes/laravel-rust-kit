@@ -138,7 +138,7 @@ const primarySubscription = computed<SubscriptionDto | null>(() => {
           <CardContent>
             <Link
               href="/billing/plans"
-              class="text-sm font-medium text-primary underline-offset-4 hover:underline"
+              class="inline-flex min-h-10 items-center rounded-sm text-sm font-medium text-primary underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
             >
               {{ t('billing.overview.viewPlans') }}
             </Link>
@@ -158,7 +158,7 @@ const primarySubscription = computed<SubscriptionDto | null>(() => {
             </p>
             <Link
               href="/billing/subscription"
-              class="text-sm font-medium text-primary underline-offset-4 hover:underline"
+              class="inline-flex min-h-10 items-center rounded-sm text-sm font-medium text-primary underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
             >
               {{ t('billing.overview.manageSubscription') }}
             </Link>
@@ -175,7 +175,7 @@ const primarySubscription = computed<SubscriptionDto | null>(() => {
           <CardContent>
             <Link
               href="/billing/subscription"
-              class="text-sm font-medium text-primary underline-offset-4 hover:underline"
+              class="inline-flex min-h-10 items-center rounded-sm text-sm font-medium text-primary underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
             >
               {{ t('billing.overview.inspectEntitlements') }}
             </Link>
@@ -190,7 +190,7 @@ const primarySubscription = computed<SubscriptionDto | null>(() => {
           <CardContent>
             <Link
               href="/billing/payments"
-              class="text-sm font-medium text-primary underline-offset-4 hover:underline"
+              class="inline-flex min-h-10 items-center rounded-sm text-sm font-medium text-primary underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
             >
               {{ t('billing.overview.viewPayments') }}
             </Link>

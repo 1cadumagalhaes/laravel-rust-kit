@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed } from 'vue';
+import { computed, onUnmounted, watch } from 'vue';
 import { Link } from '@inertiajs/vue3';
 import { Bell, ChevronRight, ExternalLink, X } from 'lucide-vue-next';
 import AppSidebar from '@/components/shell/AppSidebar.vue';
@@ -9,6 +9,38 @@ import { useShell } from '@/composables/useShell';
 
 const { t } = useI18n();
 const { activeToast, dismissToast } = useShell();
+
+/** A live toast must never stay on top of bottom-right content forever. */
+const TOAST_AUTO_DISMISS_MS = 8000;
+
+let toastTimer: number | null = null;
+
+function clearToastTimer(): void {
+  if (toastTimer !== null && typeof window !== 'undefined') {
+    window.clearTimeout(toastTimer);
+  }
+
+  toastTimer = null;
+}
+
+watch(
+  activeToast,
+  (toast) => {
+    clearToastTimer();
+
+    if (toast === null || typeof window === 'undefined') {
+      return;
+    }
+
+    toastTimer = window.setTimeout(() => {
+      toastTimer = null;
+      dismissToast();
+    }, TOAST_AUTO_DISMISS_MS);
+  },
+  { immediate: true },
+);
+
+onUnmounted(clearToastTimer);
 
 function safeToastUrl(raw: string | null | undefined): string {
   if (!raw) {

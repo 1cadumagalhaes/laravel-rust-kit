@@ -168,7 +168,8 @@ function variantMaxRate(variants: AnalyticsPageProps['experiments'][number]['var
 
 function csvEscape(raw: string | number): string {
   const str = String(raw);
-  const formulaSafe = /^[=+\-@\t\r]/.test(str) ? `'${str}` : str;
+  /** Only text cells are sanitized: numbers must keep their leading `-`. */
+  const formulaSafe = typeof raw === 'string' && /^[=+\-@\t\r]/.test(str) ? `'${str}` : str;
   if (/[",\r\n]/.test(formulaSafe)) {
     return `"${formulaSafe.replace(/"/g, '""')}"`;
   }
@@ -232,7 +233,8 @@ function exportCsv(): void {
   document.body.appendChild(link);
   link.click();
   document.body.removeChild(link);
-  URL.revokeObjectURL(url);
+  /** Defer the revoke so Safari and Firefox do not abort the download. */
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 </script>
 

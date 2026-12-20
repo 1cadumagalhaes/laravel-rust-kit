@@ -184,6 +184,20 @@ const activePoint = computed(() => {
   return plottedPoints.value[activeIndex.value] ?? null;
 });
 
+/** Text announced by the polite live region during keyboard navigation. */
+const activeAnnouncement = computed(() => {
+  const pt = activePoint.value;
+  if (!pt) {
+    return '';
+  }
+  const parts = [`${pt.label}: ${formatVal(pt.value)}`];
+  if (typeof pt.secondary === 'number' && Number.isFinite(pt.secondary)) {
+    const formatted = new Intl.NumberFormat().format(pt.secondary);
+    parts.push(`${props.secondaryLabel ?? ''} ${formatted}`.trim());
+  }
+  return parts.join(', ');
+});
+
 const tooltipStyle = computed<CSSProperties>(() => {
   const pt = activePoint.value;
   if (!pt) {
@@ -271,7 +285,6 @@ function onKeydown(event: KeyboardEvent): void {
     <div
       class="relative rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
       tabindex="0"
-      :aria-label="props.ariaLabel"
       role="group"
       @focus="onFocus"
       @blur="onBlur"
@@ -420,6 +433,8 @@ function onKeydown(event: KeyboardEvent): void {
           </span>
         </p>
       </div>
+
+      <p class="sr-only" aria-live="polite">{{ activeAnnouncement }}</p>
     </div>
 
     <div

@@ -662,7 +662,7 @@ function finishOnboarding(): void {
 
             <Alert v-if="projectSaved" variant="success" role="status" aria-live="polite">
               <CircleCheck class="mt-0.5 size-4 shrink-0 text-success" aria-hidden="true" />
-              <AlertDescription>{{ t('onboarding.completedDescription') }}</AlertDescription>
+              <AlertDescription>{{ t('onboarding.project.projectCreated') }}</AlertDescription>
             </Alert>
 
             <form
@@ -732,7 +732,7 @@ function finishOnboarding(): void {
               </div>
 
               <Alert v-if="inviteSaved" variant="success" role="status" aria-live="polite">
-                <AlertDescription>{{ t('onboarding.project.sendInvite') }}</AlertDescription>
+                <AlertDescription>{{ t('onboarding.project.inviteSent') }}</AlertDescription>
               </Alert>
 
               <form
