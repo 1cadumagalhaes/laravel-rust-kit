@@ -98,6 +98,20 @@ pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
     .await?;
 
     tx.query(
+        "REVOKE ALL ON
+            billing_plans,
+            billing_plan_prices,
+            billing_customers,
+            billing_subscriptions,
+            billing_payments,
+            billing_webhook_events,
+            account_entitlements
+        FROM PUBLIC",
+    )
+    .statement()
+    .await?;
+
+    tx.query(
         "DO $$
         BEGIN
             IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'app_user') THEN
@@ -111,6 +125,52 @@ pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
                     account_entitlements
                 TO app_user;
                 GRANT EXECUTE ON FUNCTION billing_resolve_account_id(TEXT, TEXT, TEXT, TEXT, TEXT) TO app_user;
+            END IF;
+        END
+        $$",
+    )
+    .statement()
+    .await?;
+
+    tx.query(
+        "DO $$
+        BEGIN
+            IF to_regclass('public.accounts') IS NOT NULL THEN
+                IF NOT EXISTS (
+                    SELECT 1 FROM pg_constraint WHERE conname = 'fk_billing_customers_account_id'
+                ) THEN
+                    ALTER TABLE billing_customers
+                        ADD CONSTRAINT fk_billing_customers_account_id
+                        FOREIGN KEY (account_id) REFERENCES accounts(id) ON DELETE RESTRICT;
+                END IF;
+                IF NOT EXISTS (
+                    SELECT 1 FROM pg_constraint WHERE conname = 'fk_billing_subscriptions_account_id'
+                ) THEN
+                    ALTER TABLE billing_subscriptions
+                        ADD CONSTRAINT fk_billing_subscriptions_account_id
+                        FOREIGN KEY (account_id) REFERENCES accounts(id) ON DELETE RESTRICT;
+                END IF;
+                IF NOT EXISTS (
+                    SELECT 1 FROM pg_constraint WHERE conname = 'fk_billing_payments_account_id'
+                ) THEN
+                    ALTER TABLE billing_payments
+                        ADD CONSTRAINT fk_billing_payments_account_id
+                        FOREIGN KEY (account_id) REFERENCES accounts(id) ON DELETE RESTRICT;
+                END IF;
+                IF NOT EXISTS (
+                    SELECT 1 FROM pg_constraint WHERE conname = 'fk_account_entitlements_account_id'
+                ) THEN
+                    ALTER TABLE account_entitlements
+                        ADD CONSTRAINT fk_account_entitlements_account_id
+                        FOREIGN KEY (account_id) REFERENCES accounts(id) ON DELETE RESTRICT;
+                END IF;
+                IF NOT EXISTS (
+                    SELECT 1 FROM pg_constraint WHERE conname = 'fk_billing_webhook_events_account_id'
+                ) THEN
+                    ALTER TABLE billing_webhook_events
+                        ADD CONSTRAINT fk_billing_webhook_events_account_id
+                        FOREIGN KEY (account_id) REFERENCES accounts(id) ON DELETE SET NULL;
+                END IF;
             END IF;
         END
         $$",

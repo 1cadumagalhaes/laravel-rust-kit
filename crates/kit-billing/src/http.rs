@@ -1,0 +1,972 @@
+//! Reusable HTTP route registration, fail-closed webhook handlers, and
+//! environment-backed cipher construction for `kit-billing`.
+//!
+//! # Container prerequisite
+//!
+//! [`BillingServiceProvider`](crate::BillingServiceProvider) does **not** bind
+//! [`BillingService`] automatically because constructing it requires a
+//! [`BillingPiiCipher`] loaded from environment secrets (via
+//! [`build_cipher_from_env`]) and host-registered provider adapters in
+//! [`BillingProviderRegistry`](crate::BillingProviderRegistry). Host
+//! applications must bind `BillingService` into the container before serving
+//! routes registered by [`register_web_routes`] or [`register_webhook_routes`].
+//!
+//! # Middleware placement
+//!
+//! - Mount [`register_web_routes`] behind authentication, CSRF, and tenant
+//!   resolution middleware that inserts [`ActorContext`] and [`TenantContext`]
+//!   into request extensions.
+//! - Mount [`register_webhook_routes`] **outside** CSRF middleware so
+//!   providers can POST signed raw request bodies. Handlers read exact bytes
+//!   via [`Request::content`] and never parse or re-serialize JSON prior to
+//!   signature verification.
+
+use std::collections::BTreeMap;
+
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD as BASE64_STANDARD;
+use kit_core::billing::{
+    BillingEnvironment, BillingError, BillingInterval, BillingProviderId,
+    CancelSubscriptionRequest, CountryCode, CreateCheckoutRequest, CurrencyCode, Money,
+    PayerMetadata, PaymentMethodKind, PortalRequest, WebhookError,
+};
+use kit_core::controls::EntitlementChecker;
+use kit_core::inertia::render_page;
+use kit_core::tenancy::{ActorContext, TenantContext};
+use laravel::config::Env;
+use laravel::container::Inject;
+use laravel::http::{IntoResponse, Json, Request, Response, StatusCode};
+use laravel::routing::Router;
+use serde::de::DeserializeOwned;
+use serde_json::{Map, Value, json};
+
+use crate::crypto::{BillingPiiCipher, CryptoError};
+use crate::entitlements::PostgresEntitlementChecker;
+use crate::provider::{BillingConfig, PERMISSION_MANAGE, PERMISSION_READ};
+use crate::service::{BillingService, BillingServiceError, MAX_SAFE_MINOR_UNITS};
+
+/// Build a [`BillingPiiCipher`] from environment variables.
+///
+/// - `BILLING_PII_KEY`: base64-encoded 32-byte active AES-256-GCM key.
+/// - `BILLING_PII_HASH_KEY`: base64-encoded 32-byte HMAC-SHA256 key.
+/// - `BILLING_PII_KEY_ID`: optional key identifier (defaults to `"k1"`).
+/// - `BILLING_PII_PREVIOUS_KEYS`: optional comma-separated `key_id:base64_key`
+///   pairs kept for decrypting pre-rotation envelopes.
+///
+/// Returns `Ok(None)` when both `BILLING_PII_KEY` and `BILLING_PII_HASH_KEY`
+/// are absent or empty. Fails closed when only one of the two keys is set or
+/// when any key material is malformed.
+///
+/// # Errors
+///
+/// Returns [`CryptoError`] on partial configuration, invalid key id, key
+/// reuse, or base64 material that does not decode to exactly 32 bytes.
+pub fn build_cipher_from_env(env: &Env) -> Result<Option<BillingPiiCipher>, CryptoError> {
+    let active_key = non_empty_env(env, "BILLING_PII_KEY");
+    let hash_key = non_empty_env(env, "BILLING_PII_HASH_KEY");
+
+    let (active_b64, hash_b64) = match (active_key, hash_key) {
+        (None, None) => return Ok(None),
+        (Some(_), None) => {
+            return Err(CryptoError::InvalidKeyMaterial {
+                label: "BILLING_PII_HASH_KEY",
+            });
+        }
+        (None, Some(_)) => {
+            return Err(CryptoError::InvalidKeyMaterial {
+                label: "BILLING_PII_KEY",
+            });
+        }
+        (Some(active), Some(hash)) => (active, hash),
+    };
+
+    let key_id = non_empty_env(env, "BILLING_PII_KEY_ID").unwrap_or_else(|| "k1".to_owned());
+    let mut cipher = BillingPiiCipher::from_base64_key(key_id, &active_b64, &hash_b64)?;
+
+    if let Some(previous_raw) = non_empty_env(env, "BILLING_PII_PREVIOUS_KEYS") {
+        for entry in previous_raw.split(',') {
+            let trimmed = entry.trim();
+            if trimmed.is_empty() {
+                continue;
+            }
+            let Some((prev_id, prev_b64)) = trimmed.split_once(':') else {
+                return Err(CryptoError::InvalidKeyId(trimmed.to_owned()));
+            };
+            let prev_id = prev_id.trim();
+            let prev_bytes = decode_key_32(prev_b64, "BILLING_PII_PREVIOUS_KEYS")?;
+            cipher = cipher.with_previous_key(prev_id, prev_bytes)?;
+        }
+    }
+
+    Ok(Some(cipher))
+}
+
+/// Register authenticated, tenant-scoped billing web and JSON action routes.
+///
+/// Every handler enforces [`ActorContext`] (401 when missing or
+/// unauthenticated), [`TenantContext`] (403 when missing), and RBAC
+/// permission (`billing.read` for read routes, `billing.manage` for mutation
+/// routes; 403 when missing).
+pub fn register_web_routes(route: &mut Router) {
+    route.get("/billing", show_overview);
+    route.get("/billing/plans", show_plans);
+    route.get("/billing/subscription", show_subscription);
+    route.get("/billing/payments", show_payments);
+    route.get("/billing/entitlements", list_entitlements);
+    route.post("/billing/checkout", create_checkout);
+    route.post("/billing/subscription/cancel", cancel_subscription);
+    route.post("/billing/portal", create_portal_session);
+}
+
+/// Register public raw-body billing webhook endpoints.
+///
+/// Mount these routes outside CSRF middleware. Exact request bytes are passed
+/// untouched to [`BillingService::ingest_and_reconcile_webhook`].
+pub fn register_webhook_routes(route: &mut Router) {
+    route.post("/webhooks/billing/stripe", webhook_stripe);
+    route.post("/webhooks/billing/abacate-pay", webhook_abacate_pay);
+}
+
+// ---------------------------------------------------------------------------
+// Authenticated web handlers
+// ---------------------------------------------------------------------------
+
+async fn show_overview(service: Inject<BillingService>, request: Request) -> Response {
+    render_overview_page(&service, &request, None).await
+}
+
+async fn show_plans(service: Inject<BillingService>, request: Request) -> Response {
+    render_overview_page(&service, &request, Some("Billing/Plans")).await
+}
+
+async fn show_subscription(service: Inject<BillingService>, request: Request) -> Response {
+    render_overview_page(&service, &request, Some("Billing/Subscription")).await
+}
+
+async fn show_payments(service: Inject<BillingService>, request: Request) -> Response {
+    render_overview_page(&service, &request, Some("Billing/Payments")).await
+}
+
+async fn render_overview_page(
+    service: &BillingService,
+    request: &Request,
+    component: Option<&'static str>,
+) -> Response {
+    let tenant = match require_actor_and_tenant(request, PERMISSION_READ) {
+        Ok(tenant) => tenant,
+        Err(response) => return response,
+    };
+
+    match service.get_overview(tenant.account_id).await {
+        Ok(props) => match component {
+            None => render_page(props).into_response(),
+            Some(name) => laravel::inertia::render(name, props).into_response(),
+        },
+        Err(err) => billing_error_response(&err),
+    }
+}
+
+async fn list_entitlements(
+    checker: Inject<PostgresEntitlementChecker>,
+    request: Request,
+) -> Response {
+    let tenant = match require_actor_and_tenant(&request, PERMISSION_READ) {
+        Ok(tenant) => tenant,
+        Err(response) => return response,
+    };
+
+    match checker.active_entitlements(tenant.account_id).await {
+        Ok(entitlements) => Json(json!({ "entitlements": entitlements })).into_response(),
+        Err(_) => error_json(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "failed to load entitlements",
+        ),
+    }
+}
+
+async fn create_checkout(
+    service: Inject<BillingService>,
+    config: Inject<BillingConfig>,
+    request: Request,
+) -> Response {
+    let tenant = match require_actor_and_tenant(&request, PERMISSION_MANAGE) {
+        Ok(tenant) => tenant,
+        Err(response) => return response,
+    };
+
+    let input = match parse_body_map(&request) {
+        Ok(map) => map,
+        Err(response) => return response,
+    };
+
+    let (provider, environment, checkout_req) =
+        match parse_checkout_request(&input, tenant.account_id, config.default_environment) {
+            Ok(parsed) => parsed,
+            Err(message) => return error_json(StatusCode::BAD_REQUEST, message),
+        };
+
+    match service
+        .create_checkout(provider, environment, checkout_req)
+        .await
+    {
+        Ok(session) => Json(session).into_response(),
+        Err(err) => billing_error_response(&err),
+    }
+}
+
+async fn cancel_subscription(
+    service: Inject<BillingService>,
+    config: Inject<BillingConfig>,
+    request: Request,
+) -> Response {
+    let tenant = match require_actor_and_tenant(&request, PERMISSION_MANAGE) {
+        Ok(tenant) => tenant,
+        Err(response) => return response,
+    };
+
+    let input = match parse_body_map(&request) {
+        Ok(map) => map,
+        Err(response) => return response,
+    };
+
+    let (provider, environment, cancel_req) =
+        match parse_cancel_request(&input, tenant.account_id, config.default_environment) {
+            Ok(parsed) => parsed,
+            Err(message) => return error_json(StatusCode::BAD_REQUEST, message),
+        };
+
+    match service
+        .cancel_subscription(provider, environment, cancel_req)
+        .await
+    {
+        Ok(subscription) => Json(subscription).into_response(),
+        Err(err) => billing_error_response(&err),
+    }
+}
+
+async fn create_portal_session(
+    service: Inject<BillingService>,
+    config: Inject<BillingConfig>,
+    request: Request,
+) -> Response {
+    let tenant = match require_actor_and_tenant(&request, PERMISSION_MANAGE) {
+        Ok(tenant) => tenant,
+        Err(response) => return response,
+    };
+
+    let input = match parse_body_map(&request) {
+        Ok(map) => map,
+        Err(response) => return response,
+    };
+
+    let (provider, environment, portal_req) =
+        match parse_portal_request(&input, tenant.account_id, config.default_environment) {
+            Ok(parsed) => parsed,
+            Err(message) => return error_json(StatusCode::BAD_REQUEST, message),
+        };
+
+    match service
+        .create_portal_session(provider, environment, portal_req)
+        .await
+    {
+        Ok(session) => Json(session).into_response(),
+        Err(err) => billing_error_response(&err),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Public raw-body webhook handlers
+// ---------------------------------------------------------------------------
+
+async fn webhook_stripe(
+    service: Inject<BillingService>,
+    config: Inject<BillingConfig>,
+    request: Request,
+) -> Response {
+    handle_webhook(&service, &config, &request, BillingProviderId::Stripe).await
+}
+
+async fn webhook_abacate_pay(
+    service: Inject<BillingService>,
+    config: Inject<BillingConfig>,
+    request: Request,
+) -> Response {
+    handle_webhook(&service, &config, &request, BillingProviderId::AbacatePay).await
+}
+
+async fn handle_webhook(
+    service: &BillingService,
+    config: &BillingConfig,
+    request: &Request,
+    provider_id: BillingProviderId,
+) -> Response {
+    let Some(raw_body) = request.content() else {
+        return error_json(StatusCode::BAD_REQUEST, "missing raw request body");
+    };
+    let headers = request.headers().clone();
+
+    match service
+        .ingest_and_reconcile_webhook(
+            provider_id,
+            config.default_environment,
+            &headers,
+            raw_body.as_ref(),
+        )
+        .await
+    {
+        Ok(outcome) => Json(json!({
+            "ok": true,
+            "duplicate": outcome.duplicate,
+            "eventId": outcome.event_id,
+        }))
+        .into_response(),
+        Err(err) => billing_error_response(&err),
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Auth, tenant, and error mapping helpers
+// ---------------------------------------------------------------------------
+
+fn require_actor_and_tenant(request: &Request, permission: &str) -> Result<TenantContext, Response> {
+    let Some(actor) = request.extension::<ActorContext>() else {
+        return Err(error_json(
+            StatusCode::UNAUTHORIZED,
+            "authentication required",
+        ));
+    };
+    if !actor.is_authenticated() {
+        return Err(error_json(
+            StatusCode::UNAUTHORIZED,
+            "authentication required",
+        ));
+    }
+    let Some(tenant) = request.extension::<TenantContext>() else {
+        return Err(error_json(StatusCode::FORBIDDEN, "tenant context required"));
+    };
+    if !actor.has_permission(permission) {
+        return Err(error_json(StatusCode::FORBIDDEN, "forbidden"));
+    }
+    Ok(tenant.clone())
+}
+
+fn error_json(status: StatusCode, message: &'static str) -> Response {
+    (status, Json(json!({ "error": message }))).into_response()
+}
+
+fn billing_error_response(err: &BillingServiceError) -> Response {
+    let (status, message) = map_billing_error_status(err);
+    error_json(status, message)
+}
+
+fn map_webhook_error_status(err: &WebhookError) -> (StatusCode, &'static str) {
+    match err {
+        WebhookError::MissingSecret => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "webhook verification is not configured",
+        ),
+        WebhookError::InvalidSignature => (StatusCode::UNAUTHORIZED, "invalid webhook signature"),
+        WebhookError::ExpiredTimestamp => (StatusCode::UNAUTHORIZED, "expired webhook timestamp"),
+        WebhookError::EnvironmentMismatch => {
+            (StatusCode::UNAUTHORIZED, "webhook environment mismatch")
+        }
+        WebhookError::MalformedPayload(_) => (StatusCode::BAD_REQUEST, "malformed webhook payload"),
+        WebhookError::VerificationUnavailable(_) => (
+            StatusCode::SERVICE_UNAVAILABLE,
+            "webhook verification unavailable",
+        ),
+    }
+}
+
+fn map_billing_error_status(err: &BillingServiceError) -> (StatusCode, &'static str) {
+    match err {
+        BillingServiceError::Webhook(w)
+        | BillingServiceError::Provider(BillingError::Webhook(w)) => map_webhook_error_status(w),
+        BillingServiceError::CrossTenantMismatch { .. } => {
+            (StatusCode::CONFLICT, "cross-tenant account mismatch")
+        }
+        BillingServiceError::UnattributableEvent(_) => (
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "unable to attribute billing event",
+        ),
+        BillingServiceError::ProviderNotRegistered { .. } => (
+            StatusCode::SERVICE_UNAVAILABLE,
+            "billing provider is not configured",
+        ),
+        BillingServiceError::InvalidRequest(_)
+        | BillingServiceError::Provider(BillingError::InvalidRequest(_)) => {
+            (StatusCode::BAD_REQUEST, "invalid billing request")
+        }
+        BillingServiceError::NotFound(_, _)
+        | BillingServiceError::Provider(BillingError::NotFound(_)) => {
+            (StatusCode::NOT_FOUND, "billing resource not found")
+        }
+        BillingServiceError::RefundExceedsRemaining { .. } => {
+            (StatusCode::CONFLICT, "refund exceeds remaining balance")
+        }
+        BillingServiceError::Provider(BillingError::UnsupportedCapability(_)) => (
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "unsupported billing capability",
+        ),
+        BillingServiceError::Provider(BillingError::RateLimited) => (
+            StatusCode::TOO_MANY_REQUESTS,
+            "billing provider rate limited",
+        ),
+        BillingServiceError::Provider(BillingError::Provider { .. }) => {
+            (StatusCode::BAD_GATEWAY, "billing provider error")
+        }
+        BillingServiceError::Crypto(_) | BillingServiceError::Database(_) => {
+            (StatusCode::INTERNAL_SERVER_ERROR, "internal billing error")
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Input parsing and validation helpers
+// ---------------------------------------------------------------------------
+
+fn parse_body_map(request: &Request) -> Result<Map<String, Value>, Response> {
+    request
+        .parse::<Map<String, Value>>()
+        .map_err(|_| error_json(StatusCode::BAD_REQUEST, "invalid request body"))
+}
+
+fn parse_checkout_request(
+    input: &Map<String, Value>,
+    account_id: kit_core::tenancy::AccountId,
+    default_env: BillingEnvironment,
+) -> Result<(BillingProviderId, BillingEnvironment, CreateCheckoutRequest), &'static str> {
+    let provider = required_enum::<BillingProviderId>(input, &["provider"], "invalid provider")?;
+    let environment =
+        optional_enum::<BillingEnvironment>(input, &["environment"], "invalid environment")?
+            .unwrap_or(default_env);
+    let plan_key = required_non_empty(input, &["plan_key", "planKey"], "missing plan_key")?;
+    let provider_price_id = required_non_empty(
+        input,
+        &["provider_price_id", "providerPriceId"],
+        "missing provider_price_id",
+    )?;
+    let interval = required_enum::<BillingInterval>(input, &["interval"], "invalid interval")?;
+    let amount = parse_amount(input)?;
+    let payment_method = required_enum::<PaymentMethodKind>(
+        input,
+        &["payment_method", "paymentMethod"],
+        "invalid payment_method",
+    )?;
+    let success_url =
+        required_http_url(input, &["success_url", "successUrl"], "invalid success_url")?;
+    let cancel_url = required_http_url(input, &["cancel_url", "cancelUrl"], "invalid cancel_url")?;
+    let trial_days = optional_u32(input, &["trial_days", "trialDays"], "invalid trial_days")?;
+    let correlation_id = optional_non_empty(input, &["correlation_id", "correlationId"]);
+    let payer = parse_optional_payer(input)?;
+    let metadata = parse_optional_metadata(input);
+
+    Ok((
+        provider,
+        environment,
+        CreateCheckoutRequest {
+            account_id,
+            plan_key,
+            provider_price_id,
+            interval,
+            amount,
+            payment_method,
+            success_url,
+            cancel_url,
+            payer,
+            trial_days,
+            correlation_id,
+            metadata,
+        },
+    ))
+}
+
+fn parse_cancel_request(
+    input: &Map<String, Value>,
+    account_id: kit_core::tenancy::AccountId,
+    default_env: BillingEnvironment,
+) -> Result<(BillingProviderId, BillingEnvironment, CancelSubscriptionRequest), &'static str> {
+    let provider = required_enum::<BillingProviderId>(input, &["provider"], "invalid provider")?;
+    let environment =
+        optional_enum::<BillingEnvironment>(input, &["environment"], "invalid environment")?
+            .unwrap_or(default_env);
+    let provider_subscription_id = required_non_empty(
+        input,
+        &["provider_subscription_id", "providerSubscriptionId"],
+        "missing provider_subscription_id",
+    )?;
+    let at_period_end = optional_bool(
+        input,
+        &["at_period_end", "atPeriodEnd"],
+        "invalid at_period_end",
+    )?
+    .unwrap_or(true);
+
+    Ok((
+        provider,
+        environment,
+        CancelSubscriptionRequest {
+            account_id,
+            provider_subscription_id,
+            at_period_end,
+        },
+    ))
+}
+
+fn parse_portal_request(
+    input: &Map<String, Value>,
+    account_id: kit_core::tenancy::AccountId,
+    default_env: BillingEnvironment,
+) -> Result<(BillingProviderId, BillingEnvironment, PortalRequest), &'static str> {
+    let provider = required_enum::<BillingProviderId>(input, &["provider"], "invalid provider")?;
+    let environment =
+        optional_enum::<BillingEnvironment>(input, &["environment"], "invalid environment")?
+            .unwrap_or(default_env);
+    let provider_customer_id = required_non_empty(
+        input,
+        &["provider_customer_id", "providerCustomerId"],
+        "missing provider_customer_id",
+    )?;
+    let return_url = required_http_url(input, &["return_url", "returnUrl"], "invalid return_url")?;
+
+    Ok((
+        provider,
+        environment,
+        PortalRequest {
+            account_id,
+            provider_customer_id,
+            return_url,
+        },
+    ))
+}
+
+fn parse_amount(input: &Map<String, Value>) -> Result<Money, &'static str> {
+    let (minor_units, currency) = match input.get("amount").and_then(Value::as_object) {
+        Some(obj) => {
+            let minor = required_i64(obj, &["minor_units", "minorUnits"], "invalid amount")?;
+            let curr = required_enum::<CurrencyCode>(obj, &["currency"], "invalid currency")?;
+            (minor, curr)
+        }
+        None => {
+            let minor = required_i64(input, &["amount_minor", "amountMinor"], "invalid amount")?;
+            let curr = required_enum::<CurrencyCode>(input, &["currency"], "invalid currency")?;
+            (minor, curr)
+        }
+    };
+    if minor_units <= 0 || minor_units > MAX_SAFE_MINOR_UNITS {
+        return Err("invalid amount");
+    }
+    Ok(Money::new(minor_units, currency))
+}
+
+fn parse_optional_payer(input: &Map<String, Value>) -> Result<Option<PayerMetadata>, &'static str> {
+    let Some(value) = input.get("payer") else {
+        return Ok(None);
+    };
+    if value.is_null() {
+        return Ok(None);
+    }
+    let Some(obj) = value.as_object() else {
+        return Err("invalid payer metadata");
+    };
+    let email = required_non_empty(obj, &["email"], "invalid payer email")?;
+    let name = optional_non_empty(obj, &["name"]);
+    let tax_id = optional_non_empty(obj, &["tax_id", "taxId"]);
+    let tax_id_type = optional_non_empty(obj, &["tax_id_type", "taxIdType"]);
+    let phone = optional_non_empty(obj, &["phone"]);
+    let country = optional_enum::<CountryCode>(obj, &["country"], "invalid payer country")?;
+    let mut extra = BTreeMap::new();
+    if let Some(zip_code) = optional_non_empty(obj, &["zip_code", "zipCode"]) {
+        extra.insert("zip_code".to_owned(), zip_code);
+    }
+    Ok(Some(PayerMetadata {
+        email,
+        name,
+        tax_id,
+        tax_id_type,
+        phone,
+        country,
+        extra,
+    }))
+}
+
+fn parse_optional_metadata(input: &Map<String, Value>) -> BTreeMap<String, String> {
+    let mut out = BTreeMap::new();
+    if let Some(obj) = input.get("metadata").and_then(Value::as_object) {
+        for (key, value) in obj {
+            if let Some(s) = value.as_str() {
+                out.insert(key.clone(), s.to_owned());
+            }
+        }
+    }
+    out
+}
+
+fn first_value<'a>(input: &'a Map<String, Value>, keys: &[&str]) -> Option<&'a Value> {
+    keys.iter()
+        .find_map(|key| input.get(*key))
+        .filter(|value| !value.is_null())
+}
+
+fn required_non_empty(
+    input: &Map<String, Value>,
+    keys: &[&str],
+    err: &'static str,
+) -> Result<String, &'static str> {
+    optional_non_empty(input, keys).ok_or(err)
+}
+
+fn optional_non_empty(input: &Map<String, Value>, keys: &[&str]) -> Option<String> {
+    first_value(input, keys)
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(ToOwned::to_owned)
+}
+
+fn required_http_url(
+    input: &Map<String, Value>,
+    keys: &[&str],
+    err: &'static str,
+) -> Result<String, &'static str> {
+    let url = required_non_empty(input, keys, err)?;
+    if url.starts_with("https://") || url.starts_with("http://") {
+        Ok(url)
+    } else {
+        Err(err)
+    }
+}
+
+fn required_enum<T: DeserializeOwned>(
+    input: &Map<String, Value>,
+    keys: &[&str],
+    err: &'static str,
+) -> Result<T, &'static str> {
+    let Some(value) = first_value(input, keys) else {
+        return Err(err);
+    };
+    serde_json::from_value(value.clone()).map_err(|_| err)
+}
+
+fn optional_enum<T: DeserializeOwned>(
+    input: &Map<String, Value>,
+    keys: &[&str],
+    err: &'static str,
+) -> Result<Option<T>, &'static str> {
+    let Some(value) = first_value(input, keys) else {
+        return Ok(None);
+    };
+    if let Some(s) = value.as_str()
+        && s.trim().is_empty()
+    {
+        return Ok(None);
+    }
+    serde_json::from_value(value.clone()).map(Some).map_err(|_| err)
+}
+
+fn required_i64(
+    input: &Map<String, Value>,
+    keys: &[&str],
+    err: &'static str,
+) -> Result<i64, &'static str> {
+    let Some(value) = first_value(input, keys) else {
+        return Err(err);
+    };
+    match value {
+        Value::Number(num) => num.as_i64().ok_or(err),
+        Value::String(s) => s.trim().parse::<i64>().map_err(|_| err),
+        _ => Err(err),
+    }
+}
+
+fn optional_u32(
+    input: &Map<String, Value>,
+    keys: &[&str],
+    err: &'static str,
+) -> Result<Option<u32>, &'static str> {
+    let Some(value) = first_value(input, keys) else {
+        return Ok(None);
+    };
+    match value {
+        Value::Number(num) => {
+            let v = num.as_u64().ok_or(err)?;
+            u32::try_from(v).map(Some).map_err(|_| err)
+        }
+        Value::String(s) => {
+            let trimmed = s.trim();
+            if trimmed.is_empty() {
+                Ok(None)
+            } else {
+                trimmed.parse::<u32>().map(Some).map_err(|_| err)
+            }
+        }
+        _ => Err(err),
+    }
+}
+
+fn optional_bool(
+    input: &Map<String, Value>,
+    keys: &[&str],
+    err: &'static str,
+) -> Result<Option<bool>, &'static str> {
+    let Some(value) = first_value(input, keys) else {
+        return Ok(None);
+    };
+    match value {
+        Value::Bool(b) => Ok(Some(*b)),
+        Value::String(s) => match s.trim().to_ascii_lowercase().as_str() {
+            "" => Ok(None),
+            "true" | "1" | "on" | "yes" => Ok(Some(true)),
+            "false" | "0" | "off" | "no" => Ok(Some(false)),
+            _ => Err(err),
+        },
+        _ => Err(err),
+    }
+}
+
+fn non_empty_env(env: &Env, key: &str) -> Option<String> {
+    env.get::<String>(key)
+        .map(|value| value.trim().to_owned())
+        .filter(|value| !value.is_empty())
+}
+
+fn decode_key_32(encoded: &str, label: &'static str) -> Result<[u8; 32], CryptoError> {
+    let decoded = BASE64_STANDARD
+        .decode(encoded.trim())
+        .map_err(|_| CryptoError::InvalidKeyMaterial { label })?;
+    decoded
+        .try_into()
+        .map_err(|_| CryptoError::InvalidKeyMaterial { label })
+}
+
+#[cfg(test)]
+mod tests {
+    use kit_core::tenancy::AccountId;
+
+    use super::*;
+
+    fn env_from_pairs(pairs: &[(&str, &str)]) -> Env {
+        Env::from_iter(pairs.iter().copied())
+    }
+
+    fn key_b64(byte: u8) -> String {
+        BASE64_STANDARD.encode([byte; 32])
+    }
+
+    #[test]
+    fn build_cipher_from_env_returns_none_when_keys_absent() {
+        let env = Env::default();
+        assert!(build_cipher_from_env(&env).unwrap().is_none());
+
+        let empty = env_from_pairs(&[("BILLING_PII_KEY", "  "), ("BILLING_PII_HASH_KEY", "")]);
+        assert!(build_cipher_from_env(&empty).unwrap().is_none());
+    }
+
+    #[test]
+    fn build_cipher_from_env_fails_closed_on_partial_config() {
+        let only_active = env_from_pairs(&[("BILLING_PII_KEY", &key_b64(0x11))]);
+        assert_eq!(
+            build_cipher_from_env(&only_active).unwrap_err(),
+            CryptoError::InvalidKeyMaterial {
+                label: "BILLING_PII_HASH_KEY"
+            }
+        );
+
+        let only_hash = env_from_pairs(&[("BILLING_PII_HASH_KEY", &key_b64(0x22))]);
+        assert_eq!(
+            build_cipher_from_env(&only_hash).unwrap_err(),
+            CryptoError::InvalidKeyMaterial {
+                label: "BILLING_PII_KEY"
+            }
+        );
+    }
+
+    #[test]
+    fn build_cipher_from_env_supports_default_key_id_and_previous_keys_roundtrip() {
+        let old_env = env_from_pairs(&[
+            ("BILLING_PII_KEY", &key_b64(0x11)),
+            ("BILLING_PII_HASH_KEY", &key_b64(0x33)),
+        ]);
+        let old_cipher = build_cipher_from_env(&old_env)
+            .unwrap()
+            .expect("cipher configured");
+        assert_eq!(old_cipher.active_key_id(), "k1");
+        let envelope_k1 = old_cipher.encrypt(b"123.456.789-09").unwrap();
+
+        let prev_spec = format!("k1:{}, ,", key_b64(0x11));
+        let rotated_env = env_from_pairs(&[
+            ("BILLING_PII_KEY_ID", "k2"),
+            ("BILLING_PII_KEY", &key_b64(0x22)),
+            ("BILLING_PII_HASH_KEY", &key_b64(0x33)),
+            ("BILLING_PII_PREVIOUS_KEYS", &prev_spec),
+        ]);
+        let rotated = build_cipher_from_env(&rotated_env)
+            .unwrap()
+            .expect("rotated cipher configured");
+        assert_eq!(rotated.active_key_id(), "k2");
+        assert_eq!(rotated.decrypt(&envelope_k1).unwrap(), b"123.456.789-09");
+
+        let envelope_k2 = rotated.encrypt(b"ada@example.test").unwrap();
+        assert!(envelope_k2.starts_with(b"v1:k2:"));
+        assert_eq!(rotated.decrypt(&envelope_k2).unwrap(), b"ada@example.test");
+    }
+
+    #[test]
+    fn build_cipher_from_env_rejects_malformed_previous_keys() {
+        let bad_sep = env_from_pairs(&[
+            ("BILLING_PII_KEY", &key_b64(0x11)),
+            ("BILLING_PII_HASH_KEY", &key_b64(0x33)),
+            ("BILLING_PII_PREVIOUS_KEYS", "missing-separator"),
+        ]);
+        assert!(matches!(
+            build_cipher_from_env(&bad_sep).unwrap_err(),
+            CryptoError::InvalidKeyId(_)
+        ));
+
+        let bad_len = env_from_pairs(&[
+            ("BILLING_PII_KEY", &key_b64(0x11)),
+            ("BILLING_PII_HASH_KEY", &key_b64(0x33)),
+            ("BILLING_PII_PREVIOUS_KEYS", "old:AAAA"),
+        ]);
+        assert_eq!(
+            build_cipher_from_env(&bad_len).unwrap_err(),
+            CryptoError::InvalidKeyMaterial {
+                label: "BILLING_PII_PREVIOUS_KEYS"
+            }
+        );
+    }
+
+    #[test]
+    fn webhook_and_billing_error_status_mapping_is_fail_closed_and_redacted() {
+        let cases = [
+            (
+                BillingServiceError::Webhook(WebhookError::MissingSecret),
+                StatusCode::INTERNAL_SERVER_ERROR,
+            ),
+            (
+                BillingServiceError::Webhook(WebhookError::InvalidSignature),
+                StatusCode::UNAUTHORIZED,
+            ),
+            (
+                BillingServiceError::Webhook(WebhookError::ExpiredTimestamp),
+                StatusCode::UNAUTHORIZED,
+            ),
+            (
+                BillingServiceError::Webhook(WebhookError::EnvironmentMismatch),
+                StatusCode::UNAUTHORIZED,
+            ),
+            (
+                BillingServiceError::Webhook(WebhookError::MalformedPayload(
+                    "secret-payload-fragment".to_owned(),
+                )),
+                StatusCode::BAD_REQUEST,
+            ),
+            (
+                BillingServiceError::Webhook(WebhookError::VerificationUnavailable(
+                    "secret-key-hint".to_owned(),
+                )),
+                StatusCode::SERVICE_UNAVAILABLE,
+            ),
+            (
+                BillingServiceError::CrossTenantMismatch {
+                    resolved: AccountId::new(),
+                    canonical: AccountId::new(),
+                },
+                StatusCode::CONFLICT,
+            ),
+            (
+                BillingServiceError::UnattributableEvent("evt_secret".to_owned()),
+                StatusCode::UNPROCESSABLE_ENTITY,
+            ),
+            (
+                BillingServiceError::ProviderNotRegistered {
+                    provider: BillingProviderId::Stripe,
+                    environment: BillingEnvironment::Sandbox,
+                },
+                StatusCode::SERVICE_UNAVAILABLE,
+            ),
+            (
+                BillingServiceError::InvalidRequest("bad param".to_owned()),
+                StatusCode::BAD_REQUEST,
+            ),
+            (
+                BillingServiceError::Database("SELECT secret_token FROM billing".to_owned()),
+                StatusCode::INTERNAL_SERVER_ERROR,
+            ),
+            (
+                BillingServiceError::Crypto("key bytes".to_owned()),
+                StatusCode::INTERNAL_SERVER_ERROR,
+            ),
+        ];
+
+        for (err, expected_status) in cases {
+            let (status, message) = map_billing_error_status(&err);
+            assert_eq!(status, expected_status, "error: {err:?}");
+            for leaked in [
+                "secret-payload-fragment",
+                "secret-key-hint",
+                "evt_secret",
+                "SELECT secret_token",
+                "key bytes",
+            ] {
+                assert!(!message.contains(leaked), "leaked `{leaked}` in {message}");
+            }
+        }
+    }
+
+    #[test]
+    fn parse_checkout_cancel_and_portal_accept_json_and_form_shapes() {
+        let account_id = AccountId::new();
+        let checkout_map: Map<String, Value> = serde_json::from_value(json!({
+            "provider": "stripe",
+            "planKey": "pro",
+            "providerPriceId": "price_123",
+            "interval": "monthly",
+            "amountMinor": "4900",
+            "currency": "BRL",
+            "paymentMethod": "card",
+            "successUrl": "https://app.example.test/billing/ok",
+            "cancelUrl": "https://app.example.test/billing/cancel",
+            "payer": {
+                "email": "ada@example.test",
+                "country": "BR",
+                "zipCode": "01001-000"
+            }
+        }))
+        .unwrap();
+        let (provider, env, req) =
+            parse_checkout_request(&checkout_map, account_id, BillingEnvironment::Sandbox).unwrap();
+        assert_eq!(provider, BillingProviderId::Stripe);
+        assert_eq!(env, BillingEnvironment::Sandbox);
+        assert_eq!(req.amount, Money::new(4900, CurrencyCode::BRL));
+        assert_eq!(
+            req.payer.unwrap().extra.get("zip_code").map(String::as_str),
+            Some("01001-000")
+        );
+
+        let cancel_map: Map<String, Value> = serde_json::from_value(json!({
+            "provider": "stripe",
+            "environment": "live",
+            "provider_subscription_id": "sub_123",
+            "at_period_end": "false"
+        }))
+        .unwrap();
+        let (c_prov, c_env, c_req) =
+            parse_cancel_request(&cancel_map, account_id, BillingEnvironment::Sandbox).unwrap();
+        assert_eq!(c_prov, BillingProviderId::Stripe);
+        assert_eq!(c_env, BillingEnvironment::Live);
+        assert!(!c_req.at_period_end);
+
+        let portal_map: Map<String, Value> = serde_json::from_value(json!({
+            "provider": "stripe",
+            "provider_customer_id": "cus_123",
+            "return_url": "https://app.example.test/billing"
+        }))
+        .unwrap();
+        let (p_prov, p_env, p_req) =
+            parse_portal_request(&portal_map, account_id, BillingEnvironment::Sandbox).unwrap();
+        assert_eq!(p_prov, BillingProviderId::Stripe);
+        assert_eq!(p_env, BillingEnvironment::Sandbox);
+        assert_eq!(p_req.provider_customer_id, "cus_123");
+    }
+}
