@@ -1,6 +1,6 @@
 # SaaS Starter — Implementation roadmap
 
-Date: 2026-12-19 | Status: planning
+Date: 2026-12-20 | Status: Phase 1 (v0.1) completed on main
 
 See PRODUCT.md and ARCHITECTURE.md. These are dependency-ordered continuous delivery waves (`v0.1` → `v0.2` → `v1.0`) toward a full reusable starter kit, not release dates. Stabilize serial core contracts first so independent modules, billing adapters and frontends can be built in parallel without rework, rather than stopping at a minimal `v0.1`. Sequencing may change based on upstream support and implementation evidence.
 
@@ -20,16 +20,16 @@ Exit: completed and merged to `main` (`docs/phase-0/00-synthesis.md` — GO for 
 
 ## Phase 1 — Core application (v0.1 wave)
 
-- [ ] Source-owned generator and Vue/Inertia shell (`shadcn-vue@2.9.0` + `reka-ui@2.12.0` + Tailwind v4) with layout, settings, navigation, design tokens and typed Rust→TS (`ts-rs 12.0.1`) page contracts.
-- [ ] Module dependency registration, application-level configuration and core extension hooks/traits (navigation, audit and privacy) using native `ServiceProvider`.
-- [ ] Unified `Account` schema supporting personal, organizations or both (hiding org UI in personal-only mode) with UUIDv7 IDs, tenant context propagation and Conditional-Go PostgreSQL RLS invariants.
-- [ ] Full configurable Authentication: email/password, social login (native), magic links, passkeys (`webauthn-rs`, UUIDv7), TOTP MFA, verification, password reset and session management, plus `AuthMailer` supporting `log`/`resend`/`ses` and `kit-mail-smtp` (`lettre` pure-Rust TLS).
-- [ ] Membership/invitations, default and code-defined roles and module permissions (`spatie-laravel-permission` with custom UUIDv7 models and app-side membership checks).
-- [ ] Billing domain with independent entitlements, `billing_webhook_events` (`UNIQUE (provider, environment, dedup_key)`), provider-specific payer/tax metadata support and **Stripe + AbacatePay v2** thin in-house adapters validated end-to-end.
-- [ ] Localization and locale/time-zone preferences, baseline observability (`tracing`/`opentelemetry`) and Inertia/Reverb security hygiene (CSRF/CSP).
-- [ ] Integration tests proving tenant isolation, authorization and Stripe/AbacatePay billing flows; basic dev docs, CI checks and hardened cached container deployment (`/ready`).
+- [x] Source-owned generator and Vue/Inertia shell (`shadcn-vue@2.9.0` + `reka-ui@2.12.0` + Tailwind v4) with layout, settings, navigation, design tokens and typed Rust→TS (`ts-rs 12.0.1`) page contracts.
+- [x] Module dependency registration, application-level configuration and core extension hooks/traits (navigation, audit and privacy) using native `ServiceProvider`.
+- [x] Unified `Account` schema supporting personal, organizations or both (hiding org UI in personal-only mode) with UUIDv7 IDs, tenant context propagation and Conditional-Go PostgreSQL RLS invariants.
+- [x] Full configurable Authentication: email/password, social login (native), magic links, passkeys (`webauthn-rs`, UUIDv7), TOTP MFA, verification, password reset and session management, plus `AuthMailer` supporting `log`/`resend`/`ses` and `kit-mail-smtp` (`lettre` pure-Rust TLS).
+- [x] Membership/invitations, default and code-defined roles and module permissions (`spatie-laravel-permission` with custom UUIDv7 models and app-side membership checks).
+- [x] Billing domain with independent entitlements, `billing_webhook_events` (`UNIQUE (provider, environment, dedup_key)`), provider-specific payer/tax metadata support and **Stripe + AbacatePay v2** thin in-house adapters validated end-to-end.
+- [x] Localization and locale/time-zone preferences, baseline observability (`tracing`/`opentelemetry`) and Inertia/Reverb security hygiene (CSRF/CSP).
+- [x] Integration tests proving tenant isolation, authorization and Stripe/AbacatePay billing flows; basic dev docs, CI checks and hardened cached container deployment (`/ready`).
 
-Exit: a real, usable Vue full-stack starter base with complete auth, unified accounts, permissions and validated Stripe + AbacatePay v2 billing contracts, ready for parallel SaaS module fan-out.
+Exit: completed and merged to `main` (`docs/phase-1/01-core-contracts.md` through `docs/phase-1/06-integration.md` — 383/383 workspace tests on PG 17, 0 clippy warnings, 0 forbidden deps, hardened Docker 195.25 MiB).
 
 ## Phase 2 — SaaS capabilities (v0.2 wave — parallelizable modules)
 
