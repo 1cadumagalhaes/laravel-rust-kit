@@ -47,10 +47,17 @@ const renameInputId = useId();
 const searchQuery = ref('');
 const editingId = ref<string | null>(null);
 const editingTitle = ref('');
+const searchWrapperEl = ref<HTMLElement | null>(null);
 const renameInputEl = ref<HTMLInputElement | null>(null);
 
 const deleteDialogOpen = ref(false);
-const deleteTarget = ref<ChatConversationDto | null>(null);
+const deleteTargetId = ref<string | null>(null);
+
+const deleteTarget = computed<ChatConversationDto | null>(() =>
+  deleteTargetId.value === null
+    ? null
+    : (props.conversations.find((c) => c.id === deleteTargetId.value) ?? null),
+);
 
 const normalizedQuery = computed(() => searchQuery.value.trim().toLowerCase());
 
@@ -123,6 +130,13 @@ function isBusy(id: string): boolean {
 
 function resetSearch(): void {
   searchQuery.value = '';
+  void nextTick(() => searchWrapperEl.value?.querySelector('input')?.focus());
+}
+
+function handleSelect(id: string): void {
+  if (!isBusy(id)) {
+    emit('select', id);
+  }
 }
 
 function menuItemsFor(conv: ChatConversationDto): DropdownMenuAction[] {
@@ -163,6 +177,9 @@ function cancelRename(): void {
 }
 
 function submitRename(conv: ChatConversationDto): void {
+  if (isBusy(conv.id)) {
+    return;
+  }
   const trimmed = editingTitle.value.trim();
   if (!trimmed) {
     renameInputEl.value?.focus();
@@ -175,18 +192,18 @@ function submitRename(conv: ChatConversationDto): void {
 }
 
 function openDeleteDialog(conv: ChatConversationDto): void {
-  deleteTarget.value = conv;
+  deleteTargetId.value = conv.id;
   deleteDialogOpen.value = true;
 }
 
 function closeDeleteDialog(): void {
   deleteDialogOpen.value = false;
-  deleteTarget.value = null;
+  deleteTargetId.value = null;
 }
 
 function confirmDelete(): void {
   const target = deleteTarget.value;
-  if (!target) {
+  if (!target || isBusy(target.id)) {
     return;
   }
   closeDeleteDialog();
@@ -212,7 +229,7 @@ watch(
     if (editingId.value && !list.some((conv) => conv.id === editingId.value)) {
       cancelRename();
     }
-    if (deleteTarget.value && !list.some((conv) => conv.id === deleteTarget.value?.id)) {
+    if (deleteTargetId.value !== null && deleteTarget.value === null) {
       closeDeleteDialog();
     }
   },
@@ -220,7 +237,7 @@ watch(
 
 watch(deleteDialogOpen, (isOpen) => {
   if (!isOpen) {
-    deleteTarget.value = null;
+    deleteTargetId.value = null;
   }
 });
 </script>
@@ -251,7 +268,7 @@ watch(deleteDialogOpen, (isOpen) => {
       <label :for="searchId" class="sr-only">
         {{ t('chat.sidebar.searchLabel') }}
       </label>
-      <div class="relative flex min-w-0 items-center">
+      <div ref="searchWrapperEl" class="relative flex min-w-0 items-center">
         <Search
           class="pointer-events-none absolute start-3 size-4 text-muted-foreground"
           aria-hidden="true"
@@ -349,6 +366,7 @@ watch(deleteDialogOpen, (isOpen) => {
                 v-if="editingId === conv.id"
                 class="flex min-w-0 flex-1 flex-col gap-2 p-2"
                 @submit.prevent="submitRename(conv)"
+                @keydown.escape.stop="cancelRename"
               >
                 <label :for="renameInputId" class="sr-only">
                   {{ t('chat.sidebar.renameLabel') }}
@@ -358,8 +376,9 @@ watch(deleteDialogOpen, (isOpen) => {
                   :ref="setRenameInputRef"
                   v-model="editingTitle"
                   type="text"
+                  :disabled="isBusy(conv.id)"
                   class="min-w-0"
-                  @keydown.escape.prevent="cancelRename"
+                  @keydown.escape.prevent.stop="cancelRename"
                 />
                 <div class="flex flex-wrap items-center justify-end gap-1.5">
                   <Button
@@ -375,7 +394,7 @@ watch(deleteDialogOpen, (isOpen) => {
                     type="submit"
                     size="sm"
                     class="min-h-10"
-                    :disabled="editingTitle.trim().length === 0"
+                    :disabled="isBusy(conv.id) || editingTitle.trim().length === 0"
                   >
                     {{ t('chat.sidebar.saveRename') }}
                   </Button>
@@ -386,9 +405,10 @@ watch(deleteDialogOpen, (isOpen) => {
               <template v-else>
                 <button
                   type="button"
+                  :disabled="isBusy(conv.id)"
                   :aria-current="isActive(conv.id) ? 'true' : undefined"
-                  class="flex min-h-10 min-w-0 flex-1 flex-col items-start gap-1 rounded-lg p-2.5 text-start transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
-                  @click="emit('select', conv.id)"
+                  class="flex min-h-10 min-w-0 flex-1 flex-col items-start gap-1 rounded-lg p-2.5 text-start transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset disabled:pointer-events-none disabled:opacity-60"
+                  @click="handleSelect(conv.id)"
                 >
                   <div class="flex w-full min-w-0 items-center gap-1.5">
                     <Pin
@@ -421,7 +441,11 @@ watch(deleteDialogOpen, (isOpen) => {
                       </span>
                     </Badge>
                     <span class="text-[11px] text-muted-foreground tabular-nums">
-                      {{ t('chat.sidebar.messageCount', { count: conv.messageCount }) }}
+                      {{
+                        conv.messageCount === 1
+                          ? t('chat.sidebar.messageCountOne', { count: conv.messageCount })
+                          : t('chat.sidebar.messageCount', { count: conv.messageCount })
+                      }}
                     </span>
                   </div>
                 </button>
@@ -500,6 +524,7 @@ watch(deleteDialogOpen, (isOpen) => {
           type="button"
           variant="destructive"
           class="min-h-10"
+          :disabled="deleteTarget !== null && isBusy(deleteTarget.id)"
           @click="confirmDelete"
         >
           {{ t('chat.sidebar.confirmDelete') }}

@@ -43,6 +43,7 @@ const copiedMessage = ref(false);
 const copiedCodeIndex = ref<number | null>(null);
 let copyMessageTimer: ReturnType<typeof setTimeout> | null = null;
 let copyCodeTimer: ReturnType<typeof setTimeout> | null = null;
+let isUnmounted = false;
 
 const messageMode = computed<ChatMode>(() =>
   props.message.metadata.mode === 'support' ? 'support' : 'assistant',
@@ -112,6 +113,9 @@ async function writeClipboard(text: string): Promise<boolean> {
 
 async function copyMessage(): Promise<void> {
   const ok = await writeClipboard(props.message.content);
+  if (isUnmounted) {
+    return;
+  }
   if (!ok) {
     return;
   }
@@ -127,6 +131,9 @@ async function copyMessage(): Promise<void> {
 
 async function copyCode(content: string, index: number): Promise<void> {
   const ok = await writeClipboard(content);
+  if (isUnmounted) {
+    return;
+  }
   if (!ok) {
     return;
   }
@@ -148,6 +155,7 @@ function submitFeedback(rating: 'up' | 'down'): void {
 }
 
 onUnmounted(() => {
+  isUnmounted = true;
   if (copyMessageTimer !== null) {
     clearTimeout(copyMessageTimer);
     copyMessageTimer = null;
@@ -265,7 +273,7 @@ onUnmounted(() => {
           </p>
 
           <!-- Headings -->
-          <h1
+          <h3
             v-else-if="block.type === 'heading' && block.level === 1"
             class="text-base font-semibold tracking-tight text-foreground break-words"
           >
@@ -278,9 +286,9 @@ onUnmounted(() => {
               >{{ inline.text }}</code>
               <template v-else>{{ inline.text }}</template>
             </template>
-          </h1>
+          </h3>
 
-          <h2
+          <h4
             v-else-if="block.type === 'heading' && block.level === 2"
             class="text-sm font-semibold tracking-tight text-foreground break-words"
           >
@@ -293,9 +301,9 @@ onUnmounted(() => {
               >{{ inline.text }}</code>
               <template v-else>{{ inline.text }}</template>
             </template>
-          </h2>
+          </h4>
 
-          <h3
+          <h5
             v-else-if="block.type === 'heading'"
             class="text-sm font-medium text-foreground break-words"
           >
@@ -308,7 +316,7 @@ onUnmounted(() => {
               >{{ inline.text }}</code>
               <template v-else>{{ inline.text }}</template>
             </template>
-          </h3>
+          </h5>
 
           <!-- Unordered list -->
           <ul

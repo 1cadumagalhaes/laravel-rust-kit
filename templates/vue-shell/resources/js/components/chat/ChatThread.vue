@@ -54,6 +54,8 @@ const { t } = useChatI18n();
 const scrollEl = ref<HTMLDivElement | null>(null);
 const isNearBottom = ref(true);
 
+const conversationKey = computed(() => props.messages[0]?.conversationId ?? null);
+
 const showEmptyState = computed(
   () =>
     !props.isLoading &&
@@ -118,6 +120,21 @@ watch(
 );
 
 watch(
+  [conversationKey, () => props.isLoading],
+  ([nextKey, nextLoading], [prevKey, prevLoading]) => {
+    const switchedConversation = nextKey !== prevKey;
+    const finishedLoading = prevLoading === true && nextLoading === false;
+    if (!switchedConversation && !finishedLoading) {
+      return;
+    }
+    isNearBottom.value = true;
+    void nextTick(() => {
+      scrollToBottom('auto');
+    });
+  },
+);
+
+watch(
   () => props.isStreaming,
   (streaming) => {
     if (streaming && isNearBottom.value) {
@@ -142,11 +159,12 @@ onMounted(() => {
       <div
         ref="scrollEl"
         role="log"
+        tabindex="0"
         :aria-label="t('chat.thread.regionLabel')"
         aria-relevant="additions text"
         :class="
           cn(
-            'flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto overscroll-contain',
+            'flex min-h-0 min-w-0 flex-1 flex-col overflow-y-auto overscroll-contain focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset',
             props.compact ? 'gap-3 p-3' : 'gap-4 p-4 sm:p-6',
           )
         "
@@ -256,13 +274,14 @@ onMounted(() => {
               </span>
             </div>
 
-            <ChatMessage
-              v-if="props.streamingContent"
-              :message="syntheticStreamingMessage"
-              :responder-name="props.responderName"
-              :compact="props.compact"
-              :is-streaming="true"
-            />
+            <div v-if="props.streamingContent" aria-live="off">
+              <ChatMessage
+                :message="syntheticStreamingMessage"
+                :responder-name="props.responderName"
+                :compact="props.compact"
+                :is-streaming="true"
+              />
+            </div>
           </template>
         </template>
       </div>
@@ -291,12 +310,12 @@ onMounted(() => {
       v-if="props.error"
       :class="cn('shrink-0', props.compact ? 'px-2.5 pb-2' : 'px-4 pb-3 sm:px-6')"
     >
-      <Alert variant="destructive" role="alert" class="items-center gap-2.5 p-3">
-        <AlertCircle class="size-4 shrink-0 text-destructive" aria-hidden="true" />
-        <AlertDescription class="min-w-0 flex-1 text-xs text-foreground break-words sm:text-sm">
+      <Alert variant="destructive" role="alert" class="flex-wrap items-start gap-2 p-3">
+        <AlertCircle class="mt-0.5 size-4 shrink-0 text-destructive" aria-hidden="true" />
+        <AlertDescription class="min-w-0 flex-1 basis-[12rem] text-xs text-foreground break-words sm:text-sm">
           {{ props.error }}
         </AlertDescription>
-        <div class="flex shrink-0 items-center gap-1">
+        <div class="ms-auto flex shrink-0 items-center gap-1.5">
           <Button
             v-if="props.canRetry"
             type="button"
