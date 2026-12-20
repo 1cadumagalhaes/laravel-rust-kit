@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/kit-core", "crates/kit-mail-smtp"]
+members = ["crates/kit-core", "crates/kit-mail-smtp", "tools/kit-cli"]
 exclude = [
     "prototypes/skeleton",
     "prototypes/crates-audit",

@@ -1,0 +1,32 @@
+# Rendered by `kit-cli new` (and by `kit-cli add` for the dependency lines).
+# Placeholders: {{APP_SLUG}}, {{KIT_CORE_DEP}}, {{EXTRA_DEPS}}, {{EXTRA_FEATURES}}.
+# This file is not named `Cargo.toml` on purpose: a literal manifest inside the
+# workspace would be picked up by Cargo.
+[package]
+name = "{{APP_SLUG}}"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.99"
+publish = false
+
+# Keep `app` as the library name so `crate::app` and the `app` binary agree.
+[lib]
+name = "app"
+
+[dependencies]
+laravel-rust = { version = "=0.4.0", features = ["database-postgres", "inertia"{{EXTRA_FEATURES}}] }
+kit-core = {{KIT_CORE_DEP}}
+mimalloc = "0.1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+tokio = { version = "1", features = ["fs", "io-util", "macros", "rt-multi-thread"] }
+tracing = "0.1"
+{{EXTRA_DEPS}}
+
+# Line tables keep panic and backtrace locations while making builds faster and binaries smaller.
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false

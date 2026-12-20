@@ -1,0 +1,96 @@
+use std::env;
+use std::fmt::Write as _;
+use std::fs;
+use std::path::{Path, PathBuf};
+
+const TEMPLATE_REL_DIR: &str = "../../templates/vue-shell";
+
+fn should_skip(rel_path: &str, name: &str, is_dir: bool) -> bool {
+    if is_dir {
+        matches!(name, "node_modules" | "dist" | "target" | ".git")
+            || rel_path == "public/build"
+            || rel_path.starts_with("public/build/")
+    } else {
+        false
+    }
+}
+
+fn collect_files(root: &Path, dir: &Path, out: &mut Vec<(String, PathBuf)>) {
+    println!("cargo:rerun-if-changed={}", dir.display());
+    let mut entries: Vec<_> = fs::read_dir(dir)
+        .unwrap_or_else(|err| panic!("failed to read template dir `{}`: {err}", dir.display()))
+        .map(|entry| entry.expect("directory entry"))
+        .collect();
+    entries.sort_by_key(|entry| entry.file_name());
+
+    for entry in entries {
+        let path = entry.path();
+        let file_type = entry
+            .file_type()
+            .unwrap_or_else(|err| panic!("failed to inspect `{}`: {err}", path.display()));
+        if file_type.is_symlink() {
+            panic!(
+                "refusing to follow symlink inside template dir: `{}`",
+                path.display()
+            );
+        }
+        let rel = path
+            .strip_prefix(root)
+            .expect("path is under template root")
+            .to_str()
+            .unwrap_or_else(|| panic!("non-UTF-8 template path: `{}`", path.display()))
+            .replace('\\', "/");
+        let name = entry
+            .file_name()
+            .into_string()
+            .unwrap_or_else(|_| panic!("non-UTF-8 template filename under `{}`", dir.display()));
+        let is_dir = file_type.is_dir();
+
+        if should_skip(&rel, &name, is_dir) {
+            continue;
+        }
+
+        if is_dir {
+            collect_files(root, &path, out);
+        } else if file_type.is_file() {
+            let canonical_file = fs::canonicalize(&path)
+                .unwrap_or_else(|err| panic!("failed to canonicalize `{}`: {err}", path.display()));
+            assert!(
+                canonical_file.starts_with(root),
+                "template file escapes root: `{}`",
+                canonical_file.display()
+            );
+            println!("cargo:rerun-if-changed={}", canonical_file.display());
+            out.push((rel, canonical_file));
+        }
+    }
+}
+
+fn main() {
+    let manifest_dir = PathBuf::from(env::var("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR"));
+    let template_dir = manifest_dir.join(TEMPLATE_REL_DIR);
+    let out_dir = PathBuf::from(env::var("OUT_DIR").expect("OUT_DIR"));
+    let out_file = out_dir.join("embedded_templates.rs");
+
+    println!("cargo:rerun-if-changed={TEMPLATE_REL_DIR}");
+
+    let mut files = Vec::new();
+    if template_dir.is_dir() {
+        let canonical = fs::canonicalize(&template_dir).unwrap_or(template_dir);
+        collect_files(&canonical, &canonical, &mut files);
+        files.sort_by(|a, b| a.0.cmp(&b.0));
+    }
+
+    let mut code = String::from("/// Embedded `templates/vue-shell` files sorted by relative path.\n");
+    code.push_str("pub const VUE_SHELL_FILES: &[(&str, &[u8])] = &[\n");
+    for (rel, abs) in &files {
+        let abs_str = abs
+            .to_str()
+            .unwrap_or_else(|| panic!("non-UTF-8 template path: `{}`", abs.display()));
+        writeln!(code, "    ({rel:?}, include_bytes!({abs_str:?})),").expect("write to String");
+    }
+    code.push_str("];\n");
+
+    fs::write(&out_file, code)
+        .unwrap_or_else(|err| panic!("failed to write `{}`: {err}", out_file.display()));
+}
