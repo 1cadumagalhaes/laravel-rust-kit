@@ -124,7 +124,7 @@ export default function MfaChallenge({ recoveryCodesEnabled, status }: MfaChalle
               }}
             >
               <div className="grid gap-2">
-                <Label htmlFor="mfa-recovery-code">Recovery code</Label>
+                <Label htmlFor="mfa-recovery-code">{t('auth.mfaRecoveryCodeLabel')}</Label>
                 <Input
                   id="mfa-recovery-code"
                   type="text"
@@ -173,7 +173,7 @@ export default function MfaChallenge({ recoveryCodesEnabled, status }: MfaChalle
                 aria-pressed={recoveryMode}
                 onClick={toggleRecoveryMode}
               >
-                {recoveryMode ? 'Use an authenticator code' : t('auth.mfaRecoveryCode')}
+                {recoveryMode ? t('auth.mfaUseAuthenticatorCode') : t('auth.mfaRecoveryCode')}
               </Button>
             </div>
           ) : null}

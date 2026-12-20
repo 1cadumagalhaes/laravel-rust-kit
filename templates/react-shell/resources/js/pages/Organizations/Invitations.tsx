@@ -36,14 +36,13 @@ type InvitationStatus = 'pending' | 'accepted' | 'revoked' | 'expired';
 interface StatusAppearance {
   icon: LucideIcon;
   variant: BadgeVariant;
-  label: string;
 }
 
 const STATUS_APPEARANCE: Record<InvitationStatus, StatusAppearance> = {
-  pending: { icon: Clock, variant: 'warning', label: 'Pending' },
-  accepted: { icon: CircleCheck, variant: 'success', label: 'Accepted' },
-  revoked: { icon: Ban, variant: 'outline', label: 'Revoked' },
-  expired: { icon: XCircle, variant: 'destructive', label: 'Expired' },
+  pending: { icon: Clock, variant: 'warning' },
+  accepted: { icon: CircleCheck, variant: 'success' },
+  revoked: { icon: Ban, variant: 'outline' },
+  expired: { icon: XCircle, variant: 'destructive' },
 };
 
 /* Owner is never offered: an invitation cannot grant ownership. */
@@ -82,6 +81,10 @@ export default function OrganizationInvitations({
     const key = `org.role.${role}`;
     const label = t(key);
     return label === key ? role : label;
+  }
+
+  function statusLabel(status: InvitationStatus): string {
+    return t(`org.invitations.status.${status}`);
   }
 
   const roleOptions: SelectOption[] = INVITABLE_ROLES.map((role) => ({
@@ -138,8 +141,10 @@ export default function OrganizationInvitations({
         {canInvite ? (
           <Card>
             <CardHeader>
-              <CardTitle as="h2">Invite someone</CardTitle>
-              <CardDescription>Send an invitation to join {account.name}.</CardDescription>
+              <CardTitle as="h2">{t('org.invitations.inviteTitle')}</CardTitle>
+              <CardDescription>
+                {t('org.invitations.inviteDescription', { org: account.name })}
+              </CardDescription>
             </CardHeader>
 
             <form
@@ -183,7 +188,7 @@ export default function OrganizationInvitations({
                 </div>
 
                 <div className="grid gap-2">
-                  <Label htmlFor="invitation-role">Role</Label>
+                  <Label htmlFor="invitation-role">{t('org.invitations.roleLabel')}</Label>
                   <Select
                     id="invitation-role"
                     name="role"
@@ -213,7 +218,7 @@ export default function OrganizationInvitations({
               <CardFooter>
                 <Button type="submit" disabled={inviteForm.processing}>
                   <Mail className="size-4" aria-hidden="true" />
-                  Send invitation
+                  {t('org.invitations.sendAction')}
                 </Button>
               </CardFooter>
             </form>
@@ -222,10 +227,12 @@ export default function OrganizationInvitations({
 
         <Card>
           <CardHeader>
-            <CardTitle as="h2">Pending and past invitations</CardTitle>
+            <CardTitle as="h2">{t('org.invitations.listTitle')}</CardTitle>
             <CardDescription>
-              <span className="tabular-nums">{pendingCount}</span> pending of{' '}
-              <span className="tabular-nums">{pendingInvitations.length}</span> total.
+              {t('org.invitations.listDescription', {
+                pending: pendingCount,
+                total: pendingInvitations.length,
+              })}
             </CardDescription>
           </CardHeader>
 
@@ -233,25 +240,23 @@ export default function OrganizationInvitations({
             {pendingInvitations.length === 0 ? (
               <div className="flex flex-col items-center gap-2 rounded-lg border border-dashed border-border px-6 py-10 text-center">
                 <ShieldQuestion className="size-6 text-muted-foreground" aria-hidden="true" />
-                <p className="text-sm font-medium">No invitations yet</p>
+                <p className="text-sm font-medium">{t('org.invitations.emptyTitle')}</p>
                 <p className="text-sm text-muted-foreground">
-                  {canInvite ? (
-                    <>Invite a teammate with the form above.</>
-                  ) : (
-                    <>Nobody has been invited to this organization.</>
-                  )}
+                  {canInvite
+                    ? t('org.invitations.emptyCanInvite')
+                    : t('org.invitations.emptyReadOnly')}
                 </p>
               </div>
             ) : (
-              <Table caption="Organization invitations">
+              <Table caption={t('org.invitations.caption')}>
                 <thead>
                   <tr>
                     <th scope="col">{t('auth.email')}</th>
-                    <th scope="col">Role</th>
-                    <th scope="col">Status</th>
-                    <th scope="col">Expires</th>
+                    <th scope="col">{t('org.invitations.colRole')}</th>
+                    <th scope="col">{t('org.invitations.colStatus')}</th>
+                    <th scope="col">{t('org.invitations.colExpires')}</th>
                     <th scope="col">
-                      <span className="sr-only">Actions</span>
+                      <span className="sr-only">{t('org.invitations.colActions')}</span>
                     </th>
                   </tr>
                 </thead>
@@ -267,7 +272,7 @@ export default function OrganizationInvitations({
                         <td>
                           <Badge variant={appearance.variant}>
                             <StatusIcon className="size-3.5 shrink-0" aria-hidden="true" />
-                            {appearance.label}
+                            {statusLabel(status)}
                           </Badge>
                         </td>
                         <td className="whitespace-nowrap tabular-nums">
@@ -282,7 +287,7 @@ export default function OrganizationInvitations({
                                 askRevoke(invitation);
                               }}
                             >
-                              Revoke
+                              {t('org.invitations.revokeAction')}
                               <span className="sr-only">{invitation.email}</span>
                             </Button>
                           ) : null}
@@ -299,8 +304,8 @@ export default function OrganizationInvitations({
         <Dialog
           open={revokeOpen}
           onOpenChange={setRevokeOpen}
-          title="Revoke invitation"
-          description="The invitation link stops working immediately."
+          title={t('org.invitations.revokeDialogTitle')}
+          description={t('org.invitations.revokeDialogDescription')}
           footer={
             <>
               <Button variant="outline" onClick={() => setRevokeOpen(false)}>
@@ -311,24 +316,21 @@ export default function OrganizationInvitations({
                 disabled={revokeForm.processing}
                 onClick={confirmRevoke}
               >
-                Revoke
+                {t('org.invitations.revokeAction')}
               </Button>
             </>
           }
         >
           <p className="text-sm text-muted-foreground">
-            {revokeTarget ? (
-              <>Revoke the pending invitation for {revokeTarget.email}?</>
-            ) : (
-              <>
-                Revoke one of the <span className="tabular-nums">{revocableTargets.length}</span>{' '}
-                pending invitations?
-              </>
-            )}
+            {revokeTarget
+              ? t('org.invitations.revokeDialogBody', { email: revokeTarget.email })
+              : t('org.invitations.revokeDialogBodyFallback', {
+                  count: revocableTargets.length,
+                })}
           </p>
           {revokeForm.hasErrors ? (
             <p className="text-sm font-medium text-destructive" role="alert">
-              The invitation could not be revoked. Try again.
+              {t('org.invitations.revokeError')}
             </p>
           ) : null}
         </Dialog>

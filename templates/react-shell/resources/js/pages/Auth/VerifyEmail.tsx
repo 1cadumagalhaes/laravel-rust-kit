@@ -47,9 +47,9 @@ export default function VerifyEmail({ verified, status }: VerifyEmailPageProps) 
             <Alert variant="success" role="status" aria-live="polite">
               <CircleCheck className="mt-0.5 size-5 shrink-0 text-success" aria-hidden="true" />
               <div className="grid gap-1">
-                <AlertTitle>E-mail verified</AlertTitle>
+                <AlertTitle>{t('auth.verifyEmailVerifiedTitle')}</AlertTitle>
                 <AlertDescription className="text-foreground/90">
-                  Your e-mail address is confirmed. You can continue to your dashboard.
+                  {t('auth.verifyEmailVerifiedDescription')}
                 </AlertDescription>
               </div>
             </Alert>
@@ -74,7 +74,7 @@ export default function VerifyEmail({ verified, status }: VerifyEmailPageProps) 
               <div className="grid gap-1">
                 <AlertTitle>{t('flash.error')}</AlertTitle>
                 <AlertDescription className="text-foreground/90">
-                  We could not resend the verification e-mail. Please try again.
+                  {t('auth.verifyEmailResendError')}
                 </AlertDescription>
               </div>
             </Alert>

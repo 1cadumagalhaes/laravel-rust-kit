@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Head, useForm } from '@inertiajs/react';
 import { TriangleAlert } from 'lucide-react';
 import {
+  Badge,
   Button,
   Card,
   CardContent,
@@ -15,14 +16,8 @@ import {
 } from '@/components/ui';
 import { useI18n } from '@/hooks/useI18n';
 import AppLayout from '@/layouts/AppLayout';
-import type { AccountMode, AccountRole } from '@/types/generated';
+import type { AccountRole } from '@/types/generated';
 import type { AccountSettingsPageProps } from '@/types/tenancy';
-
-const ACCOUNT_MODE_LABELS: Record<AccountMode, string> = {
-  personal_only: 'Personal accounts only',
-  organizations_only: 'Organization accounts only',
-  both: 'Personal and organization accounts',
-};
 
 export default function OrganizationSettings({
   account,
@@ -72,15 +67,11 @@ export default function OrganizationSettings({
 
         <Card>
           <CardHeader>
-            <CardTitle as="h2">Organization profile</CardTitle>
-            <CardDescription>
-              {account.name}
-              <span className="ms-1 inline-flex rounded-md border border-border px-2 py-0.5 text-xs font-semibold tabular-nums">
-                {roleLabel(account.role)}
-              </span>
-              <span className="ms-2 text-xs text-muted-foreground">
-                {ACCOUNT_MODE_LABELS[accountMode]}
-              </span>
+            <CardTitle as="h2">{t('org.settings.profileTitle')}</CardTitle>
+            <CardDescription className="flex flex-wrap items-center gap-2">
+              <span>{account.name}</span>
+              <Badge variant="outline">{roleLabel(account.role)}</Badge>
+              <span className="text-xs">{t(`org.settings.accountMode.${accountMode}`)}</span>
             </CardDescription>
           </CardHeader>
 
@@ -121,7 +112,7 @@ export default function OrganizationSettings({
               </div>
 
               <div className="grid gap-2">
-                <Label htmlFor="organization-slug">Slug</Label>
+                <Label htmlFor="organization-slug">{t('org.settings.slugLabel')}</Label>
                 <Input
                   id="organization-slug"
                   name="slug"
@@ -142,7 +133,7 @@ export default function OrganizationSettings({
                   }}
                 />
                 <p id="organization-slug-hint" className="text-sm text-muted-foreground">
-                  Used in organization URLs. Changing it breaks existing links.
+                  {t('org.settings.slugHint')}
                 </p>
                 {profileForm.errors.slug ? (
                   <p
@@ -157,7 +148,7 @@ export default function OrganizationSettings({
 
               {!canUpdate ? (
                 <p className="text-sm text-muted-foreground">
-                  Your role cannot change the organization profile.
+                  {t('org.settings.cannotUpdate')}
                 </p>
               ) : null}
             </CardContent>
@@ -176,21 +167,16 @@ export default function OrganizationSettings({
           <CardHeader>
             <CardTitle as="h2" className="flex items-center gap-2">
               <TriangleAlert className="size-5 shrink-0 text-destructive" aria-hidden="true" />
-              Danger zone
+              {t('org.settings.dangerZoneTitle')}
             </CardTitle>
-            <CardDescription>
-              Deleting the organization removes its members, invitations, subscriptions and payment
-              history. This cannot be undone.
-            </CardDescription>
+            <CardDescription>{t('org.settings.dangerZoneDescription')}</CardDescription>
           </CardHeader>
 
           <CardContent className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
             <p className="text-sm text-muted-foreground">
-              {canDelete ? (
-                <>Permanently removes {account.name} and everything it owns.</>
-              ) : (
-                <>Your role cannot delete this organization.</>
-              )}
+              {canDelete
+                ? t('org.settings.deleteWarning', { name: account.name })
+                : t('org.settings.cannotDelete')}
             </p>
 
             <Button variant="destructive" disabled={!canDelete} onClick={() => setDeleteOpen(true)}>
@@ -202,8 +188,8 @@ export default function OrganizationSettings({
         <Dialog
           open={deleteOpen}
           onOpenChange={setDeleteOpen}
-          title="Delete organization"
-          description="This permanently deletes the organization and all of its data."
+          title={t('org.settings.deleteDialogTitle')}
+          description={t('org.settings.deleteDialogDescription')}
           footer={
             <>
               <Button variant="outline" onClick={() => setDeleteOpen(false)}>
@@ -219,13 +205,10 @@ export default function OrganizationSettings({
             </>
           }
         >
-          <p className="text-sm text-muted-foreground">
-            Members lose access immediately and the organization slug becomes available to other
-            accounts. This action cannot be undone.
-          </p>
+          <p className="text-sm text-muted-foreground">{t('org.settings.deleteDialogBody')}</p>
           {deleteForm.hasErrors ? (
             <p className="text-sm font-medium text-destructive" role="alert">
-              The organization could not be deleted. Try again.
+              {t('org.settings.deleteError')}
             </p>
           ) : null}
         </Dialog>

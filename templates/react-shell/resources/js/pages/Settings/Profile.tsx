@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Head, useForm } from '@inertiajs/react';
 import { CircleAlert, CircleCheck, Loader2, Mail, Save, TriangleAlert } from 'lucide-react';
 import {
@@ -16,6 +16,7 @@ import {
 } from '@/components/ui';
 import { useI18n } from '@/hooks/useI18n';
 import SettingsLayout from '@/layouts/SettingsLayout';
+import { isValidEmail } from '@/lib/validation';
 import type { ProfileSettingsPageProps } from '@/types/pages';
 
 interface ProfileFormData {
@@ -31,6 +32,8 @@ export default function Profile(props: ProfileSettingsPageProps) {
     email: props.user.email,
   });
   const resendForm = useForm({});
+  const [dirty, setDirty] = useState({ name: false, email: false });
+  const [submitAttempted, setSubmitAttempted] = useState(false);
   const shouldFocusErrors = useRef(false);
 
   useEffect(() => {
@@ -42,24 +45,82 @@ export default function Profile(props: ProfileSettingsPageProps) {
       document.getElementById('profile-name')?.focus();
       return;
     }
-    if (form.errors.email) {
+    if (props.canChangeEmail && form.errors.email) {
       document.getElementById('profile-email')?.focus();
     }
-  }, [form.errors]);
+  }, [form.errors, props.canChangeEmail]);
 
   const emailUnverified = props.user.emailVerifiedAt === null;
   const verifiedLabel = formatDate(props.user.emailVerifiedAt);
+
+  const nameError: string | null =
+    (dirty.name || submitAttempted) && form.data.name.trim() === ''
+      ? t('validation.nameRequired')
+      : null;
+
+  const emailValid =
+    props.canChangeEmail && form.data.email.trim() !== '' && isValidEmail(form.data.email);
+  const emailError: string | null = (() => {
+    if (!props.canChangeEmail) {
+      return null;
+    }
+    if (!dirty.email && !submitAttempted) {
+      return null;
+    }
+    if (form.data.email.trim() === '') {
+      return t('validation.emailRequired');
+    }
+    if (!isValidEmail(form.data.email)) {
+      return t('validation.emailInvalid');
+    }
+    return null;
+  })();
+
+  const hasClientErrors = nameError !== null || emailError !== null;
+
+  const nameDescribedBy = (() => {
+    if (form.errors.name) {
+      return 'profile-name-server-error';
+    }
+    if (nameError) {
+      return 'profile-name-error';
+    }
+    return undefined;
+  })();
+
   const emailDescribedByIds: string[] = [];
   if (!props.canChangeEmail) {
     emailDescribedByIds.push('profile-email-hint');
   }
   if (form.errors.email) {
+    emailDescribedByIds.push('profile-email-server-error');
+  } else if (emailError) {
     emailDescribedByIds.push('profile-email-error');
+  } else if (props.canChangeEmail && dirty.email && emailValid) {
+    emailDescribedByIds.push('profile-email-valid');
+  } else if (props.canChangeEmail) {
+    emailDescribedByIds.push('profile-email-format-hint');
   }
   const emailDescribedBy =
     emailDescribedByIds.length > 0 ? emailDescribedByIds.join(' ') : undefined;
 
   function save(): void {
+    setSubmitAttempted(true);
+    setDirty((current) => ({
+      name: true,
+      email: props.canChangeEmail ? true : current.email,
+    }));
+    if (form.data.name.trim() === '') {
+      document.getElementById('profile-name')?.focus();
+      return;
+    }
+    if (
+      props.canChangeEmail &&
+      (form.data.email.trim() === '' || !isValidEmail(form.data.email))
+    ) {
+      document.getElementById('profile-email')?.focus();
+      return;
+    }
     form.post('/settings/profile', {
       preserveScroll: true,
       onError: () => {
@@ -137,6 +198,18 @@ export default function Profile(props: ProfileSettingsPageProps) {
                 save();
               }}
             >
+              {submitAttempted && hasClientErrors ? (
+                <Alert variant="destructive" role="alert">
+                  <CircleAlert
+                    className="mt-0.5 size-5 shrink-0 text-destructive"
+                    aria-hidden="true"
+                  />
+                  <AlertDescription className="text-foreground/90">
+                    {t('validation.fixErrors')}
+                  </AlertDescription>
+                </Alert>
+              ) : null}
+
               <div className="grid gap-2">
                 <Label htmlFor="profile-name">{t('auth.name')}</Label>
                 <Input
@@ -146,15 +219,35 @@ export default function Profile(props: ProfileSettingsPageProps) {
                   name="name"
                   required
                   value={form.data.name}
+                  onBlur={() => {
+                    setDirty((current) => ({ ...current, name: true }));
+                  }}
                   onChange={(event) => {
                     form.setData('name', event.target.value);
+                    if (form.errors.name) {
+                      form.clearErrors('name');
+                    }
                   }}
-                  aria-invalid={form.errors.name ? 'true' : undefined}
-                  aria-describedby={form.errors.name ? 'profile-name-error' : undefined}
+                  aria-invalid={form.errors.name || nameError ? 'true' : undefined}
+                  aria-describedby={nameDescribedBy}
                 />
                 {form.errors.name ? (
-                  <p id="profile-name-error" role="alert" className="text-sm font-medium text-destructive">
-                    {form.errors.name}
+                  <p
+                    id="profile-name-server-error"
+                    role="alert"
+                    className="flex items-center gap-1.5 text-sm font-medium text-destructive"
+                  >
+                    <CircleAlert className="size-4 shrink-0" aria-hidden="true" />
+                    <span>{form.errors.name}</span>
+                  </p>
+                ) : nameError ? (
+                  <p
+                    id="profile-name-error"
+                    role="alert"
+                    className="flex items-center gap-1.5 text-sm font-medium text-destructive"
+                  >
+                    <CircleAlert className="size-4 shrink-0" aria-hidden="true" />
+                    <span>{nameError}</span>
                   </p>
                 ) : null}
               </div>
@@ -169,10 +262,16 @@ export default function Profile(props: ProfileSettingsPageProps) {
                   name="email"
                   disabled={!props.canChangeEmail}
                   value={form.data.email}
+                  onBlur={() => {
+                    setDirty((current) => ({ ...current, email: true }));
+                  }}
                   onChange={(event) => {
                     form.setData('email', event.target.value);
+                    if (form.errors.email) {
+                      form.clearErrors('email');
+                    }
                   }}
-                  aria-invalid={form.errors.email ? 'true' : undefined}
+                  aria-invalid={form.errors.email || emailError ? 'true' : undefined}
                   aria-describedby={emailDescribedBy}
                 />
                 {!props.canChangeEmail ? (
@@ -181,8 +280,35 @@ export default function Profile(props: ProfileSettingsPageProps) {
                   </p>
                 ) : null}
                 {form.errors.email ? (
-                  <p id="profile-email-error" role="alert" className="text-sm font-medium text-destructive">
-                    {form.errors.email}
+                  <p
+                    id="profile-email-server-error"
+                    role="alert"
+                    className="flex items-center gap-1.5 text-sm font-medium text-destructive"
+                  >
+                    <CircleAlert className="size-4 shrink-0" aria-hidden="true" />
+                    <span>{form.errors.email}</span>
+                  </p>
+                ) : emailError ? (
+                  <p
+                    id="profile-email-error"
+                    role="alert"
+                    className="flex items-center gap-1.5 text-sm font-medium text-destructive"
+                  >
+                    <CircleAlert className="size-4 shrink-0" aria-hidden="true" />
+                    <span>{emailError}</span>
+                  </p>
+                ) : props.canChangeEmail && dirty.email && emailValid ? (
+                  <p
+                    id="profile-email-valid"
+                    aria-live="polite"
+                    className="flex items-center gap-1.5 text-sm font-medium text-success"
+                  >
+                    <CircleCheck className="size-4 shrink-0" aria-hidden="true" />
+                    <span>{t('validation.emailValid')}</span>
+                  </p>
+                ) : props.canChangeEmail ? (
+                  <p id="profile-email-format-hint" className="text-xs text-muted-foreground">
+                    {t('validation.emailFormatHint')}
                   </p>
                 ) : null}
               </div>

@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { Head, router, useForm } from '@inertiajs/react';
 import {
+  Check,
+  Circle,
   CircleAlert,
   CircleCheck,
   KeyRound,
@@ -16,6 +18,10 @@ import {
   Unlink,
 } from 'lucide-react';
 import {
+  SocialProviderIcon,
+  canonicalProviderLabel,
+} from '@/components/auth/SocialProviderIcon';
+import {
   Alert,
   AlertDescription,
   AlertTitle,
@@ -29,9 +35,11 @@ import {
   Dialog,
   Input,
   Label,
+  PasswordInput,
   Table,
 } from '@/components/ui';
 import { useI18n } from '@/hooks/useI18n';
+import { evaluatePasswordStrength } from '@/lib/validation';
 import {
   csrfHeaders,
   extractErrorMessage,
@@ -63,6 +71,12 @@ export default function Security(props: SecuritySettingsPageProps) {
     password: '',
     password_confirmation: '',
   });
+  const [passwordDirty, setPasswordDirty] = useState({
+    current_password: false,
+    password: false,
+    password_confirmation: false,
+  });
+  const [passwordSubmitAttempted, setPasswordSubmitAttempted] = useState(false);
   const [passkeyName, setPasskeyName] = useState('');
   const [totpConfirmCode, setTotpConfirmCode] = useState('');
   const [totpConfirmError, setTotpConfirmError] = useState<string | null>(null);
@@ -146,10 +160,154 @@ export default function Security(props: SecuritySettingsPageProps) {
     return `/auth/social/${encodeURIComponent(providerId)}/redirect`;
   }
 
+  const currentPasswordError: string | null =
+    (passwordDirty.current_password || passwordSubmitAttempted) &&
+    passwordForm.data.current_password.length === 0
+      ? t('validation.currentPasswordRequired')
+      : null;
+
+  const passwordStrength = evaluatePasswordStrength(passwordForm.data.password);
+  const showPasswordStrength = passwordForm.data.password.length > 0;
+  const strengthSegmentClass = (() => {
+    switch (passwordStrength.level) {
+      case 'weak':
+        return 'bg-destructive';
+      case 'fair':
+        return 'bg-warning';
+      case 'good':
+        return 'bg-info';
+      case 'strong':
+        return 'bg-success';
+    }
+  })();
+  const strengthTextClass = (() => {
+    switch (passwordStrength.level) {
+      case 'weak':
+        return 'text-destructive';
+      case 'fair':
+        return 'text-warning';
+      case 'good':
+        return 'text-info';
+      case 'strong':
+        return 'text-success';
+    }
+  })();
+  const passwordRuleItems = [
+    {
+      key: 'minLength',
+      met: passwordStrength.rules.minLength,
+      label: t('validation.passwordRules.minLength'),
+    },
+    {
+      key: 'uppercase',
+      met: passwordStrength.rules.uppercase,
+      label: t('validation.passwordRules.uppercase'),
+    },
+    {
+      key: 'lowercase',
+      met: passwordStrength.rules.lowercase,
+      label: t('validation.passwordRules.lowercase'),
+    },
+    {
+      key: 'numberOrSymbol',
+      met: passwordStrength.rules.numberOrSymbol,
+      label: t('validation.passwordRules.numberOrSymbol'),
+    },
+  ];
+  const newPasswordError: string | null =
+    (passwordDirty.password || passwordSubmitAttempted) && passwordForm.data.password.length === 0
+      ? t('validation.passwordRequired')
+      : null;
+
+  const confirmMatchState: 'idle' | 'match' | 'mismatch' =
+    passwordForm.data.password_confirmation.length === 0
+      ? 'idle'
+      : passwordForm.data.password_confirmation === passwordForm.data.password
+        ? 'match'
+        : 'mismatch';
+  const confirmPasswordError: string | null = (() => {
+    if (!passwordDirty.password_confirmation && !passwordSubmitAttempted) {
+      return null;
+    }
+    if (passwordForm.data.password_confirmation.length === 0) {
+      return t('validation.confirmPasswordRequired');
+    }
+    if (passwordForm.data.password_confirmation !== passwordForm.data.password) {
+      return t('validation.passwordMismatch');
+    }
+    return null;
+  })();
+
+  const hasPasswordClientErrors =
+    currentPasswordError !== null || newPasswordError !== null || confirmPasswordError !== null;
+
+  const currentPasswordDescribedBy = (() => {
+    if (passwordForm.errors.current_password) {
+      return 'security-current-password-server-error';
+    }
+    if (currentPasswordError) {
+      return 'security-current-password-error';
+    }
+    return undefined;
+  })();
+  const newPasswordDescribedBy = (() => {
+    const ids: string[] = [];
+    if (passwordForm.errors.password) {
+      ids.push('security-password-server-error');
+    } else if (newPasswordError) {
+      ids.push('security-password-error');
+    }
+    if (showPasswordStrength) {
+      ids.push('security-password-strength');
+    }
+    return ids.length > 0 ? ids.join(' ') : undefined;
+  })();
+  const confirmPasswordDescribedBy = (() => {
+    if (passwordForm.errors.password_confirmation) {
+      return 'security-password-confirmation-server-error';
+    }
+    if (confirmMatchState !== 'idle') {
+      return 'security-password-confirmation-match';
+    }
+    if (confirmPasswordError) {
+      return 'security-password-confirmation-error';
+    }
+    return undefined;
+  })();
+
   function savePassword(): void {
+    setPasswordSubmitAttempted(true);
+    setPasswordDirty({
+      current_password: true,
+      password: true,
+      password_confirmation: true,
+    });
+    if (passwordForm.data.current_password.length === 0) {
+      document.getElementById('security-current-password')?.focus();
+      return;
+    }
+    if (passwordForm.data.password.length === 0) {
+      document.getElementById('security-password')?.focus();
+      return;
+    }
+    if (
+      passwordForm.data.password_confirmation.length === 0 ||
+      passwordForm.data.password_confirmation !== passwordForm.data.password
+    ) {
+      document.getElementById('security-password-confirmation')?.focus();
+      return;
+    }
     passwordForm.put('/user/password', {
       preserveScroll: true,
-      onSuccess: () => passwordForm.reset(),
+      onSuccess: () => {
+        passwordForm.reset();
+        setPasswordDirty({
+          current_password: false,
+          password: false,
+          password_confirmation: false,
+        });
+        setPasswordSubmitAttempted(false);
+      },
       onError: () => {
         shouldFocusPasswordErrors.current = true;
       },
@@ -555,63 +713,147 @@ export default function Security(props: SecuritySettingsPageProps) {
                 savePassword();
               }}
             >
+              {passwordSubmitAttempted && hasPasswordClientErrors ? (
+                <Alert variant="destructive" role="alert">
+                  <CircleAlert
+                    className="mt-0.5 size-5 shrink-0 text-destructive"
+                    aria-hidden="true"
+                  />
+                  <AlertDescription className="text-foreground/90">
+                    {t('validation.fixErrors')}
+                  </AlertDescription>
+                </Alert>
+              ) : null}
+
               <div className="grid gap-2">
                 <Label htmlFor="security-current-password">
                   {t('settings.security.password.current')}
                 </Label>
-                <Input
+                <PasswordInput
                   id="security-current-password"
-                  type="password"
                   autoComplete="current-password"
                   name="current_password"
                   required
                   value={passwordForm.data.current_password}
+                  onBlur={() => {
+                    setPasswordDirty((current) => ({ ...current, current_password: true }));
+                  }}
                   onChange={(event) => {
                     passwordForm.setData('current_password', event.target.value);
+                    if (passwordForm.errors.current_password) {
+                      passwordForm.clearErrors('current_password');
+                    }
                   }}
-                  aria-invalid={passwordForm.errors.current_password ? 'true' : undefined}
-                  aria-describedby={
-                    passwordForm.errors.current_password
-                      ? 'security-current-password-error'
+                  aria-invalid={
+                    passwordForm.errors.current_password || currentPasswordError
+                      ? 'true'
                       : undefined
                   }
+                  aria-describedby={currentPasswordDescribedBy}
                 />
                 {passwordForm.errors.current_password ? (
                   <p
+                    id="security-current-password-server-error"
+                    role="alert"
+                    className="flex items-center gap-1.5 text-sm font-medium text-destructive"
+                  >
+                    <CircleAlert className="size-4 shrink-0" aria-hidden="true" />
+                    <span>{passwordForm.errors.current_password}</span>
+                  </p>
+                ) : currentPasswordError ? (
+                  <p
                     id="security-current-password-error"
                     role="alert"
-                    className="text-sm font-medium text-destructive"
+                    className="flex items-center gap-1.5 text-sm font-medium text-destructive"
                   >
-                    {passwordForm.errors.current_password}
+                    <CircleAlert className="size-4 shrink-0" aria-hidden="true" />
+                    <span>{currentPasswordError}</span>
                   </p>
                 ) : null}
               </div>
 
               <div className="grid gap-2">
                 <Label htmlFor="security-password">{t('auth.newPassword')}</Label>
-                <Input
+                <PasswordInput
                   id="security-password"
-                  type="password"
                   autoComplete="new-password"
                   name="password"
                   required
                   value={passwordForm.data.password}
+                  onBlur={() => {
+                    setPasswordDirty((current) => ({ ...current, password: true }));
+                  }}
                   onChange={(event) => {
                     passwordForm.setData('password', event.target.value);
+                    if (passwordForm.errors.password) {
+                      passwordForm.clearErrors('password');
+                    }
                   }}
-                  aria-invalid={passwordForm.errors.password ? 'true' : undefined}
-                  aria-describedby={
-                    passwordForm.errors.password ? 'security-password-error' : undefined
+                  aria-invalid={
+                    passwordForm.errors.password || newPasswordError ? 'true' : undefined
                   }
+                  aria-describedby={newPasswordDescribedBy}
                 />
                 {passwordForm.errors.password ? (
                   <p
+                    id="security-password-server-error"
+                    role="alert"
+                    className="flex items-center gap-1.5 text-sm font-medium text-destructive"
+                  >
+                    <CircleAlert className="size-4 shrink-0" aria-hidden="true" />
+                    <span>{passwordForm.errors.password}</span>
+                  </p>
+                ) : newPasswordError ? (
+                  <p
                     id="security-password-error"
                     role="alert"
-                    className="text-sm font-medium text-destructive"
+                    className="flex items-center gap-1.5 text-sm font-medium text-destructive"
                   >
-                    {passwordForm.errors.password}
+                    <CircleAlert className="size-4 shrink-0" aria-hidden="true" />
+                    <span>{newPasswordError}</span>
                   </p>
+                ) : null}
+                {showPasswordStrength ? (
+                  <div id="security-password-strength" className="grid gap-2 pt-1">
+                    <div className="flex items-center justify-between gap-2 text-xs">
+                      <span className="text-muted-foreground">
+                        {t('validation.passwordStrength.label')}
+                      </span>
+                      <span aria-live="polite" className={`font-medium ${strengthTextClass}`}>
+                        {t(`validation.passwordStrength.${passwordStrength.level}`)}
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-4 gap-1.5" aria-hidden="true">
+                      {[1, 2, 3, 4].map((segment) => (
+                        <span
+                          key={segment}
+                          className={`h-1.5 rounded-full transition-colors ${
+                            segment <= passwordStrength.score ? strengthSegmentClass : 'bg-muted'
+                          }`}
+                        />
+                      ))}
+                    </div>
+                    <ul className="grid gap-1 text-xs sm:grid-cols-2">
+                      {passwordRuleItems.map((rule) => (
+                        <li
+                          key={rule.key}
+                          className={`flex items-center gap-1.5 ${
+                            rule.met ? 'text-foreground' : 'text-muted-foreground'
+                          }`}
+                        >
+                          {rule.met ? (
+                            <Check className="size-3.5 shrink-0 text-success" aria-hidden="true" />
+                          ) : (
+                            <Circle
+                              className="size-3.5 shrink-0 text-muted-foreground"
+                              aria-hidden="true"
+                            />
+                          )}
+                          <span>{rule.label}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
                 ) : null}
               </div>
 
@@ -619,32 +861,66 @@ export default function Security(props: SecuritySettingsPageProps) {
                 <Label htmlFor="security-password-confirmation">
                   {t('auth.confirmPassword')}
                 </Label>
-                <Input
+                <PasswordInput
                   id="security-password-confirmation"
-                  type="password"
                   autoComplete="new-password"
                   name="password_confirmation"
                   required
                   value={passwordForm.data.password_confirmation}
+                  onBlur={() => {
+                    setPasswordDirty((current) => ({ ...current, password_confirmation: true }));
+                  }}
                   onChange={(event) => {
                     passwordForm.setData('password_confirmation', event.target.value);
+                    if (passwordForm.errors.password_confirmation) {
+                      passwordForm.clearErrors('password_confirmation');
+                    }
                   }}
                   aria-invalid={
-                    passwordForm.errors.password_confirmation ? 'true' : undefined
-                  }
-                  aria-describedby={
-                    passwordForm.errors.password_confirmation
-                      ? 'security-password-confirmation-error'
+                    passwordForm.errors.password_confirmation ||
+                    confirmMatchState === 'mismatch' ||
+                    confirmPasswordError
+                      ? 'true'
                       : undefined
                   }
+                  aria-describedby={confirmPasswordDescribedBy}
                 />
                 {passwordForm.errors.password_confirmation ? (
                   <p
+                    id="security-password-confirmation-server-error"
+                    role="alert"
+                    className="flex items-center gap-1.5 text-sm font-medium text-destructive"
+                  >
+                    <CircleAlert className="size-4 shrink-0" aria-hidden="true" />
+                    <span>{passwordForm.errors.password_confirmation}</span>
+                  </p>
+                ) : confirmMatchState !== 'idle' ? (
+                  <p
+                    id="security-password-confirmation-match"
+                    aria-live="polite"
+                    className={`flex items-center gap-1.5 text-sm font-medium ${
+                      confirmMatchState === 'match' ? 'text-success' : 'text-destructive'
+                    }`}
+                  >
+                    {confirmMatchState === 'match' ? (
+                      <CircleCheck className="size-4 shrink-0" aria-hidden="true" />
+                    ) : (
+                      <CircleAlert className="size-4 shrink-0" aria-hidden="true" />
+                    )}
+                    <span>
+                      {confirmMatchState === 'match'
+                        ? t('validation.passwordMatch')
+                        : t('validation.passwordMismatch')}
+                    </span>
+                  </p>
+                ) : confirmPasswordError ? (
+                  <p
                     id="security-password-confirmation-error"
                     role="alert"
-                    className="text-sm font-medium text-destructive"
+                    className="flex items-center gap-1.5 text-sm font-medium text-destructive"
                   >
-                    {passwordForm.errors.password_confirmation}
+                    <CircleAlert className="size-4 shrink-0" aria-hidden="true" />
+                    <span>{confirmPasswordError}</span>
                   </p>
                 ) : null}
               </div>
@@ -979,7 +1255,10 @@ export default function Security(props: SecuritySettingsPageProps) {
                     className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border p-4"
                   >
                     <div className="flex flex-wrap items-center gap-2">
-                      <span className="font-medium text-foreground">{provider.label}</span>
+                      <SocialProviderIcon providerId={provider.id} />
+                      <span className="font-medium text-foreground">
+                        {canonicalProviderLabel(provider.id, provider.label)}
+                      </span>
                       {isSocialLinked(provider.id) ? (
                         <Badge variant="success">
                           <CircleCheck className="size-3" aria-hidden="true" />

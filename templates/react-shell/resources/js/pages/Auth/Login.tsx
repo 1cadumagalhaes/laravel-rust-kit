@@ -1,6 +1,10 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Link, useForm } from '@inertiajs/react';
 import { CircleAlert, CircleCheck, KeyRound, Loader2, Mail } from 'lucide-react';
+import {
+  SocialProviderIcon,
+  canonicalProviderLabel,
+} from '@/components/auth/SocialProviderIcon';
 import {
   Alert,
   AlertDescription,
@@ -13,10 +17,12 @@ import {
   CardHeader,
   Input,
   Label,
+  PasswordInput,
   Separator,
 } from '@/components/ui';
 import { useI18n } from '@/hooks/useI18n';
 import AuthLayout from '@/layouts/AuthLayout';
+import { isValidEmail } from '@/lib/validation';
 import {
   csrfHeaders,
   extractErrorMessage,
@@ -106,21 +112,149 @@ export default function Login({
   });
   const magicForm = useForm({ email: '' });
 
+  const [dirty, setDirty] = useState({
+    email: false,
+    password: false,
+    magicEmail: false,
+  });
+  const [submitAttempted, setSubmitAttempted] = useState(false);
+  const [magicSubmitAttempted, setMagicSubmitAttempted] = useState(false);
+  const shouldFocusLoginErrors = useRef(false);
+  const shouldFocusMagicError = useRef(false);
+
   const [passkeyProcessing, setPasskeyProcessing] = useState(false);
   const [passkeyError, setPasskeyError] = useState<string | null>(null);
   const [showMagicLink, setShowMagicLink] = useState(false);
   const [magicLinkSent, setMagicLinkSent] = useState(false);
 
+  useEffect(() => {
+    if (!shouldFocusLoginErrors.current) {
+      return;
+    }
+    shouldFocusLoginErrors.current = false;
+    if (form.errors.email) {
+      document.getElementById('login-email')?.focus();
+      return;
+    }
+    if (form.errors.password) {
+      document.getElementById('login-password')?.focus();
+    }
+  }, [form.errors]);
+
+  useEffect(() => {
+    if (!shouldFocusMagicError.current) {
+      return;
+    }
+    shouldFocusMagicError.current = false;
+    if (magicForm.errors.email) {
+      document.getElementById('magic-link-email')?.focus();
+    }
+  }, [magicForm.errors]);
+
   const hasAlternatives = socialProviders.length > 0 || canPasskey || canMagicLink;
 
+  const emailValid = form.data.email.trim() !== '' && isValidEmail(form.data.email);
+  const emailError: string | null = (() => {
+    if (!dirty.email && !submitAttempted) {
+      return null;
+    }
+    if (form.data.email.trim() === '') {
+      return t('validation.emailRequired');
+    }
+    if (!isValidEmail(form.data.email)) {
+      return t('validation.emailInvalid');
+    }
+    return null;
+  })();
+
+  const passwordError: string | null = (() => {
+    if (!dirty.password && !submitAttempted) {
+      return null;
+    }
+    if (form.data.password.length === 0) {
+      return t('validation.passwordRequired');
+    }
+    return null;
+  })();
+
+  const magicEmailValid =
+    magicForm.data.email.trim() !== '' && isValidEmail(magicForm.data.email);
+  const magicEmailError: string | null = (() => {
+    if (!dirty.magicEmail && !magicSubmitAttempted) {
+      return null;
+    }
+    if (magicForm.data.email.trim() === '') {
+      return t('validation.emailRequired');
+    }
+    if (!isValidEmail(magicForm.data.email)) {
+      return t('validation.emailInvalid');
+    }
+    return null;
+  })();
+
+  const hasClientErrors = emailError !== null || passwordError !== null;
+
+  const emailDescribedBy = (() => {
+    if (form.errors.email) {
+      return 'login-email-server-error';
+    }
+    if (emailError) {
+      return 'login-email-error';
+    }
+    if (dirty.email && emailValid) {
+      return 'login-email-valid';
+    }
+    return 'login-email-hint';
+  })();
+
+  const passwordDescribedBy = (() => {
+    if (form.errors.password) {
+      return 'login-password-server-error';
+    }
+    if (passwordError) {
+      return 'login-password-error';
+    }
+    return undefined;
+  })();
+
+  const magicEmailDescribedBy = (() => {
+    if (magicForm.errors.email) {
+      return 'magic-link-email-server-error';
+    }
+    if (magicEmailError) {
+      return 'magic-link-email-error';
+    }
+    if (dirty.magicEmail && magicEmailValid) {
+      return 'magic-link-email-valid';
+    }
+    return 'magic-link-email-hint';
+  })();
+
   function submit(): void {
-    form.post('/login', { preserveScroll: true });
+    setSubmitAttempted(true);
+    setDirty((current) => ({ ...current, email: true, password: true }));
+    const nextEmailInvalid = form.data.email.trim() === '' || !isValidEmail(form.data.email);
+    const nextPasswordInvalid = form.data.password.length === 0;
+    if (nextEmailInvalid) {
+      document.getElementById('login-email')?.focus();
+      return;
+    }
+    if (nextPasswordInvalid) {
+      document.getElementById('login-password')?.focus();
+      return;
+    }
+    form.post('/login', {
+      preserveScroll: true,
+      onError: () => {
+        shouldFocusLoginErrors.current = true;
+      },
+    });
   }
 
   async function signInWithPasskey(): Promise<void> {
     setPasskeyError(null);
     if (!isWebAuthnSupported()) {
-      setPasskeyError('Passkeys are not supported in this browser.');
+      setPasskeyError(t('auth.passkeyUnsupported'));
       return;
     }
 
@@ -134,7 +268,7 @@ export default function Login({
       });
       const optionsPayload: unknown = await optionsResponse.json().catch(() => null);
       if (!optionsResponse.ok) {
-        setPasskeyError(extractErrorMessage(optionsPayload, 'Could not start passkey sign-in.'));
+        setPasskeyError(extractErrorMessage(optionsPayload, t('auth.passkeyStartError')));
         return;
       }
 
@@ -142,7 +276,7 @@ export default function Login({
         publicKey: toRequestOptions(optionsPayload),
       });
       if (!(credential instanceof PublicKeyCredential)) {
-        setPasskeyError('Passkey sign-in was canceled.');
+        setPasskeyError(t('auth.passkeyCanceled'));
         return;
       }
 
@@ -154,15 +288,15 @@ export default function Login({
       });
       const verifyPayload: unknown = await verifyResponse.json().catch(() => null);
       if (!verifyResponse.ok) {
-        setPasskeyError(
-          extractErrorMessage(verifyPayload, 'Passkey sign-in failed. Please try again.'),
-        );
+        setPasskeyError(extractErrorMessage(verifyPayload, t('auth.passkeyFailed')));
         return;
       }
 
       window.location.assign(readRedirect(verifyPayload));
     } catch (error) {
-      setPasskeyError(error instanceof Error ? error.message : 'Passkey sign-in failed.');
+      setPasskeyError(
+        error instanceof Error && error.message ? error.message : t('auth.passkeyFailed'),
+      );
     } finally {
       setPasskeyProcessing(false);
     }
@@ -176,14 +310,24 @@ export default function Login({
     }
     if (!next) {
       setMagicLinkSent(false);
+      setMagicSubmitAttempted(false);
     }
   }
 
   function requestMagicLink(): void {
+    setMagicSubmitAttempted(true);
+    setDirty((current) => ({ ...current, magicEmail: true }));
+    if (magicForm.data.email.trim() === '' || !isValidEmail(magicForm.data.email)) {
+      document.getElementById('magic-link-email')?.focus();
+      return;
+    }
     magicForm.post('/auth/magic-link', {
       preserveScroll: true,
       onSuccess: () => {
         setMagicLinkSent(true);
+      },
+      onError: () => {
+        shouldFocusMagicError.current = true;
       },
     });
   }
@@ -217,6 +361,15 @@ export default function Login({
               submit();
             }}
           >
+            {submitAttempted && hasClientErrors ? (
+              <Alert variant="destructive" role="alert">
+                <CircleAlert className="mt-0.5 size-5 shrink-0 text-destructive" aria-hidden="true" />
+                <AlertDescription className="text-foreground/90">
+                  {t('validation.fixErrors')}
+                </AlertDescription>
+              </Alert>
+            ) : null}
+
             <div className="grid gap-2">
               <Label htmlFor="login-email">{t('auth.email')}</Label>
               <Input
@@ -227,17 +380,50 @@ export default function Login({
                 name="email"
                 required
                 value={form.data.email}
-                aria-invalid={form.errors.email ? 'true' : undefined}
-                aria-describedby={form.errors.email ? 'login-email-error' : undefined}
+                aria-invalid={form.errors.email || emailError ? 'true' : undefined}
+                aria-describedby={emailDescribedBy}
+                onBlur={() => {
+                  setDirty((current) => ({ ...current, email: true }));
+                }}
                 onChange={(event) => {
                   form.setData('email', event.target.value);
+                  if (form.errors.email) {
+                    form.clearErrors('email');
+                  }
                 }}
               />
               {form.errors.email ? (
-                <p id="login-email-error" role="alert" className="text-sm font-medium text-destructive">
-                  {form.errors.email}
+                <p
+                  id="login-email-server-error"
+                  role="alert"
+                  className="flex items-center gap-1.5 text-sm font-medium text-destructive"
+                >
+                  <CircleAlert className="size-4 shrink-0" aria-hidden="true" />
+                  <span>{form.errors.email}</span>
                 </p>
-              ) : null}
+              ) : emailError ? (
+                <p
+                  id="login-email-error"
+                  role="alert"
+                  className="flex items-center gap-1.5 text-sm font-medium text-destructive"
+                >
+                  <CircleAlert className="size-4 shrink-0" aria-hidden="true" />
+                  <span>{emailError}</span>
+                </p>
+              ) : dirty.email && emailValid ? (
+                <p
+                  id="login-email-valid"
+                  aria-live="polite"
+                  className="flex items-center gap-1.5 text-sm font-medium text-success"
+                >
+                  <CircleCheck className="size-4 shrink-0" aria-hidden="true" />
+                  <span>{t('validation.emailValid')}</span>
+                </p>
+              ) : (
+                <p id="login-email-hint" className="text-xs text-muted-foreground">
+                  {t('validation.emailFormatHint')}
+                </p>
+              )}
             </div>
 
             <div className="grid gap-2">
@@ -249,26 +435,41 @@ export default function Login({
                   </Link>
                 ) : null}
               </div>
-              <Input
+              <PasswordInput
                 id="login-password"
-                type="password"
                 autoComplete="current-password"
                 name="password"
                 required
                 value={form.data.password}
-                aria-invalid={form.errors.password ? 'true' : undefined}
-                aria-describedby={form.errors.password ? 'login-password-error' : undefined}
+                aria-invalid={form.errors.password || passwordError ? 'true' : undefined}
+                aria-describedby={passwordDescribedBy}
+                onBlur={() => {
+                  setDirty((current) => ({ ...current, password: true }));
+                }}
                 onChange={(event) => {
                   form.setData('password', event.target.value);
+                  if (form.errors.password) {
+                    form.clearErrors('password');
+                  }
                 }}
               />
               {form.errors.password ? (
                 <p
+                  id="login-password-server-error"
+                  role="alert"
+                  className="flex items-center gap-1.5 text-sm font-medium text-destructive"
+                >
+                  <CircleAlert className="size-4 shrink-0" aria-hidden="true" />
+                  <span>{form.errors.password}</span>
+                </p>
+              ) : passwordError ? (
+                <p
                   id="login-password-error"
                   role="alert"
-                  className="text-sm font-medium text-destructive"
+                  className="flex items-center gap-1.5 text-sm font-medium text-destructive"
                 >
-                  {form.errors.password}
+                  <CircleAlert className="size-4 shrink-0" aria-hidden="true" />
+                  <span>{passwordError}</span>
                 </p>
               ) : null}
             </div>
@@ -315,7 +516,12 @@ export default function Login({
                     href={socialRedirectHref(provider.id)}
                     className={providerLinkClass}
                   >
-                    {t('auth.continueWith', { provider: provider.label })}
+                    <SocialProviderIcon providerId={provider.id} />
+                    <span>
+                      {t('auth.continueWith', {
+                        provider: canonicalProviderLabel(provider.id, provider.label),
+                      })}
+                    </span>
                   </a>
                 ))}
 
@@ -383,23 +589,55 @@ export default function Login({
                             name="email"
                             required
                             value={magicForm.data.email}
-                            aria-invalid={magicForm.errors.email ? 'true' : undefined}
-                            aria-describedby={
-                              magicForm.errors.email ? 'magic-link-email-error' : undefined
+                            aria-invalid={
+                              magicForm.errors.email || magicEmailError ? 'true' : undefined
                             }
+                            aria-describedby={magicEmailDescribedBy}
+                            onBlur={() => {
+                              setDirty((current) => ({ ...current, magicEmail: true }));
+                            }}
                             onChange={(event) => {
                               magicForm.setData('email', event.target.value);
+                              if (magicForm.errors.email) {
+                                magicForm.clearErrors('email');
+                              }
                             }}
                           />
                           {magicForm.errors.email ? (
                             <p
+                              id="magic-link-email-server-error"
+                              role="alert"
+                              className="flex items-center gap-1.5 text-sm font-medium text-destructive"
+                            >
+                              <CircleAlert className="size-4 shrink-0" aria-hidden="true" />
+                              <span>{magicForm.errors.email}</span>
+                            </p>
+                          ) : magicEmailError ? (
+                            <p
                               id="magic-link-email-error"
                               role="alert"
-                              className="text-sm font-medium text-destructive"
+                              className="flex items-center gap-1.5 text-sm font-medium text-destructive"
                             >
-                              {magicForm.errors.email}
+                              <CircleAlert className="size-4 shrink-0" aria-hidden="true" />
+                              <span>{magicEmailError}</span>
                             </p>
-                          ) : null}
+                          ) : dirty.magicEmail && magicEmailValid ? (
+                            <p
+                              id="magic-link-email-valid"
+                              aria-live="polite"
+                              className="flex items-center gap-1.5 text-sm font-medium text-success"
+                            >
+                              <CircleCheck className="size-4 shrink-0" aria-hidden="true" />
+                              <span>{t('validation.emailValid')}</span>
+                            </p>
+                          ) : (
+                            <p
+                              id="magic-link-email-hint"
+                              className="text-xs text-muted-foreground"
+                            >
+                              {t('validation.emailFormatHint')}
+                            </p>
+                          )}
                         </div>
                         <Button type="submit" disabled={magicForm.processing}>
                           {magicForm.processing ? (
@@ -414,8 +652,7 @@ export default function Login({
                               aria-hidden="true"
                             />
                             <AlertDescription className="text-foreground/90">
-                              If an account exists for that e-mail address, a sign-in link is on
-                              its way.
+                              {t('auth.magicLinkSentNotice')}
                             </AlertDescription>
                           </Alert>
                         ) : null}

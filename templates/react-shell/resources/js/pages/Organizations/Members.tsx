@@ -128,22 +128,22 @@ export default function OrganizationMembers({
           <CardContent className="grid gap-3">
             {roleForm.hasErrors ? (
               <p className="text-sm font-medium text-destructive" role="alert">
-                The member role could not be updated. Try again.
+                {t('org.members.updateError')}
               </p>
             ) : null}
 
             {members.length === 0 ? (
               <p className="text-sm text-muted-foreground">{t('common.empty')}</p>
             ) : (
-              <Table caption="Organization members">
+              <Table caption={t('org.members.caption')}>
                 <thead>
                   <tr>
                     <th scope="col">{t('auth.name')}</th>
                     <th scope="col">{t('auth.email')}</th>
-                    <th scope="col">Role</th>
-                    <th scope="col">Joined</th>
+                    <th scope="col">{t('org.members.colRole')}</th>
+                    <th scope="col">{t('org.members.colJoined')}</th>
                     <th scope="col">
-                      <span className="sr-only">Actions</span>
+                      <span className="sr-only">{t('org.members.colActions')}</span>
                     </th>
                   </tr>
                 </thead>
@@ -168,7 +168,7 @@ export default function OrganizationMembers({
                             id={`member-role-${member.id}`}
                             value={roleDrafts[member.id] ?? member.role}
                             options={roleOptions}
-                            ariaLabel={`Role for ${member.name}`}
+                            ariaLabel={t('org.members.roleAria', { name: member.name })}
                             disabled={roleForm.processing}
                             className="min-w-36"
                             onValueChange={(value) => {
@@ -192,7 +192,7 @@ export default function OrganizationMembers({
                             }}
                           >
                             <UserX className="size-4" aria-hidden="true" />
-                            Remove
+                            {t('org.members.removeAction')}
                             <span className="sr-only">{member.name}</span>
                           </Button>
                         ) : null}
@@ -208,8 +208,8 @@ export default function OrganizationMembers({
         <Dialog
           open={removeOpen}
           onOpenChange={setRemoveOpen}
-          title="Remove member"
-          description="The member loses access to this organization immediately."
+          title={t('org.members.removeDialogTitle')}
+          description={t('org.members.removeDialogDescription')}
           footer={
             <>
               <Button variant="outline" onClick={() => setRemoveOpen(false)}>
@@ -220,19 +220,23 @@ export default function OrganizationMembers({
                 disabled={removeForm.processing}
                 onClick={confirmRemove}
               >
-                Remove
+                {t('org.members.removeAction')}
               </Button>
             </>
           }
         >
           <p className="text-sm text-muted-foreground">
             {removeTarget
-              ? `Remove ${removeTarget.name} (${removeTarget.email}) from ${account.name}?`
+              ? t('org.members.removeDialogBody', {
+                  name: removeTarget.name,
+                  email: removeTarget.email,
+                  org: account.name,
+                })
               : null}
           </p>
           {removeForm.hasErrors ? (
             <p className="text-sm font-medium text-destructive" role="alert">
-              The member could not be removed. Try again.
+              {t('org.members.removeError')}
             </p>
           ) : null}
         </Dialog>
