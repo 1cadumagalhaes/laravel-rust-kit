@@ -346,8 +346,8 @@ impl ServerGuard {
             .env("APP_DEBUG", "true")
             .env("APP_KEY", TEST_APP_KEY)
             .env("APP_URL", format!("http://127.0.0.1:{port}"))
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
             .kill_on_drop(true);
         for (k, v) in envs {
             cmd.env(k, v);

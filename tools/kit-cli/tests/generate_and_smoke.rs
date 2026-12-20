@@ -170,17 +170,16 @@ fn smoke_2_full_saas_both_smtp_stripe_abacatepay() {
     );
     assert!(modules_reg.contains("SMTP_TLS"), "{modules_reg}");
     assert!(
-        modules_reg.contains("value.eq_ignore_ascii_case(\"none\")")
-            && modules_reg.contains("kit_mail_smtp::SmtpTlsMode::None"),
+        modules_reg.contains("Some(\"none\") => kit_mail_smtp::SmtpTlsMode::None"),
         "{modules_reg}"
     );
     assert!(
-        modules_reg.contains("value.eq_ignore_ascii_case(\"implicit_tls\")")
-            && modules_reg.contains("kit_mail_smtp::SmtpTlsMode::ImplicitTls"),
+        modules_reg.contains("Some(\"implicit_tls\") => kit_mail_smtp::SmtpTlsMode::ImplicitTls"),
         "{modules_reg}"
     );
     assert!(
-        modules_reg.contains("_ => kit_mail_smtp::SmtpTlsMode::StartTls"),
+        modules_reg.contains("None | Some(\"starttls\") => kit_mail_smtp::SmtpTlsMode::StartTls")
+            && modules_reg.contains("invalid SMTP_TLS"),
         "{modules_reg}"
     );
     assert!(

@@ -947,6 +947,40 @@ async fn test_03_full_saas_e2e() {
         }),
     );
 
+    stripe_mock.set(
+        "POST",
+        "/v1/billing_portal/sessions",
+        json!({
+            "id": "bps_e2e_1",
+            "url": "https://billing.stripe.test/session/bps_e2e_1"
+        }),
+    );
+
+    // Before checkout creates a billing_customers row, /billing/portal returns 404 without hitting Stripe.
+    assert_eq!(
+        alice
+            .post_json(
+                "/billing/portal",
+                json!({
+                    "provider": "stripe",
+                    "returnUrl": "http://127.0.0.1:18015/billing"
+                }),
+            )
+            .await
+            .status(),
+        StatusCode::NOT_FOUND,
+        "portal before checkout must return 404"
+    );
+    assert_eq!(
+        stripe_mock
+            .requests()
+            .iter()
+            .filter(|r| r.path == "/v1/billing_portal/sessions")
+            .count(),
+        0,
+        "portal before checkout must not call Stripe"
+    );
+
     let stripe_co = alice
         .post_json(
             "/billing/checkout",
@@ -965,6 +999,32 @@ async fn test_03_full_saas_e2e() {
         )
         .await;
     assert_eq!(stripe_co.status(), StatusCode::OK, "alice stripe checkout");
+
+    // Immediately after checkout, billing_customers holds a pending_customer:* placeholder;
+    // /billing/portal must still return 404 without calling Stripe until webhook reconciliation.
+    assert_eq!(
+        alice
+            .post_json(
+                "/billing/portal",
+                json!({
+                    "provider": "stripe",
+                    "returnUrl": "http://127.0.0.1:18015/billing"
+                }),
+            )
+            .await
+            .status(),
+        StatusCode::NOT_FOUND,
+        "portal while customer is pending_customer:* must return 404"
+    );
+    assert_eq!(
+        stripe_mock
+            .requests()
+            .iter()
+            .filter(|r| r.path == "/v1/billing_portal/sessions")
+            .count(),
+        0,
+        "portal while customer is pending_customer:* must not call Stripe"
+    );
 
     // 6. Fail-closed webhooks + reconcile + dedup (Stripe & AbacatePay new-id redelivery) + cancel/refund.
     let ts = now_sec();
@@ -1051,6 +1111,66 @@ async fn test_03_full_saas_e2e() {
             .expect("entitlements array")
             .is_empty(),
         "stripe webhook must grant entitlement"
+    );
+
+    // Portal session after webhook reconciliation derives cus_e2e_alpha server-side.
+    let portal_resp = alice
+        .post_json(
+            "/billing/portal",
+            json!({
+                "provider": "stripe",
+                "returnUrl": "http://127.0.0.1:18015/billing"
+            }),
+        )
+        .await;
+    let portal_status = portal_resp.status();
+    let portal_text = portal_resp.text().await.unwrap_or_default();
+    assert_eq!(
+        portal_status,
+        StatusCode::OK,
+        "portal session with server-derived customer failed: {portal_text}"
+    );
+    let portal_json: Value = serde_json::from_str(&portal_text).expect("portal json");
+    assert_eq!(
+        portal_json["url"],
+        "https://billing.stripe.test/session/bps_e2e_1"
+    );
+    let portal_calls: Vec<_> = stripe_mock
+        .requests()
+        .into_iter()
+        .filter(|r| r.method == "POST" && r.path == "/v1/billing_portal/sessions")
+        .collect();
+    assert_eq!(portal_calls.len(), 1, "expected 1 Stripe portal call");
+    assert!(
+        portal_calls[0].body.contains("customer=cus_e2e_alpha"),
+        "expected server-derived customer=cus_e2e_alpha, got: {}",
+        portal_calls[0].body
+    );
+
+    // Mismatched client-supplied provider_customer_id returns 404 without calling Stripe.
+    assert_eq!(
+        alice
+            .post_json(
+                "/billing/portal",
+                json!({
+                    "provider": "stripe",
+                    "provider_customer_id": "cus_other_tenant",
+                    "return_url": "http://127.0.0.1:18015/billing"
+                }),
+            )
+            .await
+            .status(),
+        StatusCode::NOT_FOUND,
+        "mismatched provider_customer_id must return 404"
+    );
+    assert_eq!(
+        stripe_mock
+            .requests()
+            .iter()
+            .filter(|r| r.path == "/v1/billing_portal/sessions")
+            .count(),
+        1,
+        "mismatched provider_customer_id must not call Stripe"
     );
 
     // Tenant B / Carol for cross-tenant RLS + AbacatePay flow.
@@ -1362,7 +1482,7 @@ async fn test_03_full_saas_e2e() {
     drop(smtp);
 
     println!(
-        "PROOF full_saas_e2e: auth=ok magic_link_smtp=ok totp=ok passkey_es256=ok rbac_403=ok rls_tables={} stripe_dedup=true abacate_new_id_dedup=true refund_revoke=ok",
+        "PROOF full_saas_e2e: auth=ok magic_link_smtp=ok totp=ok passkey_es256=ok rbac_403=ok rls_tables={} stripe_dedup=true abacate_new_id_dedup=true refund_revoke=ok portal=ok",
         rls_table_count
     );
 }

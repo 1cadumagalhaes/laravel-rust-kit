@@ -51,7 +51,7 @@ function requestMagicLink(): void {
         <CardDescription>
           {{
             isConfirmMode
-              ? t('auth.magicLinkDescription', { email: 'your account' })
+              ? t('auth.magicLinkConfirmDescription')
               : 'Enter your e-mail address and we will send you a one-time sign-in link.'
           }}
         </CardDescription>

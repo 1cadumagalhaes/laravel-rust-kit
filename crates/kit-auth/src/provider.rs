@@ -59,6 +59,7 @@ pub struct AuthServiceProvider {
     resolved_config: Arc<Mutex<Option<AuthConfig>>>,
     resolved_mail_settings: Arc<Mutex<Option<AuthMailSettings>>>,
     from_env: bool,
+    env_config_error: Arc<Mutex<Option<AuthError>>>,
     mail_config_error: Arc<Mutex<Option<AuthError>>>,
     mailer: Option<Arc<dyn AuthMailer>>,
     social_client_resolver: Option<Arc<dyn SocialClientResolver>>,
@@ -72,6 +73,15 @@ impl fmt::Debug for AuthServiceProvider {
             .field("config", &self.config)
             .field("mail_settings", &self.mail_settings)
             .field("from_env", &self.from_env)
+            .field(
+                "env_config_error",
+                &self
+                    .env_config_error
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .as_ref()
+                    .map(ToString::to_string),
+            )
             .field(
                 "mail_config_error",
                 &self
@@ -100,6 +110,7 @@ impl Clone for AuthServiceProvider {
             resolved_config: Arc::clone(&self.resolved_config),
             resolved_mail_settings: Arc::clone(&self.resolved_mail_settings),
             from_env: self.from_env,
+            env_config_error: Arc::clone(&self.env_config_error),
             mail_config_error: Arc::clone(&self.mail_config_error),
             mailer: self.mailer.clone(),
             social_client_resolver: self.social_client_resolver.clone(),
@@ -125,6 +136,7 @@ impl AuthServiceProvider {
             resolved_config: Arc::new(Mutex::new(None)),
             resolved_mail_settings: Arc::new(Mutex::new(None)),
             from_env: false,
+            env_config_error: Arc::new(Mutex::new(None)),
             mail_config_error: Arc::new(Mutex::new(None)),
             mailer: None,
             social_client_resolver: None,
@@ -222,7 +234,16 @@ fn env_string(env: &Env, key: &str) -> Option<String> {
         .filter(|value| !value.is_empty())
 }
 
-fn resolve_env_auth_config(env: &Env) -> AuthConfig {
+fn parse_optional_env_bool(env: &Env, key: &str) -> Result<Option<bool>, AuthError> {
+    if env_string(env, key).is_none() {
+        return Ok(None);
+    }
+    env.get::<bool>(key)
+        .map(Some)
+        .ok_or_else(|| AuthError::InvalidConfig(format!("invalid boolean value for {key}")))
+}
+
+fn resolve_env_auth_config(env: &Env) -> Result<AuthConfig, AuthError> {
     let app_name = env_string(env, "APP_NAME").unwrap_or_else(|| DEFAULT_APP_NAME.to_owned());
     let rp_id = env_string(env, "PASSKEY_RP_ID").unwrap_or_default();
     let allowed_origins: Vec<String> = env
@@ -237,8 +258,7 @@ fn resolve_env_auth_config(env: &Env) -> AuthConfig {
         })
         .unwrap_or_default();
     let passkeys_configured = !rp_id.is_empty() && !allowed_origins.is_empty();
-    let passkeys = env
-        .get::<bool>("AUTH_PASSKEYS_ENABLED")
+    let passkeys = parse_optional_env_bool(env, "AUTH_PASSKEYS_ENABLED")?
         .unwrap_or(passkeys_configured);
     let rp_name =
         env_string(env, "PASSKEY_RP_NAME").unwrap_or_else(|| app_name.clone());
@@ -246,8 +266,7 @@ fn resolve_env_auth_config(env: &Env) -> AuthConfig {
         rp_id,
         rp_name,
         allowed_origins,
-        allow_insecure_localhost: env
-            .get::<bool>("PASSKEY_ALLOW_INSECURE_LOCALHOST")
+        allow_insecure_localhost: parse_optional_env_bool(env, "PASSKEY_ALLOW_INSECURE_LOCALHOST")?
             .unwrap_or(false),
         ..PasskeyConfig::default()
     };
@@ -255,10 +274,9 @@ fn resolve_env_auth_config(env: &Env) -> AuthConfig {
         issuer: env_string(env, "AUTH_TOTP_ISSUER").unwrap_or(app_name),
         ..TotpConfig::default()
     };
-    AuthConfig {
+    Ok(AuthConfig {
         passkeys,
-        email_verification: env
-            .get::<bool>("AUTH_EMAIL_VERIFICATION")
+        email_verification: parse_optional_env_bool(env, "AUTH_EMAIL_VERIFICATION")?
             .unwrap_or(true),
         route_prefix: env_string(env, "AUTH_ROUTE_PREFIX").unwrap_or_default(),
         home_redirect: env_string(env, "AUTH_HOME_REDIRECT")
@@ -266,10 +284,10 @@ fn resolve_env_auth_config(env: &Env) -> AuthConfig {
         passkey,
         totp,
         ..AuthConfig::default()
-    }
+    })
 }
 
-fn resolve_env_mail_settings(env: &Env) -> AuthMailSettings {
+fn resolve_env_mail_settings(env: &Env) -> Result<AuthMailSettings, AuthError> {
     let app_name = env_string(env, "APP_NAME").unwrap_or_else(|| DEFAULT_APP_NAME.to_owned());
     let from_address =
         env_string(env, "MAIL_FROM_ADDRESS").unwrap_or_else(|| DEFAULT_MAIL_FROM.to_owned());
@@ -279,6 +297,7 @@ fn resolve_env_mail_settings(env: &Env) -> AuthMailSettings {
         .unwrap_or_else(|| "log".to_owned());
 
     let settings = match mailer.as_str() {
+        "log" => AuthMailSettings::log(from_address),
         "smtp" => {
             let host = env_string(env, "SMTP_HOST").unwrap_or_else(|| "127.0.0.1".to_owned());
             let port = env.get::<u16>("SMTP_PORT").unwrap_or(587);
@@ -286,9 +305,14 @@ fn resolve_env_mail_settings(env: &Env) -> AuthMailSettings {
                 .map(|value| value.to_ascii_lowercase())
                 .as_deref()
             {
+                None | Some("starttls") => SmtpTlsMode::StartTls,
                 Some("none") => SmtpTlsMode::None,
                 Some("implicit_tls") => SmtpTlsMode::ImplicitTls,
-                _ => SmtpTlsMode::StartTls,
+                Some(other) => {
+                    return Err(AuthError::InvalidConfig(format!(
+                        "unsupported SMTP_TLS `{other}` (expected starttls, implicit_tls, or none)"
+                    )));
+                }
             };
             let sender_name = from_name.as_deref().unwrap_or(app_name.as_str());
             let mut smtp = SmtpConfig::new(host, port)
@@ -311,13 +335,17 @@ fn resolve_env_mail_settings(env: &Env) -> AuthMailSettings {
             from_address,
             env_string(env, "AWS_REGION").unwrap_or_else(|| "us-east-1".to_owned()),
         ),
-        _ => AuthMailSettings::log(from_address),
+        other => {
+            return Err(AuthError::InvalidConfig(format!(
+                "unsupported MAIL_MAILER `{other}` (expected log, smtp, resend, or ses)"
+            )));
+        }
     };
 
-    match from_name {
+    Ok(match from_name {
         Some(name) => settings.with_from_name(name),
         None => settings,
-    }
+    })
 }
 
 fn normalize_prefix(prefix: &str) -> String {
@@ -340,26 +368,37 @@ impl ServiceProvider for AuthServiceProvider {
 
     fn config(&self, config: &mut Config, env: &Env) {
         let auth_config = if self.from_env {
-            let resolved = resolve_env_auth_config(env);
-            *lock(&self.resolved_config) = Some(resolved.clone());
-            resolved
+            match resolve_env_auth_config(env) {
+                Ok(resolved) => {
+                    *lock(&self.env_config_error) = None;
+                    *lock(&self.resolved_config) = Some(resolved.clone());
+                    resolved
+                }
+                Err(error) => {
+                    *lock(&self.env_config_error) = Some(error);
+                    self.config.clone()
+                }
+            }
         } else {
             self.config.clone()
         };
         config.set(auth_config);
 
-        let mail_settings = if self.from_env {
-            let resolved = resolve_env_mail_settings(env);
-            *lock(&self.resolved_mail_settings) = Some(resolved.clone());
-            Some(resolved)
+        let mail_error = if self.from_env {
+            match resolve_env_mail_settings(env) {
+                Ok(resolved) => {
+                    *lock(&self.resolved_mail_settings) = Some(resolved.clone());
+                    configure_auth_mail(config, &resolved).err()
+                }
+                Err(error) => Some(error),
+            }
         } else {
-            self.mail_settings.clone()
+            match &self.mail_settings {
+                Some(settings) => configure_auth_mail(config, settings).err(),
+                None => configure_auth_mail(config, &AuthMailSettings::log(DEFAULT_MAIL_FROM)).err(),
+            }
         };
-        let result = match &mail_settings {
-            Some(settings) => configure_auth_mail(config, settings),
-            None => configure_auth_mail(config, &AuthMailSettings::log(DEFAULT_MAIL_FROM)),
-        };
-        *lock(&self.mail_config_error) = result.err();
+        *lock(&self.mail_config_error) = mail_error;
     }
 
     fn register(&self, app: &mut Registrar) {
@@ -593,6 +632,9 @@ impl ServiceProvider for AuthServiceProvider {
     }
 
     async fn boot(&self, app: &Container) -> laravel::Result<()> {
+        if let Some(error) = lock(&self.env_config_error).clone() {
+            return Err(error.into());
+        }
         let config = self.active_config();
         config.validate().map_err(AuthError::into_laravel)?;
         if let Some(error) = lock(&self.mail_config_error).clone() {
@@ -874,5 +916,53 @@ mod tests {
         assert_eq!(config.get::<AuthConfig>(), Some(&explicit));
         assert_eq!(config.mail.default, "log");
         assert!(provider.active_mail_settings().is_none());
+    }
+
+    #[test]
+    fn from_env_rejects_unknown_mail_mailer() {
+        let env = env_from(&[("MAIL_MAILER", "postmark")]);
+        let provider = AuthServiceProvider::from_env();
+        let mut config = Config::from_env(&env);
+        provider.config(&mut config, &env);
+
+        let error = lock(&provider.mail_config_error)
+            .clone()
+            .expect("unknown MAIL_MAILER must be captured for boot");
+        assert!(
+            error.to_string().contains("MAIL_MAILER"),
+            "unexpected error: {error}"
+        );
+    }
+
+    #[test]
+    fn from_env_rejects_unknown_smtp_tls() {
+        let env = env_from(&[("MAIL_MAILER", "smtp"), ("SMTP_TLS", "ssl")]);
+        let provider = AuthServiceProvider::from_env();
+        let mut config = Config::from_env(&env);
+        provider.config(&mut config, &env);
+
+        let error = lock(&provider.mail_config_error)
+            .clone()
+            .expect("unknown SMTP_TLS must be captured for boot");
+        assert!(
+            error.to_string().contains("SMTP_TLS"),
+            "unexpected error: {error}"
+        );
+    }
+
+    #[test]
+    fn from_env_rejects_invalid_passkeys_enabled_bool() {
+        let env = env_from(&[("AUTH_PASSKEYS_ENABLED", "maybe")]);
+        let provider = AuthServiceProvider::from_env();
+        let mut config = Config::from_env(&env);
+        provider.config(&mut config, &env);
+
+        let error = lock(&provider.env_config_error)
+            .clone()
+            .expect("invalid AUTH_PASSKEYS_ENABLED must be captured for boot");
+        assert!(
+            error.to_string().contains("AUTH_PASSKEYS_ENABLED"),
+            "unexpected error: {error}"
+        );
     }
 }

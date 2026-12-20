@@ -153,7 +153,7 @@ pub async fn bridge_auth_middleware(
         .with_email_verified_at(user.email_verified_at)
         .with_locale(kit_core::LocaleContext::new(
             user.locale.clone(),
-            "en",
+            crate::config::kit::DEFAULT_LOCALE,
             user.timezone.clone(),
         ));
         let authenticated = if user.is_platform_admin {
@@ -289,14 +289,44 @@ impl AppBillingAdaptersProvider {
 }
 
 impl ServiceProvider for AppBillingAdaptersProvider {
-    fn config(&self, _config: &mut laravel::config::Config, env: &laravel::config::Env) {
+    fn config(&self, config: &mut laravel::config::Config, env: &laravel::config::Env) {
         let defaults = kit_billing::BillingConfig::default();
-        let environment = env_string(env, "BILLING_ENVIRONMENT")
-            .and_then(|raw| raw.to_ascii_lowercase().parse::<kit_core::billing::BillingEnvironment>().ok())
-            .unwrap_or(defaults.default_environment);
-        let merchant_country = env_string(env, "BILLING_MERCHANT_COUNTRY")
-            .and_then(|raw| raw.to_ascii_uppercase().parse::<kit_core::billing::CountryCode>().ok())
-            .unwrap_or(defaults.merchant_country);
+        let environment = match env_string(env, "BILLING_ENVIRONMENT") {
+            Some(raw) => match raw
+                .to_ascii_lowercase()
+                .parse::<kit_core::billing::BillingEnvironment>()
+            {
+                Ok(environment) => environment,
+                Err(error) => {
+                    self.record_error(format!(
+                        "invalid BILLING_ENVIRONMENT `{raw}`: {error}"
+                    ));
+                    defaults.default_environment
+                }
+            },
+            None => defaults.default_environment,
+        };
+        let merchant_country = match env_string(env, "BILLING_MERCHANT_COUNTRY") {
+            Some(raw) => match raw
+                .to_ascii_uppercase()
+                .parse::<kit_core::billing::CountryCode>()
+            {
+                Ok(country) => country,
+                Err(error) => {
+                    self.record_error(format!(
+                        "invalid BILLING_MERCHANT_COUNTRY `{raw}`: {error}"
+                    ));
+                    defaults.merchant_country
+                }
+            },
+            None => defaults.merchant_country,
+        };
+        let mut billing = config
+            .section::<kit_billing::BillingConfig>()
+            .clone();
+        billing.default_environment = environment;
+        billing.merchant_country = merchant_country;
+        config.set(billing);
         let cipher = match kit_billing::http::build_cipher_from_env(env) {
             Ok(cipher) => cipher,
             Err(error) => {
@@ -416,31 +446,9 @@ pub fn configure_auth(
 }
 
 pub fn configure_app(
-    config: &mut laravel::config::Config,
-    env: &laravel::config::Env,
+    _config: &mut laravel::config::Config,
+    _env: &laravel::config::Env,
 ) {
-    let mut billing = config
-        .section::<kit_billing::BillingConfig>()
-        .clone();
-    if let Some(raw) = env_string(env, "BILLING_ENVIRONMENT") {
-        match raw
-            .to_ascii_lowercase()
-            .parse::<kit_core::billing::BillingEnvironment>()
-        {
-            Ok(environment) => billing.default_environment = environment,
-            Err(error) => tracing::warn!("ignoring BILLING_ENVIRONMENT: {error}"),
-        }
-    }
-    if let Some(raw) = env_string(env, "BILLING_MERCHANT_COUNTRY") {
-        match raw
-            .to_ascii_uppercase()
-            .parse::<kit_core::billing::CountryCode>()
-        {
-            Ok(country) => billing.merchant_country = country,
-            Err(error) => tracing::warn!("ignoring BILLING_MERCHANT_COUNTRY: {error}"),
-        }
-    }
-    config.set(billing);
 }
 
 #[laravel::http::middleware]
@@ -457,7 +465,7 @@ pub async fn bridge_auth_middleware(
         .with_email_verified_at(user.email_verified_at)
         .with_locale(kit_core::LocaleContext::new(
             user.locale.clone(),
-            "en",
+            crate::config::kit::DEFAULT_LOCALE,
             user.timezone.clone(),
         ));
         let authenticated = if user.is_platform_admin {

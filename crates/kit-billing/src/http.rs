@@ -265,9 +265,8 @@ async fn create_portal_session(
             Err(message) => return error_json(StatusCode::BAD_REQUEST, message),
         };
 
-    let provider_customer_id = match requested_customer_id {
-        Some(customer_id) => customer_id,
-        None => match lookup_provider_customer_id(tenant.account_id, provider, environment).await {
+    let resolved_customer_id =
+        match lookup_provider_customer_id(tenant.account_id, provider, environment).await {
             Ok(Some(customer_id)) => customer_id,
             Ok(None) => return error_json(StatusCode::NOT_FOUND, "billing customer not found"),
             Err(_) => {
@@ -276,12 +275,17 @@ async fn create_portal_session(
                     "internal billing error",
                 );
             }
-        },
-    };
+        };
+
+    if let Some(requested) = requested_customer_id
+        && requested != resolved_customer_id
+    {
+        return error_json(StatusCode::NOT_FOUND, "billing customer not found");
+    }
 
     let portal_req = PortalRequest {
         account_id: tenant.account_id,
-        provider_customer_id,
+        provider_customer_id: resolved_customer_id,
         return_url,
     };
 

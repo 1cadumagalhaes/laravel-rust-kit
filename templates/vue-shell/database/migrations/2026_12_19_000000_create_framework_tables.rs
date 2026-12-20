@@ -94,7 +94,7 @@ pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
         .await?;
 
     tx.query(
-        "DO $$ BEGIN IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'app_user') THEN GRANT SELECT, INSERT, UPDATE, DELETE ON cache, cache_locks, jobs, job_batches, failed_jobs TO app_user; GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO app_user; END IF; END $$;",
+        "DO $$ BEGIN IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'app_user') THEN GRANT SELECT, INSERT, UPDATE, DELETE ON cache, cache_locks, jobs, job_batches, failed_jobs TO app_user; GRANT USAGE, SELECT ON SEQUENCE jobs_id_seq, failed_jobs_id_seq TO app_user; END IF; END $$;",
     )
     .statement()
     .await?;

@@ -82,9 +82,8 @@ pub async fn attach_tenant_context(
             .map_err(laravel::Error::from)?;
     }
 
-    let header_account = request
-        .header(DEFAULT_ACCOUNT_HEADER)
-        .and_then(|raw| AccountId::parse(raw.trim()).ok());
+    let header_account = parse_account_header(request.header(DEFAULT_ACCOUNT_HEADER))
+        .map_err(laravel::abort)?;
 
     let mut selected = None;
     if let Some(header_id) = header_account {
@@ -793,6 +792,19 @@ fn organization_slug_from_name(name: &str) -> String {
     slug
 }
 
+fn parse_account_header(raw: Option<&str>) -> Result<Option<AccountId>, StatusCode> {
+    let Some(raw) = raw else {
+        return Ok(None);
+    };
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Err(StatusCode::BAD_REQUEST);
+    }
+    AccountId::parse(trimmed)
+        .map(Some)
+        .map_err(|_| StatusCode::BAD_REQUEST)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -867,5 +879,22 @@ mod tests {
         let long = organization_slug_from_name(&"a".repeat(100));
         assert_eq!(long.len(), 63);
         assert!(crate::config::validate_account_slug(&long).is_ok());
+    }
+
+    #[test]
+    fn parse_account_header_rejects_blank_and_malformed_values() {
+        assert_eq!(parse_account_header(None), Ok(None));
+        let valid = AccountId::new();
+        assert_eq!(
+            parse_account_header(Some(&format!(" {valid} "))),
+            Ok(Some(valid))
+        );
+        for invalid in ["", "   ", "not-a-uuid"] {
+            assert_eq!(
+                parse_account_header(Some(invalid)),
+                Err(StatusCode::BAD_REQUEST),
+                "expected 400 for header {invalid:?}"
+            );
+        }
     }
 }

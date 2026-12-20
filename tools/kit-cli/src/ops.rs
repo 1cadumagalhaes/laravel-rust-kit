@@ -231,8 +231,8 @@ pub fn render_modules_registered(
     let smtp = mail_driver == "smtp";
     let stripe_enabled = has_billing && billing_providers.iter().any(|p| p == "stripe");
     let abacate_enabled = has_billing && billing_providers.iter().any(|p| p == "abacate_pay");
-    let has_config_work = smtp || has_billing;
-    // `configure_app` uses `env_string` whenever billing or SMTP config is wired.
+    let has_config_work = smtp;
+    // `AppBillingAdaptersProvider::config` and `configure_app` use `env_string`.
     let has_env_string = smtp || has_billing;
     let has_provider_adds = has_auth || has_tenancy || has_billing || smtp;
 
@@ -348,19 +348,45 @@ pub fn render_modules_registered(
         out.push_str("        }\n");
         out.push_str("    }\n");
         out.push_str("}\n\n");
-        out.push_str("impl ServiceProvider for AppBillingAdaptersProvider {\n");
-        out.push_str("    fn config(&self, _config: &mut laravel::config::Config, env: &laravel::config::Env) {\n");
-        if stripe_enabled || abacate_enabled {
-            out.push_str("        let defaults = kit_billing::BillingConfig::default();\n");
-            out.push_str("        let environment = env_string(env, \"BILLING_ENVIRONMENT\")\n");
-            out.push_str("            .and_then(|raw| raw.to_ascii_lowercase().parse::<kit_core::billing::BillingEnvironment>().ok())\n");
-            out.push_str("            .unwrap_or(defaults.default_environment);\n");
-            if stripe_enabled {
-                out.push_str("        let merchant_country = env_string(env, \"BILLING_MERCHANT_COUNTRY\")\n");
-                out.push_str("            .and_then(|raw| raw.to_ascii_uppercase().parse::<kit_core::billing::CountryCode>().ok())\n");
-                out.push_str("            .unwrap_or(defaults.merchant_country);\n");
-            }
-        }
+    out.push_str("impl ServiceProvider for AppBillingAdaptersProvider {\n");
+    out.push_str("    fn config(&self, config: &mut laravel::config::Config, env: &laravel::config::Env) {\n");
+    out.push_str("        let defaults = kit_billing::BillingConfig::default();\n");
+    out.push_str("        let environment = match env_string(env, \"BILLING_ENVIRONMENT\") {\n");
+    out.push_str("            Some(raw) => match raw\n");
+    out.push_str("                .to_ascii_lowercase()\n");
+    out.push_str("                .parse::<kit_core::billing::BillingEnvironment>()\n");
+    out.push_str("            {\n");
+    out.push_str("                Ok(environment) => environment,\n");
+    out.push_str("                Err(error) => {\n");
+    out.push_str("                    self.record_error(format!(\n");
+    out.push_str("                        \"invalid BILLING_ENVIRONMENT `{raw}`: {error}\"\n");
+    out.push_str("                    ));\n");
+    out.push_str("                    defaults.default_environment\n");
+    out.push_str("                }\n");
+    out.push_str("            },\n");
+    out.push_str("            None => defaults.default_environment,\n");
+    out.push_str("        };\n");
+    out.push_str("        let merchant_country = match env_string(env, \"BILLING_MERCHANT_COUNTRY\") {\n");
+    out.push_str("            Some(raw) => match raw\n");
+    out.push_str("                .to_ascii_uppercase()\n");
+    out.push_str("                .parse::<kit_core::billing::CountryCode>()\n");
+    out.push_str("            {\n");
+    out.push_str("                Ok(country) => country,\n");
+    out.push_str("                Err(error) => {\n");
+    out.push_str("                    self.record_error(format!(\n");
+    out.push_str("                        \"invalid BILLING_MERCHANT_COUNTRY `{raw}`: {error}\"\n");
+    out.push_str("                    ));\n");
+    out.push_str("                    defaults.merchant_country\n");
+    out.push_str("                }\n");
+    out.push_str("            },\n");
+    out.push_str("            None => defaults.merchant_country,\n");
+    out.push_str("        };\n");
+    out.push_str("        let mut billing = config\n");
+    out.push_str("            .section::<kit_billing::BillingConfig>()\n");
+    out.push_str("            .clone();\n");
+    out.push_str("        billing.default_environment = environment;\n");
+    out.push_str("        billing.merchant_country = merchant_country;\n");
+    out.push_str("        config.set(billing);\n");
         out.push_str("        let cipher = match kit_billing::http::build_cipher_from_env(env) {\n");
         out.push_str("            Ok(cipher) => cipher,\n");
         out.push_str("            Err(error) => {\n");
@@ -514,21 +540,25 @@ pub fn render_modules_registered(
     }
     out.push_str(") {\n");
     if smtp {
-        out.push_str("    let smtp_tls = match env_string(env, \"SMTP_TLS\").as_deref() {\n");
-        out.push_str("        Some(value) if value.eq_ignore_ascii_case(\"none\") => {\n");
-        out.push_str("            kit_mail_smtp::SmtpTlsMode::None\n");
+        out.push_str("    let smtp_tls = match env_string(env, \"SMTP_TLS\")\n");
+        out.push_str("        .map(|value| value.to_ascii_lowercase())\n");
+        out.push_str("        .as_deref()\n");
+        out.push_str("    {\n");
+        out.push_str("        None | Some(\"starttls\") => kit_mail_smtp::SmtpTlsMode::StartTls,\n");
+        out.push_str("        Some(\"none\") => kit_mail_smtp::SmtpTlsMode::None,\n");
+        out.push_str("        Some(\"implicit_tls\") => kit_mail_smtp::SmtpTlsMode::ImplicitTls,\n");
+        out.push_str("        Some(other) => {\n");
+        out.push_str("            tracing::error!(\"invalid SMTP_TLS `{other}` (expected starttls, implicit_tls, or none)\");\n");
+        out.push_str("            kit_mail_smtp::SmtpTlsMode::StartTls\n");
         out.push_str("        }\n");
-        out.push_str("        Some(value) if value.eq_ignore_ascii_case(\"implicit_tls\") => {\n");
-        out.push_str("            kit_mail_smtp::SmtpTlsMode::ImplicitTls\n");
-        out.push_str("        }\n");
-        out.push_str("        _ => kit_mail_smtp::SmtpTlsMode::StartTls,\n");
         out.push_str("    };\n");
         out.push_str("    let smtp_host = env_string(env, \"SMTP_HOST\").unwrap_or_else(|| \"127.0.0.1\".to_owned());\n");
         out.push_str("    let smtp_port = env.get::<u16>(\"SMTP_PORT\").unwrap_or(587);\n");
         out.push_str("    let from_address = env_string(env, \"MAIL_FROM_ADDRESS\")\n");
-        out.push_str("        .unwrap_or_else(|| \"noreply@example.com\".to_owned());\n");
-        out.push_str("    let from_name =\n");
-        out.push_str("        env_string(env, \"MAIL_FROM_NAME\").unwrap_or_else(|| \"Kit App\".to_owned());\n");
+        out.push_str("        .unwrap_or_else(|| \"auth@example.test\".to_owned());\n");
+        out.push_str("    let from_name = env_string(env, \"MAIL_FROM_NAME\")\n");
+        out.push_str("        .or_else(|| env_string(env, \"APP_NAME\"))\n");
+        out.push_str("        .unwrap_or_else(|| \"Laravel Rust Kit\".to_owned());\n");
         out.push_str("    let mut smtp = kit_mail_smtp::SmtpConfig::new(smtp_host, smtp_port)\n");
         out.push_str("        .tls(smtp_tls)\n");
         out.push_str("        .from(from_address, from_name);\n");
@@ -543,30 +573,6 @@ pub fn render_modules_registered(
         out.push_str("        .mail\n");
         out.push_str("        .add_mailer(\"smtp\", kit_mail_smtp::mailer_config(smtp.clone()));\n");
         out.push_str("    smtp.apply_default_from(&mut config.mail);\n");
-    }
-    if has_billing {
-        out.push_str("    let mut billing = config\n");
-        out.push_str("        .section::<kit_billing::BillingConfig>()\n");
-        out.push_str("        .clone();\n");
-        out.push_str("    if let Some(raw) = env_string(env, \"BILLING_ENVIRONMENT\") {\n");
-        out.push_str("        match raw\n");
-        out.push_str("            .to_ascii_lowercase()\n");
-        out.push_str("            .parse::<kit_core::billing::BillingEnvironment>()\n");
-        out.push_str("        {\n");
-        out.push_str("            Ok(environment) => billing.default_environment = environment,\n");
-        out.push_str("            Err(error) => tracing::warn!(\"ignoring BILLING_ENVIRONMENT: {error}\"),\n");
-        out.push_str("        }\n");
-        out.push_str("    }\n");
-        out.push_str("    if let Some(raw) = env_string(env, \"BILLING_MERCHANT_COUNTRY\") {\n");
-        out.push_str("        match raw\n");
-        out.push_str("            .to_ascii_uppercase()\n");
-        out.push_str("            .parse::<kit_core::billing::CountryCode>()\n");
-        out.push_str("        {\n");
-        out.push_str("            Ok(country) => billing.merchant_country = country,\n");
-        out.push_str("            Err(error) => tracing::warn!(\"ignoring BILLING_MERCHANT_COUNTRY: {error}\"),\n");
-        out.push_str("        }\n");
-        out.push_str("    }\n");
-        out.push_str("    config.set(billing);\n");
     }
     out.push_str("}\n");
 
@@ -585,7 +591,7 @@ pub fn render_modules_registered(
         out.push_str("        .with_email_verified_at(user.email_verified_at)\n");
         out.push_str("        .with_locale(kit_core::LocaleContext::new(\n");
         out.push_str("            user.locale.clone(),\n");
-        out.push_str("            \"en\",\n");
+        out.push_str("            crate::config::kit::DEFAULT_LOCALE,\n");
         out.push_str("            user.timezone.clone(),\n");
         out.push_str("        ));\n");
         out.push_str("        let authenticated = if user.is_platform_admin {\n");
