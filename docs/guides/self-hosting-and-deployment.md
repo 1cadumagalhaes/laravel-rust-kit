@@ -361,8 +361,8 @@ back to a default.
 | `STORAGE_GCS_CLIENT_EMAIL` + `STORAGE_GCS_PRIVATE_KEY` (or `STORAGE_GCS_PRIVATE_KEY_PEM`) | none | `\n` escapes are expanded |
 | `STORAGE_GCS_BEARER_TOKEN` / `STORAGE_GCS_ACCESS_TOKEN` | none | either one → `Authorization: Bearer` |
 
-All `STORAGE_*` names above except `STORAGE_SIGNED_URL_TTL_SECS`/`STORAGE_MAX_UPLOAD_BYTES` are
-[.env.example] (most commented out) and [crate]-enforced.
+All `STORAGE_*` names above except `STORAGE_ROUTE_PREFIX` are `[.env.example]` (driver keys commented out;
+`STORAGE_SIGNED_URL_TTL_SECS` and `STORAGE_MAX_UPLOAD_BYTES` uncommented) and `[crate]`-enforced.
 
 Keyless GCS: instead of a service-account key, `IamSignBlobSigner` signs V4 URLs through
 `https://iamcredentials.googleapis.com` (`:signBlob`) using the workload's own identity — the
@@ -480,7 +480,7 @@ not a warning:
 
 > [!WARNING]
 > **Polar.sh does not pay out sellers registered in Brazil.** For a Brazilian entity use AbacatePay
-> or Woovi. A Stripe/Polar-only deployment for a BR merchant will collect money it cannot withdraw.
+> or Woovi. A Polar-only deployment for a BR merchant will collect money it cannot withdraw.
 
 ### 10.3 Webhook durability and scheduled reconciliation
 
@@ -578,7 +578,10 @@ rather than a flag day.
 | `BILLING_PII_PREVIOUS_KEYS` | [crate] | comma-separated `key_id:base64` entries, decrypt-only |
 
 Both key variables are set **or neither**. One alone fails boot with
-`invalid billing PII configuration` naming the missing half. Absent means PII encryption is off.
+`invalid billing PII configuration` naming the missing half. Generated apps require both keys set
+for `BillingService` to be bound: leaving both empty boots without registering `BillingService`
+(it does not run billing without encryption), so `/billing*` and `/webhooks/billing/*` fail DI
+resolution.
 
 Rotation order:
 
@@ -615,7 +618,7 @@ Rotation order:
 2. Deploy and verify the process boots (a partial keyring fails at boot, not at first use).
 3. Re-encrypt stored connections with the framework API, per account or per connection:
    ```rust
-   // OAuthConnectionService is registered by `OAuthServiceProvider`.
+   // OAuthConnectionService is registered by the generated AppOAuthProvider in src/modules/registered.rs.
    let service = laravel::resolve::<OAuthConnectionService>().await?;
    // whole account
    let report = service.rotate_account_keys(account_id).await?;

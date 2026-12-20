@@ -98,7 +98,7 @@ MAIL_FROM_ADDRESS=hello@example.test
 # --- Billing. `sandbox` or `live`; ISO-3166-1 alpha-2 merchant country ---
 BILLING_ENVIRONMENT=sandbox
 BILLING_MERCHANT_COUNTRY=US
-# Both standard-base64-encoded 32-byte keys, or both empty to disable Billing PII storage.
+# Required together (standard-base64 32-byte keys) so AppBillingAdaptersProvider binds BillingService.
 BILLING_PII_KEY=REPLACE_WITH_STANDARD_BASE64_32_BYTES
 BILLING_PII_HASH_KEY=REPLACE_WITH_STANDARD_BASE64_32_BYTES
 
@@ -141,8 +141,11 @@ Notes on the values:
   listed in `.env.example`). Export it before any compose command:
   `export POSTGRES_PASSWORD=local-dev-only`. Keep all real credentials out of
   version control.
-- `BILLING_PII_KEY` and `BILLING_PII_HASH_KEY` must be set together or both
-  empty; setting only one fails closed at boot. Both are standard base64 (not
+- `BILLING_PII_KEY` and `BILLING_PII_HASH_KEY` must be set together: generated
+  apps bind `BillingService` only when both keys are provided (leaving both empty
+  omits `BillingService` registration instead of running billing without
+  encryption, so `/billing*` and `/webhooks/billing/*` fail DI resolution; setting
+  only one fails closed at boot). Both are standard base64 (not
   `base64:`-prefixed). `BILLING_PII_KEY_ID` is an optional crate-level variable
   read by `kit-billing` (default `k1`), not listed in `.env.example`.
 - Billing provider configuration fails closed in `boot()` when a webhook
@@ -710,8 +713,9 @@ client re-encode the JSON). Responses are:
   `webhook environment mismatch`).
 - `400 Bad Request` for malformed payloads or an invalid billing request.
 - `503 Service Unavailable` with `{"error":"billing provider is not configured"}`
-  when the provider is not registered because its credential variables are
-  all empty. A partial provider configuration instead fails closed at boot.
+  when `BillingService` is bound (both `BILLING_PII_*` keys set) while that
+  specific provider's own credential variables are all empty. A partial provider
+  configuration instead fails closed at boot.
 
 ```bash
 # Raw-body route: {} with no valid signature is handled outside CSRF.

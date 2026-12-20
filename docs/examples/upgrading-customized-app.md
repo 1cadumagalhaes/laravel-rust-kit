@@ -261,8 +261,9 @@ files; `add storage` then succeeds and writes its new module files.
 # Preview an upgrade plan without writing files.
 kit-cli upgrade --dry-run --json
 
-# Apply an upgrade, overwriting changed managed files with the new generated
-# versions; product code stays in the source-owned files from Step 2.
+# Apply an upgrade, overwriting conflicting scaffold/generated files; this
+# never bypasses manual reconciliation of SHA-256-protected managedFiles
+# (`src/modules/registered.rs`, `src/policies/registered.rs`).
 kit-cli upgrade --overwrite-conflicts
 
 # Report environment and project health diagnostics.

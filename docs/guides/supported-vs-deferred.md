@@ -116,14 +116,14 @@ The kit pins `laravel-rust = "=0.4.0"`. The following upstream proposals were op
 
 ### 4.3 Audited crate decisions
 
-Full evidence and reasoning: [Phase 0 synthesis](../phase-0/00-synthesis.md).
+Full evidence and reasoning: [Phase 0 synthesis](../phase-0/00-synthesis.md) and [Phase 2 API/MCP](../phase-2/05-api-mcp.md).
 
 | Crate | Decision | Reason |
 |---|---|---|
 | `spatie-laravel-package-tools 0.1.10` | Not adopted | No `postgres` feature and minimal sugar over native `laravel::foundation::ServiceProvider`; nested native providers are used directly |
 | `laravel-cashier 0.6.0` | Rejected | Fail-open webhook verifier when `STRIPE_WEBHOOK_SECRET` is unset, no event deduplication, `i64` PK/FK blockers against UUIDv7, implicit subscription-as-entitlement coupling; replaced by a thin in-house Stripe adapter |
 | `laravel-sanctum 0.4.1` | Rejected | Hard `i64` UUIDv7 model blockers; replaced by in-house `api_tokens` and `kit-api` |
-| `laravel-mcp 0.5.0` | Rejected | Independent port of PHP `laravel/mcp` v1.3.0 with no reference to upstream `#1142`; replaced by in-house `kit-mcp` |
+| `laravel-mcp 0.5.0` | Rejected | Originally flagged `Wrap` in Phase 0, then rejected in [Phase 2 API/MCP](../phase-2/05-api-mcp.md) (unconditional loopback origin bypass, unauthenticated default web routes, missing JSON Schema argument validation, transitive bloat, and no reference to upstream `#1142`); replaced by in-house `kit-mcp` |
 | `laravel-passkey 0.5.0` | Rejected | Runtime `i64` models incompatible with UUIDv7; passkeys are implemented in-house over `webauthn-rs` |
 | `laravel-rust-fortify 0.4.0` | Rejected | `E0464` lib-name and duplicate migration collision with `laravel-fortify`; `laravel-fortify 0.7.0` is wrapped instead |
 

@@ -103,7 +103,7 @@ see §3.
 | `--frontend <FRONTEND>` | `vue` | `vue`, `react`, `svelte`. |
 | `--kit-path <PATH>` | none | Local `laravel-rust-kit` checkout; kit dependencies become `{ path = "<PATH>/crates/kit-*" }` instead of `{ version = "0.1.0" }`. |
 | `--dry-run` | off | Print the plan, write nothing. |
-| `--json` | off | Machine-readable plan (`ok`, `dryRun`, `appSlug`, `frontend`, `accountMode`, `mailDriver`, `billingProviders`, `installedModules`, `filesToCreate`). |
+| `--json` | off | Machine-readable plan (`ok`, `dryRun`, `applied`, `targetDir`, `appName`, `appSlug`, `frontend`, `accountMode`, `mailDriver`, `billingProviders`, `installedModules`, `filesToCreate`). |
 
 ```shell
 cargo run -p kit-cli -- new ./acme \
@@ -137,7 +137,7 @@ only after you publish them yourself — see
 | `--dry-run` | off | Print the plan, write nothing. |
 | `--json` | off | Machine-readable plan. |
 
-`safe_add` validates everything in this order and writes nothing until the whole plan is in memory:
+`prepare_add` validates everything in this order and writes nothing until the whole plan is in memory:
 
 1. manifest exists, parses, has `schemaVersion == 1`, and every recorded path is a safe relative
    path (`ManifestNotFound`, `InvalidManifest`, `UnsupportedSchemaVersion`);
@@ -145,12 +145,12 @@ only after you publish them yourself — see
 3. billing provider selection — only for `billing`, defaulting to `stripe,abacate_pay`
    (`UnknownModule`, `InvalidOption`);
 4. module not already installed (`AlreadyInstalled`);
-4. `depends_on` satisfied (`MissingDependencies`). Current graph: `auth` → none; `tenancy` →
+5. `depends_on` satisfied (`MissingDependencies`). Current graph: `auth` → none; `tenancy` →
    `auth`; `flags` → `auth`; `storage` → `auth`; `admin` → `auth, flags`; `api` → `tenancy`;
    `mcp` → `api`; `billing`/`oauth`/`notifications` → `tenancy`; `privacy` → `storage`;
-5. both managed files match their recorded SHA-256 (`CustomizedManagedFile`);
-6. no scaffold target already exists (`FileConflict`, listing every clashing path);
-7. `Cargo.toml` parses and does not already declare the crate or its provider crates
+6. both managed files match their recorded SHA-256 (`CustomizedManagedFile`);
+7. no scaffold target already exists (`FileConflict`, listing every clashing path);
+8. `Cargo.toml` parses and does not already declare the crate or its provider crates
    (`CargoToml`, `CargoDependencyConflict`).
 
 Then it rewrites the two managed files, appends the manifest entry, adds the dependency line and
@@ -270,7 +270,7 @@ Until then, the equivalent manual workflow is §4 (§2.3 for integrity, §2.4 fo
    cargo tree --locked | grep -E '(native-tls|openssl-sys|ring|openssl) v'
    ```
    The last command must print **nothing**. In this repository the same gate adds `--workspace`
-   (`cargo tree --workspace --locked | grep -E '(^\| )(native-tls|openssl-sys|ring|openssl) v'`) and
+   (`cargo tree --workspace --locked | grep -E '(^| )(native-tls|openssl-sys|ring|openssl) v'`) and
    is reported as `ZERO_FORBIDDEN_DEPS` in
    [`docs/phase-3/03-matrix-integration.md`](../phase-3/03-matrix-integration.md).
 6. **Commit** `Cargo.toml`, `Cargo.lock`, the regenerated DTOs and the lockfile changes in one
