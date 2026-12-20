@@ -4,11 +4,20 @@ import { Link } from '@inertiajs/vue3';
 import { Bell, ChevronRight, ExternalLink, X } from 'lucide-vue-next';
 import AppSidebar from '@/components/shell/AppSidebar.vue';
 import FlashBanner from '@/components/shell/FlashBanner.vue';
+import ChatWidget from '@/components/chat/ChatWidget.vue';
 import { useI18n } from '@/composables/useI18n';
 import { useShell } from '@/composables/useShell';
 
 const { t } = useI18n();
-const { activeToast, dismissToast } = useShell();
+const { page, user, activeToast, dismissToast } = useShell();
+
+const showChatWidget = computed(() => {
+  if (!user.value) {
+    return false;
+  }
+  const cleanPath = (page.url ?? '/').split('?')[0]?.split('#')[0] ?? '/';
+  return cleanPath !== '/chat' && !cleanPath.startsWith('/chat/');
+});
 
 /** A live toast must never stay on top of bottom-right content forever. */
 const TOAST_AUTO_DISMISS_MS = 8000;
@@ -172,5 +181,7 @@ const isExternalToastHref = computed(
         </div>
       </div>
     </Transition>
+
+    <ChatWidget v-if="showChatWidget" />
   </div>
 </template>
