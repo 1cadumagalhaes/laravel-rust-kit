@@ -1,0 +1,31 @@
+{
+  "name": "svelte-shell",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite --port 5174",
+    "build": "vite build",
+    "typecheck": "svelte-check --tsconfig ./tsconfig.json",
+    "check": "npm run typecheck && npm run build"
+  },
+  "dependencies": {
+    "@inertiajs/svelte": "^3.12.0",
+    "@internationalized/date": "^3.12.4",
+    "@lucide/svelte": "^1.94.0",
+    "bits-ui": "^2.24.3",
+    "class-variance-authority": "^0.7.1",
+    "clsx": "^2.1.1",
+    "svelte": "^5.62.0",
+    "tailwind-merge": "^3.7.3"
+  },
+  "devDependencies": {
+    "@sveltejs/vite-plugin-svelte": "^7.3.3",
+    "@tailwindcss/vite": "^4.3.5",
+    "@types/node": "^22.13.5",
+    "laravel-vite-plugin": "^3.2.1",
+    "svelte-check": "^4.8.1",
+    "tailwindcss": "^4.3.5",
+    "typescript": "~6.0.3",
+    "vite": "^8.4.4"
+  }
+}
