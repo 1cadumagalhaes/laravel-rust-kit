@@ -10,8 +10,8 @@ use std::fmt;
 
 use kit_core::billing::{
     BillingEnvironment, BillingInterval, BillingProviderId, CountryCode, EntitlementSourceType,
-    Money, PaymentKind, PaymentMethodKind, PaymentStatus, ProviderCapabilities, SubscriptionStatus,
-    TaxIdPolicy,
+    Money, PaymentKind, PaymentMethodKind, PaymentStatus, PricingMode, ProviderCapabilities,
+    SubscriptionStatus, TaxIdPolicy,
 };
 use kit_core::i18n::IsoDateTime;
 use kit_core::inertia::InertiaPage;
@@ -285,6 +285,36 @@ impl From<EntitlementSourceTypeDto> for EntitlementSourceType {
     }
 }
 
+/// TS-exported mirror of [`PricingMode`].
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export_to = "PricingModeDto.ts")]
+pub enum PricingModeDto {
+    /// Fixed catalog price charged exactly as configured.
+    #[default]
+    Fixed,
+    /// Customer-chosen one-time amount bounded by `min_amount_minor` and optional `max_amount_minor`.
+    PayWhatYouWant,
+}
+
+impl From<PricingMode> for PricingModeDto {
+    fn from(value: PricingMode) -> Self {
+        match value {
+            PricingMode::Fixed => Self::Fixed,
+            PricingMode::PayWhatYouWant => Self::PayWhatYouWant,
+        }
+    }
+}
+
+impl From<PricingModeDto> for PricingMode {
+    fn from(value: PricingModeDto) -> Self {
+        match value {
+            PricingModeDto::Fixed => Self::Fixed,
+            PricingModeDto::PayWhatYouWant => Self::PayWhatYouWant,
+        }
+    }
+}
+
 /// Provider-specific price attached to a billing plan.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
@@ -304,8 +334,23 @@ pub struct PlanPriceDto {
     pub provider_price_id: String,
     /// Billing interval.
     pub interval: BillingIntervalDto,
-    /// Amount in minor units plus currency.
+    /// Amount in minor units plus currency (exact price for `fixed`, suggested amount for `pay_what_you_want`).
     pub amount: Money,
+    /// Pricing mode for this price.
+    #[serde(default)]
+    pub pricing_mode: PricingModeDto,
+    /// Minimum allowed amount in minor units for `pay_what_you_want` prices.
+    #[serde(default)]
+    #[ts(type = "number")]
+    pub min_amount_minor: i64,
+    /// Optional maximum allowed amount in minor units for `pay_what_you_want` prices.
+    #[serde(default)]
+    #[ts(type = "number | null")]
+    pub max_amount_minor: Option<i64>,
+    /// Suggested preset amounts in minor units for `pay_what_you_want` prices.
+    #[serde(default)]
+    #[ts(type = "Array<number>")]
+    pub preset_amounts_minor: Vec<i64>,
     /// Whether this price is active.
     pub active: bool,
 }

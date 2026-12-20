@@ -17,6 +17,7 @@ export type {
   PaymentStatusDto,
   PlanDto,
   PlanPriceDto,
+  PricingModeDto,
   ProviderCapabilityDto,
   SubscriptionDto,
   SubscriptionStatusDto,

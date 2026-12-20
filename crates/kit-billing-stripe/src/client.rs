@@ -674,6 +674,11 @@ impl BillingProvider for StripeBillingProvider {
         req: CreateCheckoutRequest,
     ) -> Result<CheckoutSession, BillingError> {
         validate_request_amount(req.amount, "checkout amount")?;
+        if req.amount.minor_units == 0 {
+            return Err(BillingError::InvalidRequest(
+                "checkout amount must be greater than zero".to_owned(),
+            ));
+        }
         let tax_policy = self.tax_id_policy_for(self.config.merchant_country);
         let explicit_tax_id = req
             .payer
@@ -711,7 +716,9 @@ impl BillingProvider for StripeBillingProvider {
         ));
         pairs.push(("success_url".to_owned(), req.success_url.clone()));
         pairs.push(("cancel_url".to_owned(), req.cancel_url.clone()));
-        if req.provider_price_id.trim().is_empty() {
+        let is_pwyw =
+            req.metadata.get("pricing_mode").map(String::as_str) == Some("pay_what_you_want");
+        if req.provider_price_id.trim().is_empty() || is_pwyw {
             pairs.push((
                 "line_items[0][price_data][currency]".to_owned(),
                 req.amount.currency.as_str().to_owned(),

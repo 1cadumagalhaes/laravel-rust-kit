@@ -494,6 +494,11 @@ impl BillingProvider for AbacatePayBillingProvider {
         req: CreateCheckoutRequest,
     ) -> Result<CheckoutSession, BillingError> {
         validate_brl_amount(req.amount)?;
+        if req.amount.minor_units == 0 {
+            return Err(BillingError::InvalidRequest(
+                "checkout amount must be greater than zero".to_owned(),
+            ));
+        }
 
         if req.payment_method == PaymentMethodKind::PixAutomatico
             && req.trial_days.is_some_and(|days| days > 0)

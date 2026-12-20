@@ -1475,6 +1475,7 @@ fn billing_dependency_chain_and_sorted_providers_and_policies() {
             "resources/js/types/generated/PaymentStatusDto.ts",
             "resources/js/types/generated/PlanDto.ts",
             "resources/js/types/generated/PlanPriceDto.ts",
+            "resources/js/types/generated/PricingModeDto.ts",
             "resources/js/types/generated/ProviderCapabilityDto.ts",
             "resources/js/types/generated/SubscriptionDto.ts",
             "resources/js/types/generated/SubscriptionStatusDto.ts",
@@ -2034,7 +2035,7 @@ fn export_types_cli_writes_all_11_crates_deterministically() {
     let report1 = stdout_json(&out1);
     assert_eq!(report1["ok"], true);
     let files1 = report1["files"].as_array().unwrap();
-    assert_eq!(files1.len(), 124);
+    assert_eq!(files1.len(), 125);
     let mut sorted: Vec<&str> = files1.iter().map(|v| v.as_str().unwrap()).collect();
     let listed = sorted.clone();
     sorted.sort_unstable();
@@ -2082,7 +2083,7 @@ fn export_types_cli_writes_all_11_crates_deterministically() {
         );
         exported_contents.push((path.file_name().unwrap().to_owned(), content));
     }
-    assert_eq!(exported_contents.len(), 124);
+    assert_eq!(exported_contents.len(), 125);
 
     let out2 = run_cli(&["export-types", "--out", &app_arg(dir2.path()), "--json"]);
     assert!(out2.status.success());
@@ -2637,7 +2638,7 @@ fn add_scaffolds_frontend_pages_without_vue_leaks() {
 fn export_types_matches_all_three_frontend_templates_byte_for_byte() {
     let tmp = tempfile::tempdir().unwrap();
     let report = ops::export_types(tmp.path()).expect("export types");
-    assert_eq!(report.files.len(), 124);
+    assert_eq!(report.files.len(), 125);
 
     let mut exported: BTreeMap<String, (Vec<u8>, String)> = BTreeMap::new();
     for entry in fs::read_dir(tmp.path()).unwrap() {
@@ -2654,7 +2655,7 @@ fn export_types_matches_all_three_frontend_templates_byte_for_byte() {
         let sha = sha256_hex(&bytes);
         exported.insert(name, (bytes, sha));
     }
-    assert_eq!(exported.len(), 124);
+    assert_eq!(exported.len(), 125);
     let mut report_files = report.files;
     report_files.sort();
     assert_eq!(
@@ -2690,8 +2691,8 @@ fn export_types_matches_all_three_frontend_templates_byte_for_byte() {
         }
         assert_eq!(
             template_files.len(),
-            124,
-            "{frontend}: expected 124 generated .ts template files"
+            125,
+            "{frontend}: expected 125 generated .ts template files"
         );
         let template_names: Vec<String> = template_files.keys().cloned().collect();
         let exported_names: Vec<String> = exported.keys().cloned().collect();

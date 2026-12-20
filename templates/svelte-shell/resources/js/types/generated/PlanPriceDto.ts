@@ -3,6 +3,7 @@ import type { BillingEnvironment } from "./BillingEnvironment";
 import type { BillingIntervalDto } from "./BillingIntervalDto";
 import type { BillingProviderId } from "./BillingProviderId";
 import type { Money } from "./Money";
+import type { PricingModeDto } from "./PricingModeDto";
 
 /**
  * Provider-specific price attached to a billing plan.
@@ -37,9 +38,25 @@ providerPriceId: string,
  */
 interval: BillingIntervalDto, 
 /**
- * Amount in minor units plus currency.
+ * Amount in minor units plus currency (exact price for `fixed`, suggested amount for `pay_what_you_want`).
  */
 amount: Money, 
+/**
+ * Pricing mode for this price.
+ */
+pricingMode: PricingModeDto, 
+/**
+ * Minimum allowed amount in minor units for `pay_what_you_want` prices.
+ */
+minAmountMinor: number, 
+/**
+ * Optional maximum allowed amount in minor units for `pay_what_you_want` prices.
+ */
+maxAmountMinor: number | null, 
+/**
+ * Suggested preset amounts in minor units for `pay_what_you_want` prices.
+ */
+presetAmountsMinor: Array<number>, 
 /**
  * Whether this price is active.
  */

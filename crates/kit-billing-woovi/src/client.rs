@@ -752,6 +752,11 @@ impl BillingProvider for WooviBillingProvider {
     ) -> Result<CheckoutSession, BillingError> {
         // Everything below runs before the first HTTP call.
         let amount_cents = validate_brl_amount(req.amount)?;
+        if amount_cents == 0 {
+            return Err(BillingError::InvalidRequest(
+                "checkout amount must be greater than zero".to_owned(),
+            ));
+        }
         if req.trial_days.is_some_and(|days| days > 0) {
             return Err(BillingError::UnsupportedCapability("free_trials"));
         }

@@ -14,6 +14,7 @@ export type { PaymentMethodKindDto } from './PaymentMethodKindDto';
 export type { PaymentStatusDto } from './PaymentStatusDto';
 export type { PlanDto } from './PlanDto';
 export type { PlanPriceDto } from './PlanPriceDto';
+export type { PricingModeDto } from './PricingModeDto';
 export type { ProviderCapabilities } from './ProviderCapabilities';
 export type { ProviderCapabilityDto } from './ProviderCapabilityDto';
 export type { SubscriptionDto } from './SubscriptionDto';

@@ -31,7 +31,8 @@ pub use crypto::{BillingPiiCipher, CryptoError, scrub_webhook_payload};
 pub use dto::{
     BillingIntervalDto, BillingOverviewPageProps, EntitlementDto, EntitlementSourceTypeDto,
     PayerMetadataFormDto, PaymentDto, PaymentKindDto, PaymentMethodKindDto, PaymentStatusDto,
-    PlanDto, PlanPriceDto, ProviderCapabilityDto, SubscriptionDto, SubscriptionStatusDto,
+    PlanDto, PlanPriceDto, PricingModeDto, ProviderCapabilityDto, SubscriptionDto,
+    SubscriptionStatusDto,
 };
 #[cfg(feature = "postgres")]
 pub use entitlements::PostgresEntitlementChecker;
