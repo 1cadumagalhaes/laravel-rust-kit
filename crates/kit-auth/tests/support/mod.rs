@@ -79,8 +79,14 @@ pub fn valid_config() -> AuthConfig {
 }
 
 /// Read the Postgres URL from the environment or use the shared test database.
+///
+/// When `DATABASE_URL` is unset, the default URL uses `KIT_PG_PORT` (default
+/// `55442`) so tests can target another local Postgres port.
 pub fn database_url() -> String {
-    std::env::var("DATABASE_URL").unwrap_or_else(|_| DEFAULT_DATABASE_URL.to_owned())
+    std::env::var("DATABASE_URL").unwrap_or_else(|_| {
+        let port = std::env::var("KIT_PG_PORT").unwrap_or_else(|_| "55442".to_owned());
+        format!("postgres://kit:kit_test_pw@127.0.0.1:{port}/kit_auth_test")
+    })
 }
 
 /// Audit hook capturing every event in memory.

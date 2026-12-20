@@ -1,7 +1,7 @@
 //! Inertia page props and TypeScript DTO contracts for the auth module.
 //!
 //! Every DTO serializes camelCase and exports to a deterministic `.ts` file.
-//! [`export_auth_types`] writes the nine DTO modules plus `index.ts` and keeps
+//! [`export_auth_types`] writes the nine DTO modules plus `auth.ts` and keeps
 //! `import type` targets confined to [`AUTH_TYPE_FILES`].
 
 use std::fmt;
@@ -287,10 +287,10 @@ const AUTH_TYPE_NAMES: [&str; 9] = [
     "SocialProviderDto",
 ];
 
-/// Export all auth DTOs and an `index.ts` barrel into `out_dir`.
+/// Export all auth DTOs and an `auth.ts` barrel into `out_dir`.
 ///
 /// Returns the sorted list of written filenames (the nine DTO files plus
-/// `index.ts`).
+/// `auth.ts`).
 ///
 /// # Errors
 ///
@@ -313,13 +313,13 @@ pub fn export_auth_types(out_dir: &Path) -> Result<Vec<String>, ExportError> {
     for name in AUTH_TYPE_NAMES {
         barrel.push_str(&format!("export type {{ {name} }} from './{name}';\n"));
     }
-    fs::write(out_dir.join("index.ts"), barrel)?;
+    fs::write(out_dir.join("auth.ts"), barrel)?;
 
     let mut files: Vec<String> = AUTH_TYPE_FILES
         .iter()
         .map(|file| (*file).to_owned())
         .collect();
-    files.push("index.ts".to_owned());
+    files.push("auth.ts".to_owned());
     files.sort();
     Ok(files)
 }
