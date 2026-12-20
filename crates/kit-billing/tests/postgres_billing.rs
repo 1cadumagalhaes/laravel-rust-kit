@@ -10,6 +10,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::fs;
 use std::sync::{Arc, Mutex};
 
+use async_trait::async_trait;
 use axum::Json;
 use axum::Router;
 use axum::extract::{Request, State};
@@ -28,13 +29,15 @@ use kit_billing::{
 use kit_billing_abacatepay::{AbacatePayBillingProvider, AbacatePayConfig};
 use kit_billing_stripe::{StripeBillingProvider, StripeConfig};
 use kit_core::billing::{
-    BillingEnvironment, BillingError, BillingInterval, BillingProviderId,
-    CancelSubscriptionRequest, CountryCode, CreateCheckoutRequest, CurrencyCode,
-    EntitlementSourceType, Money, PayerMetadata, PaymentMethodKind, PaymentStatus, PortalRequest,
-    RefundRequest, WebhookError,
+    BillingEnvironment, BillingError, BillingInterval, BillingProvider, BillingProviderId,
+    BillingWebhookEvent, CancelSubscriptionRequest, CanonicalPayment, CanonicalSubscription,
+    CheckoutSession, CountryCode, CreateCheckoutRequest, CurrencyCode, EntitlementSourceType,
+    Money, PayerMetadata, PaymentMethodKind, PaymentStatus, PortalRequest, ProviderCapabilities,
+    RefundRequest, SubscriptionStatus, TaxIdPolicy, WebhookError,
 };
 use kit_core::controls::{ActorPermissionAuthorizer, Authorizer, EntitlementChecker};
 use kit_core::extensions::{PrivacyHook, PrivacySubject};
+use kit_core::i18n::IsoDateTime;
 use kit_core::provider::{KitCoreBootState, KitCoreServiceProvider};
 use kit_core::tenancy::{AccountId, ActorContext, UserId, with_tenant_tx};
 use laravel::config::Env;
@@ -6764,4 +6767,231 @@ async fn scenario_19_privacy_hook_wipes_unattributed_webhook_payloads() {
     .await;
 
     mock.stop().await;
+}
+
+// ---------------------------------------------------------------------------
+// Scenario 20: PIX_AUTOMATIC_* webhooks route to subscription reconciliation
+// ---------------------------------------------------------------------------
+
+struct PixAutomaticProbeProvider {
+    account: AccountId,
+    sub_id: String,
+    plan_key: String,
+    now: i64,
+}
+
+#[async_trait]
+impl BillingProvider for PixAutomaticProbeProvider {
+    fn id(&self) -> BillingProviderId {
+        BillingProviderId::Woovi
+    }
+
+    fn environment(&self) -> BillingEnvironment {
+        BillingEnvironment::Sandbox
+    }
+
+    fn capabilities(&self) -> ProviderCapabilities {
+        ProviderCapabilities {
+            one_time_checkout: false,
+            hosted_checkout: false,
+            embedded_or_qr_checkout: false,
+            recurring_card: false,
+            pix_one_time: true,
+            pix_automatico: true,
+            pix_manual_rebilling: false,
+            free_trials: false,
+            coupons: false,
+            seat_quantity_pricing: false,
+            metered_usage_billing: false,
+            prepaid_credits: false,
+            customer_portal: false,
+            partial_refunds: false,
+            refunds_subscription_charges: false,
+            cancel_at_period_end: true,
+            mid_cycle_plan_change: false,
+            is_merchant_of_record: false,
+            pix_tax_id_policy: TaxIdPolicy::Optional,
+            webhook_has_timestamp: false,
+        }
+    }
+
+    async fn create_checkout(
+        &self,
+        _req: CreateCheckoutRequest,
+    ) -> Result<CheckoutSession, BillingError> {
+        Err(BillingError::UnsupportedCapability("probe"))
+    }
+
+    async fn cancel_subscription(
+        &self,
+        _req: CancelSubscriptionRequest,
+    ) -> Result<CanonicalSubscription, BillingError> {
+        Err(BillingError::UnsupportedCapability("probe"))
+    }
+
+    async fn verify_webhook(
+        &self,
+        _headers: &HeaderMap,
+        raw_body: &[u8],
+    ) -> Result<BillingWebhookEvent, WebhookError> {
+        let payload: Value = serde_json::from_slice(raw_body)
+            .map_err(|error| WebhookError::MalformedPayload(error.to_string()))?;
+        let event_type = payload
+            .get("event")
+            .and_then(Value::as_str)
+            .ok_or_else(|| WebhookError::MalformedPayload("missing event".to_owned()))?
+            .to_owned();
+        let entity_external_id = payload
+            .pointer("/subscription/id")
+            .and_then(Value::as_str)
+            .map(str::to_owned);
+        let entity_status = payload
+            .pointer("/subscription/status")
+            .and_then(Value::as_str)
+            .map(str::to_owned);
+        let provider_event_id = payload.get("id").and_then(Value::as_str).map(str::to_owned);
+        Ok(BillingWebhookEvent::new(
+            BillingProviderId::Woovi,
+            BillingEnvironment::Sandbox,
+            provider_event_id,
+            event_type,
+            entity_external_id,
+            entity_status,
+            None,
+            raw_body,
+        ))
+    }
+
+    async fn reconcile_payment(
+        &self,
+        _provider_payment_id: &str,
+    ) -> Result<CanonicalPayment, BillingError> {
+        Err(BillingError::UnsupportedCapability("probe"))
+    }
+
+    async fn reconcile_subscription(
+        &self,
+        provider_subscription_id: &str,
+    ) -> Result<CanonicalSubscription, BillingError> {
+        if provider_subscription_id != self.sub_id {
+            return Err(BillingError::NotFound(provider_subscription_id.to_owned()));
+        }
+        Ok(CanonicalSubscription {
+            provider: BillingProviderId::Woovi,
+            environment: BillingEnvironment::Sandbox,
+            provider_subscription_id: self.sub_id.clone(),
+            provider_customer_id: Some("cus_woovi_pix_automatic".to_owned()),
+            account_id: Some(self.account),
+            plan_key: Some(self.plan_key.clone()),
+            provider_price_id: Some("price_woovi_pix_automatic".to_owned()),
+            status: SubscriptionStatus::Active,
+            payment_method_kind: PaymentMethodKind::PixAutomatico,
+            amount: Money::new(4990, CurrencyCode::BRL),
+            interval: BillingInterval::Monthly,
+            trial_ends_at: None,
+            current_period_start: Some(iso_timestamp(self.now - 60)),
+            current_period_end: Some(iso_timestamp(self.now + 30 * 86_400)),
+            cancel_at_period_end: false,
+            canceled_at: None,
+            provider_updated_at: Some(iso_timestamp(self.now)),
+            raw_status: Some("ACTIVE".to_owned()),
+        })
+    }
+}
+
+fn iso_timestamp(seconds: i64) -> IsoDateTime {
+    IsoDateTime::parse_rfc3339(&rfc3339(seconds)).expect("valid rfc3339 timestamp")
+}
+
+#[tokio::test]
+async fn scenario_20_pix_automatic_approved_reconciles_subscription_and_grants_entitlement() {
+    let _guard = PG_LOCK.lock().await;
+    let app = test_app();
+    ensure_ready(&app).await;
+    let account = AccountId::new();
+    let sub_id = "sub_wave1a_pix_automatic_approved";
+    let plan_key = "wave1a_pix_auto_plan";
+
+    let mut registry = BillingProviderRegistry::new();
+    registry.register(Arc::new(PixAutomaticProbeProvider {
+        account,
+        sub_id: sub_id.to_owned(),
+        plan_key: plan_key.to_owned(),
+        now: now_sec(),
+    }));
+    let config = (*app.resolve::<BillingConfig>().await).clone();
+    let service = BillingService::new(registry, Arc::new(test_cipher()), config);
+    let checker = PostgresEntitlementChecker::new();
+
+    app.scope(async || {
+        service
+            .upsert_plan(plan_input(plan_key, &["pro_analytics"], false))
+            .await
+            .expect("upsert pix automatic plan");
+
+        let body = serde_json::to_vec(&json!({
+            "event": "PIX_AUTOMATIC_APPROVED",
+            "id": "evt_wave1a_pix_automatic_approved",
+            "subscription": {
+                "id": sub_id,
+                "status": "ACTIVE"
+            }
+        }))
+        .expect("pix automatic approved event json");
+
+        let outcome = service
+            .ingest_and_reconcile_webhook(
+                BillingProviderId::Woovi,
+                BillingEnvironment::Sandbox,
+                &HeaderMap::new(),
+                &body,
+            )
+            .await
+            .expect("PIX_AUTOMATIC_APPROVED webhook must reconcile");
+        assert_eq!(outcome.event.event_type, "PIX_AUTOMATIC_APPROVED");
+        let event_id = outcome.event_id.expect("webhook event row id");
+
+        let admin = db::connection("admin").expect("admin connection");
+        #[derive(Debug, db::FromRow)]
+        struct WebhookStatusRow {
+            status: String,
+            account_id: Option<Uuid>,
+            error: Option<String>,
+        }
+        let event_row = db::query!(
+            admin,
+            "SELECT status, account_id, error FROM billing_webhook_events WHERE id = {event_id}"
+        )
+        .select_one_as::<WebhookStatusRow>()
+        .await
+        .expect("webhook status query")
+        .expect("webhook event row must exist");
+        assert_eq!(
+            event_row.status, "processed",
+            "PIX_AUTOMATIC_APPROVED must be processed, not ignored: {:?}",
+            event_row.error
+        );
+        assert_eq!(event_row.account_id, Some(account.as_uuid()));
+        assert!(event_row.error.is_none(), "{:?}", event_row.error);
+
+        let state = subscription_state(account, BillingProviderId::Woovi, sub_id)
+            .await
+            .expect("reconciled subscription row");
+        assert_eq!(state.status, "active");
+        assert_eq!(state.payment_method_kind, "pix_automatico");
+        assert!(
+            checker
+                .has_entitlement(account, "pro_analytics")
+                .await
+                .expect("entitlement check")
+        );
+        assert_eq!(
+            checker
+                .active_entitlements(account)
+                .await
+                .expect("active entitlements"),
+            vec!["pro_analytics".to_owned()]
+        );
+    })
+    .await;
 }

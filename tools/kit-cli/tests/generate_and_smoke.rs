@@ -170,6 +170,10 @@ fn smoke_2_full_saas_both_smtp_stripe_abacatepay() {
     );
     assert!(modules_reg.contains("SMTP_TLS"), "{modules_reg}");
     assert!(
+        modules_reg.contains("providers.add(AppSmtpConfigProvider::default());"),
+        "{modules_reg}"
+    );
+    assert!(
         modules_reg.contains("Some(\"none\") => kit_mail_smtp::SmtpTlsMode::None"),
         "{modules_reg}"
     );
@@ -191,15 +195,15 @@ fn smoke_2_full_saas_both_smtp_stripe_abacatepay() {
         "{modules_reg}"
     );
     let auth_pos = modules_reg.find("kit_auth::AuthServiceProvider").unwrap();
-    let billing_pos = modules_reg
-        .find("kit_billing::BillingServiceProvider")
-        .unwrap();
     let tenancy_pos = modules_reg
         .find("kit_tenancy::TenancyServiceProvider")
         .unwrap();
+    let billing_pos = modules_reg
+        .find("kit_billing::BillingServiceProvider")
+        .unwrap();
     assert!(
-        auth_pos < billing_pos && billing_pos < tenancy_pos,
-        "modules must be sorted alphabetically:\n{modules_reg}"
+        auth_pos < tenancy_pos && tenancy_pos < billing_pos,
+        "providers must be in dependency order:\n{modules_reg}"
     );
 
     let policies_reg =
@@ -320,15 +324,15 @@ fn smoke_3_customized_app_add_preserves_files_byte_identical() {
     let modules_reg =
         fs::read_to_string(app_dir.join(MODULES_REGISTERED_RS)).expect("read modules/registered");
     let auth_pos = modules_reg.find("kit_auth::AuthServiceProvider").unwrap();
-    let billing_pos = modules_reg
-        .find("kit_billing::BillingServiceProvider")
-        .unwrap();
     let tenancy_pos = modules_reg
         .find("kit_tenancy::TenancyServiceProvider")
         .unwrap();
+    let billing_pos = modules_reg
+        .find("kit_billing::BillingServiceProvider")
+        .unwrap();
     assert!(
-        auth_pos < billing_pos && billing_pos < tenancy_pos,
-        "modules must be sorted alphabetically:\n{modules_reg}"
+        auth_pos < tenancy_pos && tenancy_pos < billing_pos,
+        "providers must be in dependency order:\n{modules_reg}"
     );
 
     let policies_reg =
@@ -367,4 +371,277 @@ fn smoke_3_customized_app_add_preserves_files_byte_identical() {
     assert_eq!(status["managedFilesClean"], true);
 
     cargo_check_all_targets(&app_dir.join("Cargo.toml"), &target_dir, "custom-app");
+}
+
+fn stderr_json(output: &Output) -> Value {
+    assert!(
+        !output.status.success(),
+        "expected failure, stdout: {}",
+        String::from_utf8_lossy(&output.stdout)
+    );
+    serde_json::from_slice(&output.stderr).expect("stderr must be valid JSON")
+}
+
+#[test]
+fn smoke_4_full_phase2_all_modules_and_4_billing_providers() {
+    let root = workspace_root();
+    let target_dir = shared_target_dir(&root);
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let app_dir = tmp.path().join("full-phase2-app");
+
+    let out = run_cli(&[
+        "new",
+        app_dir.to_str().unwrap(),
+        "--name",
+        "Full Phase 2",
+        "--account-mode",
+        "both",
+        "--modules",
+        "admin,api,auth,billing,flags,mcp,notifications,oauth,privacy,storage,tenancy",
+        "--billing-providers",
+        "stripe,abacatepay,polar,woovi",
+        "--mail-driver",
+        "smtp",
+        "--kit-path",
+        root.to_str().unwrap(),
+        "--json",
+    ]);
+    let json = stdout_json(&out);
+    assert_eq!(json["ok"], true);
+    assert_eq!(
+        json["installedModules"],
+        serde_json::json!([
+            "admin",
+            "api",
+            "auth",
+            "billing",
+            "flags",
+            "mcp",
+            "notifications",
+            "oauth",
+            "privacy",
+            "storage",
+            "tenancy"
+        ])
+    );
+    assert_eq!(
+        json["billingProviders"],
+        serde_json::json!(["abacate_pay", "polar", "stripe", "woovi"])
+    );
+
+    let kit_cfg = fs::read_to_string(app_dir.join("src/config/kit.rs")).expect("read kit.rs");
+    assert!(kit_cfg.contains("BillingProviderId::AbacatePay"), "{kit_cfg}");
+    assert!(kit_cfg.contains("BillingProviderId::Polar"), "{kit_cfg}");
+    assert!(kit_cfg.contains("BillingProviderId::Stripe"), "{kit_cfg}");
+    assert!(kit_cfg.contains("BillingProviderId::Woovi"), "{kit_cfg}");
+    assert!(
+        kit_cfg.contains(
+            "pub const BILLING_PROVIDERS: &[BillingProviderId] = &[BillingProviderId::AbacatePay, BillingProviderId::Polar, BillingProviderId::Stripe, BillingProviderId::Woovi];"
+        ),
+        "{kit_cfg}"
+    );
+
+    let cargo = fs::read_to_string(app_dir.join("Cargo.toml")).expect("read Cargo.toml");
+    for crate_name in [
+        "kit-admin",
+        "kit-api",
+        "kit-auth",
+        "kit-billing",
+        "kit-billing-abacatepay",
+        "kit-billing-polar",
+        "kit-billing-stripe",
+        "kit-billing-woovi",
+        "kit-flags",
+        "kit-mail-smtp",
+        "kit-mcp",
+        "kit-notifications",
+        "kit-oauth",
+        "kit-privacy",
+        "kit-storage",
+        "kit-tenancy",
+    ] {
+        assert!(
+            cargo.contains(crate_name),
+            "Cargo.toml missing {crate_name}: {cargo}"
+        );
+    }
+
+    let modules_reg =
+        fs::read_to_string(app_dir.join(MODULES_REGISTERED_RS)).expect("read modules/registered");
+    for needle in [
+        "kit_auth::AuthServiceProvider::from_env()",
+        "kit_tenancy::TenancyServiceProvider::new(tenancy_config())",
+        "kit_billing::BillingServiceProvider",
+        "kit_billing_polar::PolarConfig::new",
+        "POLAR_ACCESS_TOKEN",
+        "POLAR_WEBHOOK_SECRET",
+        "POLAR_API_BASE_URL",
+        "POLAR_WEBHOOK_TOLERANCE_SECS",
+        "POLAR_ALLOW_LEGACY_UTF8_WEBHOOK_SECRET",
+        "kit_billing_woovi::WooviConfig::new",
+        "WOOVI_APP_ID",
+        "WOOVI_WEBHOOK_PUBLIC_KEYS_PEM",
+        "WOOVI_WEBHOOK_HMAC_SECRET",
+        "WOOVI_WEBHOOK_AUTH_HEADER",
+        "WOOVI_API_BASE_URL",
+        "WOOVI_PUBLIC_KEY_REFRESH_COOLDOWN_SECS",
+        "WOOVI_ENSURE_SAME_TAX_ID",
+        "kit_api::ApiServiceProvider",
+        "kit_mcp::McpServiceProvider",
+        "kit_storage::StorageServiceProvider::new()",
+        "kit_notifications::NotificationsServiceProvider",
+        "kit_privacy::PrivacyServiceProvider::new()",
+        "kit_oauth::OAuthServiceProvider",
+        "kit_flags::FlagsServiceProvider::new()",
+        "kit_admin::AdminServiceProvider::new()",
+        "kit_mail_smtp::KitMailSmtpServiceProvider",
+        "providers.add(AppSmtpConfigProvider::default());",
+        "kit_privacy::PostgresSoleOwnerGuard::new()",
+        "kit_mcp::http::register_mcp_routes_default",
+        "kit_api::PostgresRateLimiter::new",
+        "kit_api::PostgresAccountPrincipalResolver::new(\"web\")",
+        "kit_billing::PostgresEntitlementChecker::new()",
+        "kit_admin::ALL_ADMIN_PERMISSIONS",
+        "kit_admin::admin_navigation_for(actor, kit_admin::DEFAULT_ROUTE_PREFIX)",
+        "register_broadcast_channels",
+        "\"/broadcasting/auth\"",
+        "kit_flags::register_api_routes(route);",
+        "kit_admin::register_admin_routes(route);",
+        "kit_oauth::build_keyring_from_env",
+        "OAUTH_ALLOWED_REDIRECT_ORIGINS",
+        "MCP_ALLOWED_ORIGINS",
+        "MCP_MAX_BODY_BYTES",
+    ] {
+        assert!(
+            modules_reg.contains(needle),
+            "registered.rs missing `{needle}`:\n{modules_reg}"
+        );
+    }
+    assert!(
+        !modules_reg.contains("InMemoryRateLimiter"),
+        "generated app must use PostgresRateLimiter:\n{modules_reg}"
+    );
+
+    let status = stdout_json(&run_cli(&[
+        "status",
+        "--app",
+        app_dir.to_str().unwrap(),
+        "--json",
+    ]));
+    assert_eq!(status["managedFilesClean"], true);
+
+    cargo_check_all_targets(&app_dir.join("Cargo.toml"), &target_dir, "full-phase2-app");
+}
+
+#[test]
+fn smoke_5_incremental_add_phase2_modules() {
+    let root = workspace_root();
+    let target_dir = shared_target_dir(&root);
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let app_dir = tmp.path().join("incremental-phase2-app");
+    let app = app_dir.to_str().unwrap();
+
+    let json = stdout_json(&run_cli(&[
+        "new",
+        app,
+        "--name",
+        "Incremental Phase 2",
+        "--account-mode",
+        "both",
+        "--modules",
+        "auth,tenancy",
+        "--mail-driver",
+        "log",
+        "--kit-path",
+        root.to_str().unwrap(),
+        "--json",
+    ]));
+    assert_eq!(json["ok"], true);
+
+    // Dependency enforcement before the prerequisite modules exist.
+    let err = stderr_json(&run_cli(&[
+        "add", "mcp", "--app", app, "--json",
+    ]));
+    assert_eq!(err["error"]["code"], "MissingDependencies");
+    assert_eq!(err["error"]["missing"], serde_json::json!(["api"]));
+    let err = stderr_json(&run_cli(&[
+        "add", "privacy", "--app", app, "--json",
+    ]));
+    assert_eq!(err["error"]["code"], "MissingDependencies");
+    assert_eq!(err["error"]["missing"], serde_json::json!(["storage"]));
+    let err = stderr_json(&run_cli(&[
+        "add", "admin", "--app", app, "--json",
+    ]));
+    assert_eq!(err["error"]["code"], "MissingDependencies");
+    assert_eq!(err["error"]["missing"], serde_json::json!(["flags"]));
+
+    let billing = stdout_json(&run_cli(&[
+        "add",
+        "billing",
+        "--app",
+        app,
+        "--billing-providers",
+        "polar,woovi",
+        "--json",
+    ]));
+    assert_eq!(billing["ok"], true);
+    let billing_cargo = fs::read_to_string(app_dir.join("Cargo.toml")).unwrap();
+    assert!(billing_cargo.contains("kit-billing-polar"), "{billing_cargo}");
+    assert!(billing_cargo.contains("kit-billing-woovi"), "{billing_cargo}");
+    assert!(!billing_cargo.contains("kit-billing-stripe"), "{billing_cargo}");
+    assert!(!billing_cargo.contains("kit-billing-abacatepay"), "{billing_cargo}");
+
+    for module in [
+        "storage",
+        "privacy",
+        "notifications",
+        "oauth",
+        "api",
+        "mcp",
+        "flags",
+    ] {
+        let plan = stdout_json(&run_cli(&["add", module, "--app", app, "--json"]));
+        assert_eq!(plan["ok"], true, "adding {module}: {plan}");
+    }
+    // `admin` backfills only its own DTOs, so it is conflict-free after `flags`.
+    let admin = stdout_json(&run_cli(&["add", "admin", "--app", app, "--json"]));
+    assert_eq!(admin["ok"], true, "adding admin: {admin}");
+    let admin_files: Vec<&str> = admin["filesToCreate"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|value| value.as_str().unwrap())
+        .collect();
+    assert!(admin_files.contains(&"resources/js/types/generated/admin.ts"));
+    assert!(admin_files.contains(&"resources/js/types/generated/AdminAccountDto.ts"));
+    assert!(!admin_files.contains(&"resources/js/types/generated/FeatureFlagDto.ts"));
+
+    let status = stdout_json(&run_cli(&["status", "--app", app, "--json"]));
+    assert_eq!(status["managedFilesClean"], true);
+    assert_eq!(
+        status["installedModules"],
+        serde_json::json!([
+            "admin",
+            "api",
+            "auth",
+            "billing",
+            "flags",
+            "mcp",
+            "notifications",
+            "oauth",
+            "privacy",
+            "storage",
+            "tenancy"
+        ])
+    );
+
+    let modules_reg =
+        fs::read_to_string(app_dir.join(MODULES_REGISTERED_RS)).expect("read modules/registered");
+    assert!(modules_reg.contains("kit_admin::AdminServiceProvider::new()"));
+    assert!(modules_reg.contains("kit_admin::admin_navigation_for"));
+    assert!(modules_reg.contains("kit_billing_polar::PolarConfig::new"));
+    assert!(modules_reg.contains("kit_billing_woovi::WooviConfig::new"));
+    assert!(!modules_reg.contains("Provisioning"));
+
+    cargo_check_all_targets(&app_dir.join("Cargo.toml"), &target_dir, "incremental-phase2-app");
 }

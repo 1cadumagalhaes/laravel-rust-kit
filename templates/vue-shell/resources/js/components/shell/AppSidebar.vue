@@ -2,18 +2,26 @@
 import { computed, defineComponent, h, ref, watch, type Component, type PropType } from 'vue';
 import { Link } from '@inertiajs/vue3';
 import {
+  Bell,
   Building2,
   CreditCard,
+  Flag,
+  FolderKanban,
+  Gauge,
   Globe,
+  HardDrive,
   Home,
   KeyRound,
   LayoutDashboard,
   LayoutGrid,
+  Link as LinkIcon,
+  ListChecks,
   Mail,
   Menu,
   Moon,
   Palette,
   Receipt,
+  ScrollText,
   Settings,
   ShieldCheck,
   Sun,
@@ -58,13 +66,27 @@ const ICONS: Record<string, Component> = {
   key: KeyRound,
   'key-round': KeyRound,
   globe: Globe,
+  bell: Bell,
+  'hard-drive': HardDrive,
+  link: LinkIcon,
+  'folder-kanban': FolderKanban,
+  gauge: Gauge,
+  flag: Flag,
+  'scroll-text': ScrollText,
+  'list-checks': ListChecks,
 };
 
 const KNOWN_LABELS_BY_PATH: Readonly<Record<string, string>> = {
   '/dashboard': 'nav.dashboard',
+  '/projects': 'nav.projects',
+  '/notifications': 'nav.notifications',
+  '/storage': 'nav.storage',
   '/settings/profile': 'nav.profile',
   '/settings/security': 'nav.security',
   '/settings/appearance': 'nav.appearance',
+  '/settings/privacy': 'nav.privacy',
+  '/settings/connections': 'nav.connections',
+  '/settings/api-keys': 'nav.apiKeys',
   '/organizations/settings': 'nav.workspaceSettings',
   '/settings/account': 'nav.workspaceSettings',
   '/organizations/members': 'nav.members',
@@ -74,12 +96,27 @@ const KNOWN_LABELS_BY_PATH: Readonly<Record<string, string>> = {
   '/billing/plans': 'nav.plans',
   '/billing/subscription': 'nav.subscription',
   '/billing/payments': 'nav.payments',
+  '/admin': 'nav.admin.overview',
+  '/admin/users': 'nav.admin.users',
+  '/admin/accounts': 'nav.admin.accounts',
+  '/admin/billing': 'nav.admin.billing',
+  '/admin/flags': 'nav.admin.flags',
+  '/admin/audit': 'nav.admin.audit',
+  '/admin/jobs': 'nav.admin.jobs',
 };
 
 const PERSONAL_SETTINGS_PATHS: readonly string[] = [
   '/settings/profile',
   '/settings/security',
   '/settings/appearance',
+  '/settings/privacy',
+  '/settings/connections',
+  '/settings/api-keys',
+];
+const EXTRA_SETTINGS_PATHS: readonly string[] = [
+  '/settings/privacy',
+  '/settings/connections',
+  '/settings/api-keys',
 ];
 const WORKSPACE_SETTINGS_PATHS: readonly string[] = ['/organizations/settings', '/settings/account'];
 const MEMBERS_PATHS: readonly string[] = ['/organizations/members', '/settings/members'];
@@ -106,7 +143,15 @@ const props = withDefaults(
 
 const FALLBACK_ICON: Component = LayoutGrid;
 
-const { page, shell, user, activeAccount, showAccountSwitcher, sortedNavigation } = useShell();
+const {
+  page,
+  shell,
+  user,
+  activeAccount,
+  showAccountSwitcher,
+  sortedNavigation,
+  adminNavigation,
+} = useShell();
 const { t } = useI18n();
 const { resolvedTheme, toggleTheme } = useTheme();
 
@@ -149,6 +194,19 @@ const hasStandaloneInvitations = computed(() =>
   }),
 );
 
+const adminRootPath = computed<string>(() => {
+  if (adminNavigation.value.length === 0) {
+    return '/admin';
+  }
+  const sorted = [...adminNavigation.value].sort((left, right) => {
+    const leftPath = normalizePath(left.href);
+    const rightPath = normalizePath(right.href);
+    return leftPath.length - rightPath.length || left.order - right.order;
+  });
+  const root = sorted[0];
+  return root ? normalizePath(root.href) : '/admin';
+});
+
 function isActive(href: string): boolean {
   const current = normalizePath(page.url ?? '/');
   const target = normalizePath(href);
@@ -163,6 +221,9 @@ function isActive(href: string): boolean {
       return true;
     }
     return !hasStandaloneInvitations.value && pathMatches(current, '/organizations/invitations');
+  }
+  if (target === adminRootPath.value) {
+    return current === adminRootPath.value;
   }
   return pathMatches(current, target);
 }
@@ -255,8 +316,30 @@ const settingsNav = computed<NavLinkItem[]>(() => {
     label: t('nav.appearance'),
     icon: Palette,
   });
+  for (const extraPath of EXTRA_SETTINGS_PATHS) {
+    const match = sortedNavigation.value.find(
+      (item) => normalizePath(item.href) === extraPath,
+    );
+    if (match) {
+      items.push({
+        id: `settings-${match.id}`,
+        href: match.href,
+        label: resolveItemLabel(match),
+        icon: resolveIcon(match.icon),
+      });
+    }
+  }
   return items;
 });
+
+const adminNavItems = computed<NavLinkItem[]>(() =>
+  adminNavigation.value.map((item) => ({
+    id: `admin-${item.id}`,
+    href: item.href,
+    label: resolveItemLabel(item),
+    icon: resolveIcon(item.icon),
+  })),
+);
 
 const navSections = computed<NavSection[]>(() => {
   const sections: NavSection[] = [{ id: 'primary', items: primaryNav.value }];
@@ -384,6 +467,7 @@ const surfaces = computed<
       class="inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center rounded-lg text-sidebar-foreground transition-colors hover:bg-sidebar-accent/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
       :aria-expanded="mobileOpen"
       aria-controls="app-sidebar"
+      aria-haspopup="dialog"
       :aria-label="t('app.toggleNavigation')"
       @click="mobileOpen = true"
     >
@@ -433,47 +517,89 @@ const surfaces = computed<
         <AccountSwitcher />
       </div>
 
-      <nav
-        class="min-h-0 flex-1 overflow-y-auto px-3 py-3"
-        :aria-label="t('app.primaryNavigation')"
-      >
-        <div class="grid gap-5">
-          <div v-for="section in navSections" :key="section.id" class="grid gap-1">
-            <p
-              v-if="section.label"
-              class="px-2.5 pb-1 text-xs font-medium text-muted-foreground"
-            >
-              {{ section.label }}
-            </p>
-            <ul class="grid gap-0.5">
-              <li v-for="item in section.items" :key="item.id">
-                <Link
-                  :href="item.href"
-                  :aria-current="isActive(item.href) ? 'page' : undefined"
-                  :class="navLinkClass(isActive(item.href))"
-                >
-                  <span
-                    v-if="isActive(item.href)"
-                    class="absolute inset-y-2.5 start-0.5 w-[2.5px] rounded-full bg-primary"
-                    aria-hidden="true"
-                  />
-                  <component
-                    :is="item.icon"
-                    :class="
-                      cn(
-                        'size-4 shrink-0',
-                        isActive(item.href) ? 'text-primary' : 'text-muted-foreground',
-                      )
-                    "
-                    aria-hidden="true"
-                  />
-                  <span class="truncate">{{ item.label }}</span>
-                </Link>
-              </li>
-            </ul>
+      <div class="min-h-0 flex-1 overflow-y-auto px-3 py-3">
+        <nav :aria-label="t('app.primaryNavigation')">
+          <div class="grid gap-5">
+            <div v-for="section in navSections" :key="section.id" class="grid gap-1">
+              <p
+                v-if="section.label"
+                class="px-2.5 pb-1 text-xs font-medium text-muted-foreground"
+              >
+                {{ section.label }}
+              </p>
+              <ul class="grid gap-0.5">
+                <li v-for="item in section.items" :key="item.id">
+                  <Link
+                    :href="item.href"
+                    :aria-current="isActive(item.href) ? 'page' : undefined"
+                    :class="navLinkClass(isActive(item.href))"
+                  >
+                    <span
+                      v-if="isActive(item.href)"
+                      class="absolute inset-y-2.5 start-0.5 w-[2.5px] rounded-full bg-primary"
+                      aria-hidden="true"
+                    />
+                    <component
+                      :is="item.icon"
+                      :class="
+                        cn(
+                          'size-4 shrink-0',
+                          isActive(item.href) ? 'text-primary' : 'text-muted-foreground',
+                        )
+                      "
+                      aria-hidden="true"
+                    />
+                    <span class="truncate">{{ item.label }}</span>
+                  </Link>
+                </li>
+              </ul>
+            </div>
           </div>
-        </div>
-      </nav>
+        </nav>
+
+        <nav
+          v-if="adminNavItems.length > 0"
+          class="mt-5 grid gap-1 border-t border-sidebar-border/80 pt-4"
+          :aria-label="t('nav.platformAdmin')"
+          data-testid="platform-admin-nav"
+        >
+          <p class="flex items-center gap-1.5 px-2.5 pb-1 text-xs font-medium text-muted-foreground">
+            <span
+              class="inline-flex size-4 shrink-0 items-center justify-center rounded bg-muted text-muted-foreground"
+              aria-hidden="true"
+            >
+              <ShieldCheck class="size-3" />
+            </span>
+            <span class="truncate">{{ t('nav.platformAdmin') }}</span>
+          </p>
+          <ul class="grid gap-0.5">
+            <li v-for="item in adminNavItems" :key="item.id">
+              <Link
+                :href="item.href"
+                :aria-current="isActive(item.href) ? 'page' : undefined"
+                :class="navLinkClass(isActive(item.href))"
+              >
+                <span
+                  v-if="isActive(item.href)"
+                  class="absolute inset-y-2.5 start-0.5 w-[2.5px] rounded-full bg-primary"
+                  aria-hidden="true"
+                />
+                <component
+                  :is="item.icon"
+                  :class="
+                    cn(
+                      'size-4 shrink-0',
+                      isActive(item.href) ? 'text-primary' : 'text-muted-foreground',
+                    )
+                  "
+                  aria-hidden="true"
+                />
+                <span class="truncate">{{ item.label }}</span>
+              </Link>
+            </li>
+          </ul>
+        </nav>
+      </div>
 
       <div v-if="user" class="border-t border-sidebar-border/80 p-2.5">
         <UserMenu />

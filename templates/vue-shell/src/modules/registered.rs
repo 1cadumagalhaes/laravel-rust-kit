@@ -37,6 +37,12 @@ pub async fn list_actor_accounts(
     Vec::new()
 }
 
+pub fn admin_navigation(
+    _actor: &kit_core::ActorContext,
+) -> Vec<kit_core::NavItemDto> {
+    Vec::new()
+}
+
 pub fn register_web_routes(
     _route: &mut laravel::routing::Router,
 ) {

@@ -5,6 +5,7 @@
 //! providers belong in this file or next to it.
 
 pub mod product;
+pub mod projects;
 pub mod registered;
 
 use laravel::foundation::{Providers, ServiceProvider};

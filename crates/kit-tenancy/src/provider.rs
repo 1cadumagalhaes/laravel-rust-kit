@@ -218,10 +218,15 @@ fn validate_provider_base_url(base_url: &str, is_production: bool) -> Result<(),
     }
     if is_production {
         let lower = base_url.to_ascii_lowercase();
-        if lower == "http://localhost"
-            || lower.starts_with("http://localhost:")
-            || lower.starts_with("http://localhost/")
-        {
+        let authority = lower
+            .strip_prefix("https://")
+            .or_else(|| lower.strip_prefix("http://"))
+            .map(|rest| {
+                rest.split(['/', '\\'])
+                    .next()
+                    .unwrap_or_default()
+            });
+        if authority.is_some_and(is_loopback_authority) {
             return Err(
                 "APP_URL must be configured to a non-localhost URL when APP_ENV=production"
                     .to_owned(),
@@ -229,6 +234,57 @@ fn validate_provider_base_url(base_url: &str, is_production: bool) -> Result<(),
         }
     }
     Ok(())
+}
+
+fn is_loopback_authority(authority: &str) -> bool {
+    let host_port = authority
+        .rsplit_once('@')
+        .map_or(authority, |(_, host)| host);
+    let bracketed_host = host_port.starts_with('[');
+    let host = if bracketed_host {
+        host_port
+            .find(']')
+            .map_or(host_port, |end| &host_port[..=end])
+    } else {
+        host_port
+            .split_once(':')
+            .map_or(host_port, |(host, _)| host)
+    };
+    let host = host.trim_end_matches('.');
+    if host == "localhost" || host.ends_with(".localhost") {
+        return true;
+    }
+    if bracketed_host {
+        let inner = host
+            .strip_prefix('[')
+            .and_then(|rest| rest.strip_suffix(']'))
+            .unwrap_or(host);
+        return inner
+            .parse::<std::net::IpAddr>()
+            .is_ok_and(is_loopback_or_unspecified);
+    }
+    if let Ok(ip) = host.parse::<std::net::IpAddr>() {
+        return is_loopback_or_unspecified(ip);
+    }
+    let octets: Vec<&str> = host.split('.').collect();
+    (2..=4).contains(&octets.len())
+        && octets[0] == "127"
+        && octets
+            .iter()
+            .all(|octet| !octet.is_empty() && octet.bytes().all(|byte| byte.is_ascii_digit()))
+}
+
+fn is_loopback_or_unspecified(ip: std::net::IpAddr) -> bool {
+    match ip {
+        std::net::IpAddr::V4(v4) => v4.is_loopback() || v4.is_unspecified(),
+        std::net::IpAddr::V6(v6) => {
+            v6.is_loopback()
+                || v6.is_unspecified()
+                || v6
+                    .to_ipv4_mapped()
+                    .is_some_and(|v4| v4.is_loopback() || v4.is_unspecified())
+        }
+    }
 }
 
 #[cfg(test)]
@@ -250,6 +306,58 @@ mod tests {
     impl ServiceProvider for OtherModuleProvider {
         fn providers(&self, providers: &mut Providers) {
             providers.add(KitCoreServiceProvider);
+        }
+    }
+
+    #[test]
+    fn validate_provider_base_url_rejects_loopback_hosts_in_production() {
+        for base_url in [
+            "http://localhost",
+            "https://localhost",
+            "https://localhost:8443/app",
+            "http://127.0.0.1",
+            "https://127.0.0.1:8080/invitations",
+            "http://[::1]",
+            "https://[::1]:8443/app",
+            "https://sub.localhost",
+            "https://127.0.0.2",
+            "https://localhost.",
+            "https://user@localhost/app",
+            "https://localhost\\path",
+            "https://[0:0:0:0:0:0:0:1]",
+            "https://[0::1]",
+            "https://[::ffff:127.0.0.1]",
+            "https://0.0.0.0",
+            "https://127.1",
+        ] {
+            let error = validate_provider_base_url(base_url, true)
+                .expect_err("loopback URL must be rejected in production");
+            assert!(
+                error.contains("non-localhost"),
+                "unexpected error for {base_url}: {error}"
+            );
+        }
+
+        for base_url in [
+            "https://app.example.com",
+            "https://localhost.example.com",
+            "https://127.example.com",
+            "https://127.0.0.1.example.com",
+            "https://128.0.0.1",
+            "/invitations",
+        ] {
+            validate_provider_base_url(base_url, true)
+                .unwrap_or_else(|error| panic!("{base_url} must be allowed: {error}"));
+        }
+
+        for base_url in [
+            "http://localhost",
+            "http://127.0.0.1",
+            "http://[::1]:8443/app",
+        ] {
+            validate_provider_base_url(base_url, false).unwrap_or_else(|error| {
+                panic!("{base_url} must be allowed outside production: {error}")
+            });
         }
     }
 

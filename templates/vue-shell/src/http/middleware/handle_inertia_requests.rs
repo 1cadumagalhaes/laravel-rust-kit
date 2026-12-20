@@ -62,6 +62,7 @@ impl inertia::Middleware for HandleInertiaRequests {
             active_account,
             accounts,
             navigation,
+            admin_navigation: crate::modules::registered::admin_navigation(&actor),
             flash,
             locale: LocaleDto {
                 locale: actor.locale.locale.clone(),

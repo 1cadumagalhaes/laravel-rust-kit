@@ -1608,6 +1608,48 @@ async fn http_routes_enforce_rbac_and_inertia_redirects() {
 }
 
 #[tokio::test]
+async fn http_routes_reject_tenant_context_without_matching_active_account() {
+    let app = http_app(false);
+    ensure_ready(&app).await;
+    let account = AccountId::new();
+    let user = UserId::new();
+    app.scope(async || {
+        reset_rows().await.expect("reset rows");
+        seed_tenant(account, user, "active-account-guard", "owner")
+            .await
+            .expect("seed tenant");
+    })
+    .await;
+
+    let user_str = user.to_string();
+    let account_str = account.to_string();
+
+    // TenantContext without an actor active account fails closed with 403.
+    app.get("/notifications/unread-count")
+        .header("x-test-user-id", &user_str)
+        .header("x-test-permissions", PERMISSION_READ)
+        .header("x-test-tenant-account-id", &account_str)
+        .await
+        .assert_forbidden();
+    app.post("/notifications/read-all")
+        .json(json!({}))
+        .header("x-test-user-id", &user_str)
+        .header("x-test-permissions", PERMISSION_READ)
+        .header("x-test-tenant-account-id", &account_str)
+        .await
+        .assert_forbidden();
+
+    // Matching active account and tenant context still succeeds.
+    app.get("/notifications/unread-count")
+        .header("x-test-user-id", &user_str)
+        .header("x-test-permissions", PERMISSION_READ)
+        .header("x-test-account-id", &account_str)
+        .header("x-test-tenant-account-id", &account_str)
+        .await
+        .assert_ok();
+}
+
+#[tokio::test]
 async fn privacy_hook_exports_anonymizes_and_deletes() {
     let app = plain_app();
     ensure_ready(&app).await;

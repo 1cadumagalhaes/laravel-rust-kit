@@ -22,9 +22,17 @@ import AppLayout from '@/layouts/AppLayout.vue';
 import { useI18n } from '@/composables/useI18n';
 import type {
   BillingOverviewPageProps,
+  BillingProviderId,
   PaymentKindDto,
   PaymentStatusDto,
 } from '@/types/billing';
+
+const PROVIDER_LABELS: Record<BillingProviderId, string> = {
+  stripe: 'Stripe',
+  polar: 'Polar.sh',
+  abacate_pay: 'AbacatePay',
+  woovi: 'Woovi',
+};
 
 type BadgeVariant = 'default' | 'secondary' | 'destructive' | 'outline' | 'success' | 'warning' | 'info';
 
@@ -57,6 +65,10 @@ const { t, formatDate, formatMoney } = useI18n();
 
 function statusLabel(status: PaymentStatusDto): string {
   return STATUS_APPEARANCE[status].label;
+}
+
+function providerLabel(id: BillingProviderId): string {
+  return PROVIDER_LABELS[id] ?? id;
 }
 </script>
 
@@ -96,6 +108,7 @@ function statusLabel(status: PaymentStatusDto): string {
             <thead>
               <tr>
                 <th scope="col">Payment</th>
+                <th scope="col">{{ t('billing.payments.provider') }}</th>
                 <th scope="col">Kind</th>
                 <th scope="col">Status</th>
                 <th scope="col"><span class="block text-end">Amount</span></th>
@@ -108,6 +121,9 @@ function statusLabel(status: PaymentStatusDto): string {
               <tr v-for="payment in props.payments" :key="payment.id">
                 <td class="font-mono text-xs tabular-nums sm:text-sm">
                   {{ payment.providerPaymentId }}
+                </td>
+                <td class="whitespace-nowrap">
+                  <span class="font-medium">{{ providerLabel(payment.provider) }}</span>
                 </td>
                 <td>{{ KIND_LABELS[payment.kind] }}</td>
                 <td>

@@ -125,6 +125,8 @@ pub fn register_web_routes(route: &mut Router) {
 pub fn register_webhook_routes(route: &mut Router) {
     route.post("/webhooks/billing/stripe", webhook_stripe);
     route.post("/webhooks/billing/abacate-pay", webhook_abacate_pay);
+    route.post("/webhooks/billing/polar", webhook_polar);
+    route.post("/webhooks/billing/woovi", webhook_woovi);
 }
 
 // ---------------------------------------------------------------------------
@@ -316,6 +318,22 @@ async fn webhook_abacate_pay(
     request: Request,
 ) -> Response {
     handle_webhook(&service, &config, &request, BillingProviderId::AbacatePay).await
+}
+
+async fn webhook_polar(
+    service: Inject<BillingService>,
+    config: Inject<BillingConfig>,
+    request: Request,
+) -> Response {
+    handle_webhook(&service, &config, &request, BillingProviderId::Polar).await
+}
+
+async fn webhook_woovi(
+    service: Inject<BillingService>,
+    config: Inject<BillingConfig>,
+    request: Request,
+) -> Response {
+    handle_webhook(&service, &config, &request, BillingProviderId::Woovi).await
 }
 
 async fn handle_webhook(
@@ -777,9 +795,166 @@ fn decode_key_32(encoded: &str, label: &'static str) -> Result<[u8; 32], CryptoE
 
 #[cfg(test)]
 mod tests {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    use async_trait::async_trait;
+    use kit_core::billing::{
+        BillingProvider, BillingWebhookEvent, CanonicalPayment, CanonicalSubscription,
+        CheckoutSession, ProviderCapabilities, TaxIdPolicy,
+    };
     use kit_core::tenancy::AccountId;
+    use laravel::Application;
+    use laravel::testing::MakesHttpRequests;
 
     use super::*;
+    use crate::provider::BillingServiceProvider;
+    use crate::registry::BillingProviderRegistry;
+
+    struct DispatchProbeProvider {
+        id: BillingProviderId,
+        environment: BillingEnvironment,
+        error: WebhookError,
+        calls: Arc<AtomicUsize>,
+    }
+
+    #[async_trait]
+    impl BillingProvider for DispatchProbeProvider {
+        fn id(&self) -> BillingProviderId {
+            self.id
+        }
+
+        fn environment(&self) -> BillingEnvironment {
+            self.environment
+        }
+
+        fn capabilities(&self) -> ProviderCapabilities {
+            ProviderCapabilities {
+                one_time_checkout: false,
+                hosted_checkout: false,
+                embedded_or_qr_checkout: false,
+                recurring_card: false,
+                pix_one_time: false,
+                pix_automatico: false,
+                pix_manual_rebilling: false,
+                free_trials: false,
+                coupons: false,
+                seat_quantity_pricing: false,
+                metered_usage_billing: false,
+                prepaid_credits: false,
+                customer_portal: false,
+                partial_refunds: false,
+                refunds_subscription_charges: false,
+                cancel_at_period_end: false,
+                mid_cycle_plan_change: false,
+                is_merchant_of_record: false,
+                pix_tax_id_policy: TaxIdPolicy::Optional,
+                webhook_has_timestamp: false,
+            }
+        }
+
+        async fn create_checkout(
+            &self,
+            _req: CreateCheckoutRequest,
+        ) -> Result<CheckoutSession, BillingError> {
+            Err(BillingError::UnsupportedCapability("probe"))
+        }
+
+        async fn cancel_subscription(
+            &self,
+            _req: CancelSubscriptionRequest,
+        ) -> Result<CanonicalSubscription, BillingError> {
+            Err(BillingError::UnsupportedCapability("probe"))
+        }
+
+        async fn verify_webhook(
+            &self,
+            _headers: &http::HeaderMap,
+            _raw_body: &[u8],
+        ) -> Result<BillingWebhookEvent, WebhookError> {
+            self.calls.fetch_add(1, Ordering::SeqCst);
+            Err(self.error.clone())
+        }
+
+        async fn reconcile_payment(
+            &self,
+            _provider_payment_id: &str,
+        ) -> Result<CanonicalPayment, BillingError> {
+            Err(BillingError::UnsupportedCapability("probe"))
+        }
+
+        async fn reconcile_subscription(
+            &self,
+            _provider_subscription_id: &str,
+        ) -> Result<CanonicalSubscription, BillingError> {
+            Err(BillingError::UnsupportedCapability("probe"))
+        }
+    }
+
+    fn probe_app(polar_calls: Arc<AtomicUsize>, woovi_calls: Arc<AtomicUsize>) -> Application {
+        let mut registry = BillingProviderRegistry::new();
+        registry.register(Arc::new(DispatchProbeProvider {
+            id: BillingProviderId::Polar,
+            environment: BillingEnvironment::Sandbox,
+            error: WebhookError::ExpiredTimestamp,
+            calls: polar_calls,
+        }));
+        registry.register(Arc::new(DispatchProbeProvider {
+            id: BillingProviderId::Woovi,
+            environment: BillingEnvironment::Sandbox,
+            error: WebhookError::MalformedPayload("woovi probe".to_owned()),
+            calls: woovi_calls,
+        }));
+        let cipher =
+            Arc::new(BillingPiiCipher::new("k1", [0x11; 32], [0x22; 32]).expect("probe cipher"));
+        let service = BillingService::new(registry, cipher, BillingConfig::default());
+
+        Application::configure()
+            .replace_env(Env::default())
+            .with_providers(|providers| {
+                providers.add(BillingServiceProvider);
+            })
+            .with_services(move |services| {
+                services.instance(service);
+            })
+            .with_routing(|routing, _| {
+                routing.routes(register_webhook_routes);
+            })
+            .create()
+    }
+
+    #[tokio::test]
+    async fn webhook_routes_dispatch_polar_and_woovi_providers() {
+        let polar_calls = Arc::new(AtomicUsize::new(0));
+        let woovi_calls = Arc::new(AtomicUsize::new(0));
+        let app = probe_app(Arc::clone(&polar_calls), Arc::clone(&woovi_calls));
+
+        let polar_response = app
+            .post("/webhooks/billing/polar")
+            .header("content-type", "application/json")
+            .body(r#"{"probe":"polar"}"#)
+            .await;
+        assert_eq!(
+            polar_response.status().as_u16(),
+            401,
+            "Polar route must dispatch to the Polar provider"
+        );
+        assert_eq!(polar_calls.load(Ordering::SeqCst), 1);
+        assert_eq!(woovi_calls.load(Ordering::SeqCst), 0);
+
+        let woovi_response = app
+            .post("/webhooks/billing/woovi")
+            .header("content-type", "application/json")
+            .body(r#"{"probe":"woovi"}"#)
+            .await;
+        assert_eq!(
+            woovi_response.status().as_u16(),
+            400,
+            "Woovi route must dispatch to the Woovi provider"
+        );
+        assert_eq!(polar_calls.load(Ordering::SeqCst), 1);
+        assert_eq!(woovi_calls.load(Ordering::SeqCst), 1);
+    }
 
     fn env_from_pairs(pairs: &[(&str, &str)]) -> Env {
         Env::from_iter(pairs.iter().copied())

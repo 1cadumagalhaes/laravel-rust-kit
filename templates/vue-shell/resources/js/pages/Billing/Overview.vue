@@ -12,8 +12,10 @@ import {
   MinusCircle,
   QrCode,
   ReceiptText,
+  RefreshCw,
   Repeat,
   ShieldCheck,
+  Undo2,
 } from 'lucide-vue-next';
 import Alert from '@/components/ui/Alert.vue';
 import AlertDescription from '@/components/ui/AlertDescription.vue';
@@ -27,6 +29,7 @@ import AppLayout from '@/layouts/AppLayout.vue';
 import { useI18n } from '@/composables/useI18n';
 import type {
   BillingOverviewPageProps,
+  BillingProviderId,
   ProviderCapabilities,
   SubscriptionDto,
   TaxIdPolicy,
@@ -38,24 +41,35 @@ interface CapabilityFlag {
     | 'recurringCard'
     | 'pixOneTime'
     | 'pixAutomatico'
+    | 'pixManualRebilling'
     | 'freeTrials'
     | 'customerPortal'
+    | 'partialRefunds'
     | 'cancelAtPeriodEnd'
     | 'isMerchantOfRecord'
   >;
-  label: string;
+  labelKey: string;
   icon: Component;
 }
 
 const CAPABILITY_FLAGS: CapabilityFlag[] = [
-  { flag: 'recurringCard', label: 'Recurring card', icon: Repeat },
-  { flag: 'pixOneTime', label: 'One-time Pix', icon: QrCode },
-  { flag: 'pixAutomatico', label: 'Pix Automático', icon: CreditCard },
-  { flag: 'freeTrials', label: 'Free trials', icon: Gift },
-  { flag: 'customerPortal', label: 'Customer portal', icon: ExternalLink },
-  { flag: 'cancelAtPeriodEnd', label: 'Cancel at period end', icon: CalendarClock },
-  { flag: 'isMerchantOfRecord', label: 'Merchant of record', icon: Building2 },
+  { flag: 'recurringCard', labelKey: 'billing.capability.recurringCard', icon: Repeat },
+  { flag: 'pixOneTime', labelKey: 'billing.capability.pixOneTime', icon: QrCode },
+  { flag: 'pixAutomatico', labelKey: 'billing.capability.pixAutomatico', icon: CreditCard },
+  { flag: 'pixManualRebilling', labelKey: 'billing.capability.pixManualRebilling', icon: RefreshCw },
+  { flag: 'freeTrials', labelKey: 'billing.capability.freeTrials', icon: Gift },
+  { flag: 'customerPortal', labelKey: 'billing.capability.customerPortal', icon: ExternalLink },
+  { flag: 'partialRefunds', labelKey: 'billing.capability.partialRefunds', icon: Undo2 },
+  { flag: 'cancelAtPeriodEnd', labelKey: 'billing.capability.cancelAtPeriodEnd', icon: CalendarClock },
+  { flag: 'isMerchantOfRecord', labelKey: 'billing.capability.isMerchantOfRecord', icon: Building2 },
 ];
+
+const PROVIDER_LABELS: Record<BillingProviderId, string> = {
+  stripe: 'Stripe',
+  polar: 'Polar.sh',
+  abacate_pay: 'AbacatePay',
+  woovi: 'Woovi',
+};
 
 const TAX_ID_POLICY_LABELS: Record<TaxIdPolicy, string> = {
   required: 'Tax ID required',
@@ -74,12 +88,8 @@ const ACTIVE_SUBSCRIPTION_STATUSES = new Set([
 const props = defineProps<BillingOverviewPageProps>();
 const { t, formatMoney } = useI18n();
 
-function providerLabel(id: string): string {
-  return id
-    .split('_')
-    .filter((part) => part.length > 0)
-    .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
-    .join(' ');
+function providerLabel(id: BillingProviderId): string {
+  return PROVIDER_LABELS[id] ?? id;
 }
 
 const activePlansCount = computed(() => props.plans.filter((plan) => plan.active).length);
@@ -205,11 +215,21 @@ const primarySubscription = computed<SubscriptionDto | null>(() => {
             <div class="flex flex-wrap items-center gap-2">
               <h3 class="font-semibold text-foreground">{{ providerLabel(entry.provider) }}</h3>
               <Badge variant="secondary">{{ entry.environment }}</Badge>
+              <Badge v-if="entry.capabilities.isMerchantOfRecord" variant="info">
+                <Building2 class="size-3.5 shrink-0" aria-hidden="true" />
+                {{ t('billing.provider.merchantOfRecord') }}
+              </Badge>
               <Badge variant="outline">
                 <ShieldCheck class="size-3.5 shrink-0" aria-hidden="true" />
                 {{ TAX_ID_POLICY_LABELS[entry.pixTaxIdPolicy] }}
               </Badge>
             </div>
+            <p
+              v-if="entry.provider === 'polar' && entry.capabilities.isMerchantOfRecord"
+              class="text-xs text-muted-foreground"
+            >
+              {{ t('billing.provider.polarBrazilNote') }}
+            </p>
             <ul class="flex flex-wrap gap-2">
               <li v-for="flag in CAPABILITY_FLAGS" :key="flag.flag">
                 <Badge :variant="entry.capabilities[flag.flag] ? 'success' : 'outline'">
@@ -219,7 +239,7 @@ const primarySubscription = computed<SubscriptionDto | null>(() => {
                     aria-hidden="true"
                   />
                   <component :is="flag.icon" class="size-3.5 shrink-0" aria-hidden="true" />
-                  <span>{{ entry.capabilities[flag.flag] ? '' : 'No ' }}{{ flag.label }}</span>
+                  <span>{{ entry.capabilities[flag.flag] ? '' : `${t('billing.capability.noPrefix')} ` }}{{ t(flag.labelKey) }}</span>
                 </Badge>
               </li>
             </ul>

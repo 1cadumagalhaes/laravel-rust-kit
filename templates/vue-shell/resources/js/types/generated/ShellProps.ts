@@ -35,6 +35,10 @@ accounts: Array<ActiveAccountDto>,
  */
 navigation: Array<NavItemDto>, 
 /**
+ * Platform admin navigation entries, strictly separate from `navigation`.
+ */
+adminNavigation: Array<NavItemDto>, 
+/**
  * One-request flash message.
  */
 flash: FlashMessageDto | null, 

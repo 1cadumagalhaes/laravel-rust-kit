@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { computed, ref, type Component } from 'vue';
-import { Head, Link, useForm } from '@inertiajs/vue3';
+import { computed, reactive, ref, type Component } from 'vue';
+import { Head, Link, router } from '@inertiajs/vue3';
 import {
   Building2,
   CalendarClock,
@@ -11,8 +11,10 @@ import {
   Gift,
   MinusCircle,
   QrCode,
+  RefreshCw,
   Repeat,
   ShieldCheck,
+  Undo2,
 } from 'lucide-vue-next';
 import Alert from '@/components/ui/Alert.vue';
 import AlertDescription from '@/components/ui/AlertDescription.vue';
@@ -30,10 +32,12 @@ import Label from '@/components/ui/Label.vue';
 import Select from '@/components/ui/Select.vue';
 import AppLayout from '@/layouts/AppLayout.vue';
 import { useI18n } from '@/composables/useI18n';
+import { csrfHeaders, extractErrorMessage } from '@/lib/webauthn';
 import type { SelectOption } from '@/components/ui';
 import type {
   BillingIntervalDto,
   BillingOverviewPageProps,
+  BillingProviderId,
   PaymentMethodKindDto,
   PlanDto,
   PlanPriceDto,
@@ -51,12 +55,14 @@ interface CapabilityFlag {
     | 'recurringCard'
     | 'pixOneTime'
     | 'pixAutomatico'
+    | 'pixManualRebilling'
     | 'freeTrials'
     | 'customerPortal'
+    | 'partialRefunds'
     | 'cancelAtPeriodEnd'
     | 'isMerchantOfRecord'
   >;
-  label: string;
+  labelKey: string;
   icon: Component;
 }
 
@@ -66,14 +72,23 @@ interface PlanCard {
 }
 
 const CAPABILITY_FLAGS: CapabilityFlag[] = [
-  { flag: 'recurringCard', label: 'Recurring card', icon: Repeat },
-  { flag: 'pixOneTime', label: 'One-time Pix', icon: QrCode },
-  { flag: 'pixAutomatico', label: 'Pix Automático', icon: CreditCard },
-  { flag: 'freeTrials', label: 'Free trials', icon: Gift },
-  { flag: 'customerPortal', label: 'Customer portal', icon: ExternalLink },
-  { flag: 'cancelAtPeriodEnd', label: 'Cancel at period end', icon: CalendarClock },
-  { flag: 'isMerchantOfRecord', label: 'Merchant of record', icon: Building2 },
+  { flag: 'recurringCard', labelKey: 'billing.capability.recurringCard', icon: Repeat },
+  { flag: 'pixOneTime', labelKey: 'billing.capability.pixOneTime', icon: QrCode },
+  { flag: 'pixAutomatico', labelKey: 'billing.capability.pixAutomatico', icon: CreditCard },
+  { flag: 'pixManualRebilling', labelKey: 'billing.capability.pixManualRebilling', icon: RefreshCw },
+  { flag: 'freeTrials', labelKey: 'billing.capability.freeTrials', icon: Gift },
+  { flag: 'customerPortal', labelKey: 'billing.capability.customerPortal', icon: ExternalLink },
+  { flag: 'partialRefunds', labelKey: 'billing.capability.partialRefunds', icon: Undo2 },
+  { flag: 'cancelAtPeriodEnd', labelKey: 'billing.capability.cancelAtPeriodEnd', icon: CalendarClock },
+  { flag: 'isMerchantOfRecord', labelKey: 'billing.capability.isMerchantOfRecord', icon: Building2 },
 ];
+
+const PROVIDER_LABELS: Record<BillingProviderId, string> = {
+  stripe: 'Stripe',
+  polar: 'Polar.sh',
+  abacate_pay: 'AbacatePay',
+  woovi: 'Woovi',
+};
 
 const PAYMENT_METHOD_LABELS: Record<PaymentMethodKindDto, string> = {
   card: 'Card',
@@ -105,17 +120,16 @@ const ACTIVE_SUBSCRIPTION_STATUSES = new Set([
 const props = defineProps<BillingOverviewPageProps>();
 const { t, formatMoney } = useI18n();
 
-function providerLabel(id: string): string {
-  return id
-    .split('_')
-    .filter((part) => part.length > 0)
-    .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
-    .join(' ');
+function providerLabel(id: BillingProviderId): string {
+  return PROVIDER_LABELS[id] ?? id;
 }
 
 function supportedMethods(capabilities: ProviderCapabilities): PaymentMethodKindDto[] {
   const methods: PaymentMethodKindDto[] = [];
-  if (capabilities.recurringCard || capabilities.oneTimeCheckout) {
+  if (
+    capabilities.recurringCard ||
+    (capabilities.oneTimeCheckout && !capabilities.pixOneTime && !capabilities.pixAutomatico)
+  ) {
     methods.push('card');
   }
   if (capabilities.pixAutomatico) {
@@ -230,13 +244,15 @@ function isCurrentPlan(plan: PlanDto): boolean {
 }
 
 const checkoutOpen = ref(false);
+const checkoutProcessing = ref(false);
+const checkoutError = ref<string | null>(null);
 const selectedPlan = ref<PlanDto | null>(null);
 
 const selectedPrice = computed<PlanPriceDto | null>(() =>
   selectedPlan.value ? priceFor(selectedPlan.value) : null,
 );
 
-const checkoutForm = useForm({
+const checkoutForm = reactive({
   planKey: '',
   provider: '',
   environment: '',
@@ -257,6 +273,23 @@ const checkoutForm = useForm({
   },
 });
 
+function safeRedirectUrl(raw: string): string | null {
+  const trimmed = raw.trim();
+  if (trimmed === '' || trimmed.includes('\\') || trimmed.startsWith('//')) {
+    return null;
+  }
+  try {
+    const origin = typeof window !== 'undefined' ? window.location.origin : 'http://localhost';
+    const parsed = new URL(trimmed, origin);
+    if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+      return parsed.toString();
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
 function setTaxIdType(value: string | undefined): void {
   if (value === 'cpf' || value === 'cnpj') {
     checkoutForm.payer.taxIdType = value;
@@ -272,7 +305,7 @@ function openCheckout(plan: PlanDto): void {
   const baseUrl =
     typeof window !== 'undefined' ? window.location.origin : '';
   selectedPlan.value = plan;
-  checkoutForm.clearErrors();
+  checkoutError.value = null;
   checkoutForm.planKey = plan.planKey;
   checkoutForm.provider = provider.provider;
   checkoutForm.environment = provider.environment;
@@ -297,13 +330,68 @@ function openCheckout(plan: PlanDto): void {
   checkoutOpen.value = true;
 }
 
-function submitCheckout(): void {
-  checkoutForm.post('/billing/checkout', {
-    preserveScroll: true,
-    onSuccess: () => {
-      checkoutOpen.value = false;
-    },
-  });
+async function submitCheckout(): Promise<void> {
+  if (checkoutProcessing.value) {
+    return;
+  }
+  checkoutError.value = null;
+  checkoutProcessing.value = true;
+  try {
+    const response = await fetch('/billing/checkout', {
+      method: 'POST',
+      headers: csrfHeaders(),
+      credentials: 'same-origin',
+      body: JSON.stringify({
+        planKey: checkoutForm.planKey,
+        provider: checkoutForm.provider,
+        environment: checkoutForm.environment,
+        providerPriceId: checkoutForm.providerPriceId,
+        interval: checkoutForm.interval,
+        amount: {
+          minorUnits: checkoutForm.amount.minorUnits,
+          currency: checkoutForm.amount.currency,
+        },
+        paymentMethod: checkoutForm.paymentMethod,
+        successUrl: checkoutForm.successUrl,
+        cancelUrl: checkoutForm.cancelUrl,
+        payer: {
+          email: checkoutForm.payer.email,
+          name: checkoutForm.payer.name,
+          taxId: checkoutForm.payer.taxId,
+          taxIdType: checkoutForm.payer.taxIdType,
+          phone: checkoutForm.payer.phone,
+          zipCode: checkoutForm.payer.zipCode,
+          country: checkoutForm.payer.country,
+        },
+      }),
+    });
+    const payload: unknown = await response.json().catch(() => null);
+    if (!response.ok) {
+      checkoutError.value = extractErrorMessage(payload, t('billing.plans.checkoutError'));
+      return;
+    }
+    const rawUrl =
+      typeof payload === 'object' &&
+      payload !== null &&
+      typeof (payload as { url?: unknown }).url === 'string'
+        ? (payload as { url: string }).url.trim()
+        : '';
+    if (rawUrl !== '') {
+      const targetUrl = safeRedirectUrl(rawUrl);
+      if (!targetUrl) {
+        checkoutError.value = t('billing.plans.checkoutError');
+        return;
+      }
+      window.location.assign(targetUrl);
+      return;
+    }
+    checkoutOpen.value = false;
+    router.reload();
+  } catch {
+    checkoutError.value = t('billing.plans.checkoutError');
+  } finally {
+    checkoutProcessing.value = false;
+  }
 }
 </script>
 
@@ -363,6 +451,10 @@ function submitCheckout(): void {
                   <Building2 class="size-3.5 shrink-0" aria-hidden="true" />
                   {{ selectedProvider.environment }}
                 </Badge>
+                <Badge v-if="capabilities.isMerchantOfRecord" variant="info">
+                  <Building2 class="size-3.5 shrink-0" aria-hidden="true" />
+                  {{ t('billing.provider.merchantOfRecord') }}
+                </Badge>
                 <Badge variant="outline">
                   <ShieldCheck class="size-3.5 shrink-0" aria-hidden="true" />
                   {{ TAX_ID_POLICY_LABELS[taxIdPolicy] }}
@@ -374,6 +466,17 @@ function submitCheckout(): void {
                 </Badge>
               </div>
 
+              <Alert
+                v-if="selectedProvider.provider === 'polar' && capabilities.isMerchantOfRecord"
+                variant="info"
+                role="note"
+              >
+                <Building2 class="mt-0.5 size-4 shrink-0 text-info" aria-hidden="true" />
+                <AlertDescription>
+                  {{ t('billing.provider.polarBrazilNote') }}
+                </AlertDescription>
+              </Alert>
+
               <ul class="flex flex-wrap gap-2">
                 <li v-for="entry in CAPABILITY_FLAGS" :key="entry.flag">
                   <Badge :variant="capabilities[entry.flag] ? 'success' : 'outline'">
@@ -384,7 +487,7 @@ function submitCheckout(): void {
                     />
                     <component :is="entry.icon" class="size-3.5 shrink-0" aria-hidden="true" />
                     <span>
-                      {{ capabilities[entry.flag] ? '' : 'No ' }}{{ entry.label }}
+                      {{ capabilities[entry.flag] ? '' : `${t('billing.capability.noPrefix')} ` }}{{ t(entry.labelKey) }}
                     </span>
                   </Badge>
                 </li>
@@ -488,16 +591,8 @@ function submitCheckout(): void {
               name="payment_method"
               :options="paymentMethodOptions"
               placeholder="Select a payment method"
-              :aria-invalid="checkoutForm.errors.paymentMethod ? 'true' : undefined"
-              :disabled="checkoutForm.processing || paymentMethodOptions.length === 0"
+              :disabled="checkoutProcessing || paymentMethodOptions.length === 0"
             />
-            <p
-              v-if="checkoutForm.errors.paymentMethod"
-              role="alert"
-              class="text-sm font-medium text-destructive"
-            >
-              {{ checkoutForm.errors.paymentMethod }}
-            </p>
           </div>
 
           <div class="grid gap-2">
@@ -553,7 +648,7 @@ function submitCheckout(): void {
                   :model-value="checkoutForm.payer.taxIdType ?? 'cpf'"
                   name="tax_id_type"
                   :options="TAX_ID_TYPE_OPTIONS"
-                  :disabled="checkoutForm.processing"
+                  :disabled="checkoutProcessing"
                   @update:model-value="setTaxIdType"
                 />
               </div>
@@ -616,18 +711,18 @@ function submitCheckout(): void {
           </fieldset>
 
           <p
-            v-if="checkoutForm.errors.provider || checkoutForm.errors.planKey"
+            v-if="checkoutError"
             class="text-sm font-medium text-destructive"
             role="alert"
           >
-            {{ checkoutForm.errors.provider || checkoutForm.errors.planKey }}
+            {{ checkoutError }}
           </p>
 
           <div class="flex flex-wrap justify-end gap-2">
             <Button variant="outline" @click="checkoutOpen = false">{{ t('common.cancel') }}</Button>
             <Button
               type="submit"
-              :disabled="checkoutForm.processing || !canCheckout || checkoutForm.paymentMethod === ''"
+              :disabled="checkoutProcessing || !canCheckout || checkoutForm.paymentMethod === ''"
             >
               Continue to payment
             </Button>
