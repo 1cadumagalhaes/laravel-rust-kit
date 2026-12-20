@@ -2771,6 +2771,56 @@ dependencies = [
 ]
 
 [[package]]
+name = "kit-notifications"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "base64 0.23.1",
+ "http",
+ "jiff 1.1.1",
+ "kit-core",
+ "kit-tenancy",
+ "laravel-rust",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+ "ts-rs",
+ "uuid",
+]
+
+[[package]]
+name = "kit-oauth"
+version = "0.1.0"
+dependencies = [
+ "aes-gcm",
+ "async-trait",
+ "axum",
+ "base64 0.23.1",
+ "getrandom 0.4.4",
+ "hex",
+ "http",
+ "jiff 1.1.1",
+ "kit-core",
+ "laravel-rust",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "sha2",
+ "subtle",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+ "ts-rs",
+ "url",
+ "uuid",
+ "zeroize",
+]
+
+[[package]]
 name = "kit-tenancy"
 version = "0.1.0"
 dependencies = [

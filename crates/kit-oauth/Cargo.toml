@@ -1,0 +1,42 @@
+[package]
+name = "kit-oauth"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "External OAuth account connections for laravel-rust-kit, strictly separate from kit-auth social login."
+
+[features]
+default = ["postgres"]
+postgres = ["kit-core/postgres", "laravel-rust/database-postgres"]
+
+[dependencies]
+kit-core = { workspace = true }
+laravel-rust = { workspace = true }
+ts-rs = { workspace = true }
+uuid = { workspace = true }
+jiff = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+async-trait = { workspace = true }
+tracing = { workspace = true }
+http = { workspace = true }
+sha2 = { workspace = true }
+hex = { workspace = true }
+aes-gcm = { version = "0.11", default-features = false, features = ["aes", "alloc"] }
+base64 = "0.23"
+getrandom = "0.4"
+subtle = "2"
+zeroize = "1.9"
+url = "2"
+reqwest = { version = "0.13", default-features = false, features = ["rustls", "json"] }
+
+[dev-dependencies]
+tokio = { workspace = true }
+tempfile = { workspace = true }
+axum = "0.8"
+
+[lints]
+workspace = true
