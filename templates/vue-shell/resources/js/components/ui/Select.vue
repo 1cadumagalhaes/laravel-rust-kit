@@ -25,6 +25,10 @@ const props = withDefaults(
     name?: string;
     disabled?: boolean;
     ariaLabel?: string;
+    /** Mirrors `aria-invalid` on the trigger for accessible validation wiring. */
+    ariaInvalid?: string;
+    /** Mirrors `aria-describedby` on the trigger so hints and errors are announced. */
+    ariaDescribedby?: string;
     class?: string;
   }>(),
   {
@@ -33,6 +37,8 @@ const props = withDefaults(
     name: undefined,
     disabled: false,
     ariaLabel: undefined,
+    ariaInvalid: undefined,
+    ariaDescribedby: undefined,
     class: undefined,
   },
 );
@@ -45,15 +51,18 @@ function onValueChange(value: unknown): void {
 </script>
 
 <template>
-  <SelectRoot
-    :model-value="model"
-    :name="props.name"
-    :disabled="props.disabled"
-    @update:model-value="onValueChange"
-  >
+  <!--
+    `name` is intentionally NOT forwarded to `SelectRoot`: reka-ui then mounts
+    its `BubbleSelect` (`<select aria-hidden="true">` with one `<option>` per
+    item), which leaks every option label into the form DOM. The hidden input
+    below keeps native form submission working without duplicating labels.
+  -->
+  <SelectRoot :model-value="model" :disabled="props.disabled" @update:model-value="onValueChange">
     <SelectTrigger
       :id="props.id"
       :aria-label="props.ariaLabel"
+      :aria-invalid="props.ariaInvalid"
+      :aria-describedby="props.ariaDescribedby"
       :class="
         cn(
           'flex min-h-10 w-full items-center justify-between gap-2 rounded-md border border-input bg-background px-3 py-2 text-sm text-foreground shadow-sm transition-colors data-[placeholder]:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background disabled:cursor-not-allowed disabled:opacity-50',
@@ -92,4 +101,11 @@ function onValueChange(value: unknown): void {
       </SelectContent>
     </SelectPortal>
   </SelectRoot>
+  <input
+    v-if="props.name"
+    type="hidden"
+    :name="props.name"
+    :value="model ?? ''"
+    :disabled="props.disabled"
+  />
 </template>
