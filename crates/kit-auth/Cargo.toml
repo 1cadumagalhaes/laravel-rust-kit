@@ -1,0 +1,55 @@
+[package]
+name = "kit-auth"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Native authentication (email/password, magic links, passkeys, TOTP MFA, social login) for laravel-rust kits."
+
+[features]
+default = ["postgres"]
+# Enables the Postgres driver for `laravel-rust` when this crate is built on its own.
+postgres = ["kit-core/postgres", "laravel-rust/database-postgres"]
+# Enables the SQLite driver for `laravel-rust` when this crate is built on its own.
+sqlite = ["kit-core/sqlite", "laravel-rust/database-sqlite"]
+# Enables Amazon SES delivery in `laravel-rust`.
+ses = ["laravel-rust/ses"]
+
+[lints]
+workspace = true
+
+[dependencies]
+kit-core = { workspace = true }
+kit-mail-smtp = { workspace = true }
+laravel-rust = { workspace = true }
+ts-rs = { workspace = true }
+uuid = { workspace = true }
+jiff = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+async-trait = { workspace = true }
+tracing = { workspace = true }
+http = { workspace = true }
+sha2 = { workspace = true }
+hex = { workspace = true }
+
+# Pure-Rust crate-specific dependencies (no OpenSSL, no native-tls, no minijinja, no md-5).
+hmac = "0.13"
+subtle = "2"
+base64 = "0.23"
+url = "2"
+totp-rs = { version = "6", default-features = false, features = ["alloc"] }
+qrcode = { version = "0.15", default-features = false }
+webauthn-rs-core = "=0.6.3"
+webauthn-rs-proto = "=0.6.3"
+serde_cbor_2 = "0.13"
+getrandom = "0.4"
+
+[dev-dependencies]
+tokio = { workspace = true }
+tempfile = { workspace = true }
+bytes = { workspace = true }
+p256 = { version = "0.14", features = ["ecdsa"] }
+axum = "0.8"
