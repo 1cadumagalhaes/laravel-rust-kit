@@ -153,7 +153,7 @@ Parity verified across all three shells:
 
 | Check | Result |
 |---|---|
-| Workspace tests on PostgreSQL 17 (`cargo test --workspace --locked -- --test-threads=1`) | **`815/815` passed** across 19 workspace crates — Phase 3 baseline; the integrated `v1.0` total (adding the Phase 4 `kit-cli` upgrade/doctor and adversarial PostgreSQL 17 suites) is recorded after the merge run |
+| Workspace tests on PostgreSQL 17 (`CARGO_NET_OFFLINE=true KIT_CLI_RUN_NPM=1 cargo test --workspace --locked -- --test-threads=1`) | **`838/838` passed** across 19 workspace crates (`0` failed, `0` ignored), including the 12-cell 3-frontend matrix, customized Vue/React/Svelte upgrades, and adversarial PG 17 production-readiness suites |
 | 3-frontend matrix (`{vue,react,svelte}` × `{lean-personal, lean-orgs, incremental kit add, full SaaS}`) | **12/12 cells** pass `cargo check --all-targets` (`-D warnings`) and `npm ci && npm run check` |
 | `cargo clippy --workspace --all-targets -- -D warnings` | **`0` warnings** |
 | Workspace dependencies | **`0` unused** workspace deps; **`0`** `native-tls` / `openssl-sys` / `ring` / `openssl` dependencies |

@@ -78,7 +78,7 @@ Provider retry windows are finite (Woovi ≈ **42.5 minutes**; Polar auto-disabl
 
 A misconfigured security surface aborts the process rather than degrading it:
 
-- `DATABASE_URL` unset — boot fails; there is no local-socket fallback.
+- `DATABASE_URL` unset — `compose.yaml` enforces `${DATABASE_URL:?...}` at container boot; the bare binary serves `/up` (`200`) and fails closed on `/ready` (`503 {"status":"degraded","database":"unavailable"}`) with no local-socket fallback.
 - `SMTP_TLS` outside `starttls` / `implicit_tls` / `none` — boot fails with a **non-zero exit**.
 - `OAUTH_ENCRYPTION_KEY` missing or malformed while the key id or previous-key list is set — boot fails; there is no unencrypted fallback.
 - `BILLING_PII_KEY` / `BILLING_PII_HASH_KEY` partial or malformed — boot fails with `invalid billing PII configuration`.

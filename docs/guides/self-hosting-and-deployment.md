@@ -259,7 +259,7 @@ or weak default:
 
 | Variable | Status | Notes |
 |---|---|---|
-| `APP_KEY` | **mandatory** (`:?`) | `cargo run -- key:generate --show` → `base64:...` (32 bytes); compose refuses to start without it, and the binary itself fails closed per request (§5.3) |
+| `APP_KEY` | **mandatory** (`:?`) | `cargo run -- key:generate --show` → `base64:...` (32 bytes); compose refuses to start without it, and the binary itself fails closed per request (§5.4) |
 | `DATABASE_URL` | **mandatory** (`:?`) | runtime DSN |
 | `POSTGRES_PASSWORD` | **mandatory** (`:?`) | compose's own Postgres |
 | `APP_ENV` [compose] | default `production` | |
@@ -314,16 +314,16 @@ curl --resolve app.example.com:8000:127.0.0.1 https://app.example.com:8000/up
 ### 5.3 Fail-closed startup validation
 
 The process prefers to refuse to boot over running with a half-configured security surface. Every row
-below except the last aborts with a non-zero exit before the listener binds:
+below except the last two aborts with a non-zero exit before the listener binds:
 
 | Configuration | Failure mode |
 |---|---|
-| `DATABASE_URL` unset or invalid | boot fails; there is no local-socket fallback |
 | `SMTP_TLS` set to anything other than `starttls`, `implicit_tls` or `none` | boot fails (`unsupported SMTP_TLS`; the generator-side message is `invalid SMTP_TLS`) |
 | `OAUTH_ENCRYPTION_KEY` missing or malformed while `OAUTH_ENCRYPTION_KEY_ID`/`OAUTH_ENCRYPTION_PREVIOUS_KEYS` are set | boot fails; there is no unencrypted fallback |
 | `BILLING_PII_KEY` / `BILLING_PII_HASH_KEY` partial or malformed | boot fails with `invalid billing PII configuration` naming the missing half |
 | A provider webhook secret set without that provider's API credential | boot fails with every offending provider named (`STRIPE_WEBHOOK_SECRET is set but STRIPE_API_KEY is missing`, …) |
 | `APP_ENV=production` with a loopback or unspecified `APP_URL` | boot fails (§5.1) |
+| `DATABASE_URL` unset | **not** a startup abort on the bare binary: `/up` serves `200`, while `/ready` fails closed with `503 {"status":"degraded","database":"unavailable"}` (no local-socket fallback); `compose.yaml` enforces `${DATABASE_URL:?...}` at container boot |
 | `APP_KEY` missing or malformed | **not** a startup abort: the app serves, but every encrypted cookie/session route fails closed with HTTP `500` and **zero** `Set-Cookie` headers (§5.4) |
 
 ### 5.4 `APP_KEY`: lazy, fail-closed encryption
