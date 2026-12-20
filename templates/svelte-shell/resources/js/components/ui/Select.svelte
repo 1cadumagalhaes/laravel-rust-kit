@@ -33,11 +33,16 @@
   }: Props = $props();
 </script>
 
+<!--
+  `name` is intentionally NOT forwarded to `Select.Root`: bits-ui then mounts a
+  hidden native `<select aria-hidden="true">` with one `<option>` per item,
+  which leaks every option label into the form DOM. The hidden input below
+  keeps native form submission working without duplicating labels.
+-->
 <Select.Root
   type="single"
   bind:value
   onValueChange={(next) => onValueChange?.(next)}
-  {name}
   {disabled}
   items={options}
 >
@@ -82,3 +87,6 @@
     </Select.Content>
   </Select.Portal>
 </Select.Root>
+{#if name}
+  <input type="hidden" {name} value={value ?? ''} {disabled} />
+{/if}

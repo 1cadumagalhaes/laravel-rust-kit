@@ -1,6 +1,7 @@
 <script lang="ts">
   import { Link } from '@inertiajs/svelte';
   import {
+    BarChart3,
     Bell,
     Building2,
     CreditCard,
@@ -62,6 +63,7 @@
     'hard-drive': HardDrive,
     link: LinkIcon,
     'folder-kanban': FolderKanban,
+    'bar-chart-3': BarChart3,
     gauge: Gauge,
     flag: Flag,
     'scroll-text': ScrollText,
@@ -70,6 +72,8 @@
 
   const KNOWN_LABELS_BY_PATH: Readonly<Record<string, string>> = {
     '/dashboard': 'nav.dashboard',
+    '/analytics': 'nav.analytics',
+    '/onboarding': 'nav.onboarding',
     '/projects': 'nav.projects',
     '/notifications': 'nav.notifications',
     '/storage': 'nav.storage',
@@ -143,6 +147,11 @@
   let menuButton = $state<HTMLButtonElement | null>(null);
 
   const brandHref = $derived(shell.user ? '/dashboard' : '/');
+
+  /** Badge text for the live unread count on the `/notifications` nav link. */
+  const notificationBadgeText = $derived(
+    shell.unreadNotificationsCount > 99 ? '99+' : String(shell.unreadNotificationsCount),
+  );
 
   const brandInitial = $derived.by(() => {
     const letter = shell.props.appName.trim().charAt(0);
@@ -425,6 +434,13 @@
                       aria-hidden="true"
                     />
                     <span class="truncate">{item.label}</span>
+                    {#if normalizePath(item.href) === '/notifications' && shell.unreadNotificationsCount > 0}
+                      <span
+                        class="ms-auto inline-flex min-w-5 items-center justify-center rounded-full bg-primary px-1.5 py-0.5 text-[11px] font-semibold leading-none text-primary-foreground tabular-nums"
+                      >
+                        {notificationBadgeText}
+                      </span>
+                    {/if}
                   </Link>
                 </li>
               {/each}
