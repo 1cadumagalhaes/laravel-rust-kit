@@ -1,6 +1,6 @@
 # SaaS Starter — Implementation roadmap
 
-Date: 2026-12-20 | Status: Phase 2 (v0.2) completed on main
+Date: 2026-12-20 | Status: Phase 3 (v1.0 Wave 1) completed on main
 
 See PRODUCT.md and ARCHITECTURE.md. These are dependency-ordered continuous delivery waves (`v0.1` → `v0.2` → `v1.0`) toward a full reusable starter kit, not release dates. Stabilize serial core contracts first so independent modules, billing adapters and frontends can be built in parallel without rework, rather than stopping at a minimal `v0.1`. Sequencing may change based on upstream support and implementation evidence.
 
@@ -46,11 +46,11 @@ Exit: completed and merged to `main` (`docs/phase-2/01-billing-providers.md` thr
 
 ## Phase 3 — Additional frontends and matrix verification (v1.0 wave)
 
-- [ ] Implement Svelte and React page/layout adapters in parallel once the Vue shell and Rust→TS contracts freeze; keep backend and logical page contracts unchanged.
-- [ ] Verify optional modules (including native Inertia Platform Admin) install into each supported frontend and contribute cleanly to the shell.
-- [ ] Validate a lean internal-tool configuration and representative module + billing adapter combinations across Vue (default), React and Svelte.
+- [x] Implement Svelte and React page/layout adapters in parallel once the Vue shell and Rust→TS contracts freeze; keep backend and logical page contracts unchanged.
+- [x] Verify optional modules (including native Inertia Platform Admin) install into each supported frontend and contribute cleanly to the shell.
+- [x] Validate a lean internal-tool configuration and representative module + billing adapter combinations across Vue (default), React and Svelte.
 
-Exit: developers can select Vue (default), React or Svelte and compose optional functionality without a runtime plugin system.
+Exit: completed and merged to `main` (`docs/phase-3/01-react-adapter.md` through `docs/phase-3/03-matrix-integration.md` — 815/815 workspace + 12-cell 3-frontend matrix tests on PG 17 across 19 crates, 0 clippy warnings, 0 unused/forbidden deps, 36/36 pages + 124/124 TS DTOs + 937/937 en/pt-BR i18n across Vue/React/Svelte, hardened Docker Vue 209.78 MiB / React 209.82 MiB / Svelte 209.89 MiB).
 
 ## Phase 4 — Stabilize generation and upgrades (v1.0 wave)
 
