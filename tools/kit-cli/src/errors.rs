@@ -1,5 +1,17 @@
+use serde::Serialize;
 use serde_json::{Map, Value, json};
 use thiserror::Error;
+
+/// A managed file whose on-disk state blocks an upgrade.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ManagedFileConflict {
+    pub path: String,
+    pub expected: String,
+    pub actual: String,
+    /// `modified`, `missing`, or `untracked`.
+    pub reason: String,
+}
 
 /// All failure modes of `kit-cli`.
 ///
@@ -71,6 +83,13 @@ pub enum KitError {
 
     #[error("I/O error at `{path}`: {message}")]
     Io { path: String, message: String },
+
+    #[error(
+        "upgrade blocked by {} conflicting managed file(s): {}. Re-run with `--overwrite-conflicts` to back up and overwrite them, or reconcile manually.",
+        .conflicts.len(),
+        .conflicts.iter().map(|c| c.path.as_str()).collect::<Vec<_>>().join(", ")
+    )]
+    UpgradeConflict { conflicts: Vec<ManagedFileConflict> },
 }
 
 impl KitError {
@@ -95,6 +114,7 @@ impl KitError {
             KitError::LockContended { .. } => "LockContended",
             KitError::ExportError { .. } => "ExportError",
             KitError::Io { .. } => "Io",
+            KitError::UpgradeConflict { .. } => "UpgradeConflict",
         }
     }
 
@@ -155,6 +175,9 @@ impl KitError {
             KitError::Io { path, message } => {
                 error.insert("path".to_owned(), json!(path));
                 error.insert("detail".to_owned(), json!(message));
+            }
+            KitError::UpgradeConflict { conflicts } => {
+                error.insert("conflicts".to_owned(), json!(conflicts));
             }
         }
 

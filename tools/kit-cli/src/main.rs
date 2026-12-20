@@ -2,7 +2,10 @@ use std::path::PathBuf;
 
 use clap::{Parser, Subcommand};
 use kit_cli::errors::KitError;
-use kit_cli::ops::{self, AddPlan, ExportTypesReport, NewOptions, NewPlan, StatusReport};
+use kit_cli::ops::{
+    self, AddPlan, DoctorCheck, DoctorReport, DoctorStatus, ExportTypesReport, NewOptions,
+    NewPlan, StatusReport, UpgradeOptions, UpgradePlan,
+};
 
 /// Atomic scaffolding, additive module installer, and type exporter for `laravel-rust-kit`.
 #[derive(Debug, Parser)]
@@ -65,6 +68,33 @@ enum Commands {
     },
     /// Report installed modules and managed-file integrity.
     Status {
+        /// Path to the generated application directory.
+        #[arg(long)]
+        app: PathBuf,
+        /// Emit machine-readable JSON.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Upgrade kit-managed files and TypeScript DTOs without overwriting user-owned code.
+    ///
+    /// Non-dry-run upgrades acquire `.kit/.lock` (creating it if absent) whenever
+    /// `.kit/` exists; `--dry-run` and `doctor` never create `.kit/.lock`.
+    Upgrade {
+        /// Path to the generated application directory.
+        #[arg(long)]
+        app: PathBuf,
+        /// Compute and print the plan without writing anything.
+        #[arg(long)]
+        dry_run: bool,
+        /// Emit machine-readable JSON.
+        #[arg(long)]
+        json: bool,
+        /// Back up modified/conflicting managed files under `.kit/backups/` and overwrite them.
+        #[arg(long)]
+        overwrite_conflicts: bool,
+    },
+    /// Run read-only diagnostics on a generated application.
+    Doctor {
         /// Path to the generated application directory.
         #[arg(long)]
         app: PathBuf,
@@ -151,6 +181,40 @@ fn main() {
                 }
             }),
         ),
+        Commands::Upgrade {
+            app,
+            dry_run,
+            json,
+            overwrite_conflicts,
+        } => {
+            let opts = UpgradeOptions {
+                dry_run: *dry_run,
+                overwrite_conflicts: *overwrite_conflicts,
+            };
+            (
+                *json,
+                ops::upgrade(app, &opts).map(|plan| {
+                    if *json {
+                        render_json(&plan)
+                    } else {
+                        render_upgrade_human(&plan)
+                    }
+                }),
+            )
+        }
+        Commands::Doctor { app, json } => {
+            let report = ops::doctor(app);
+            let rendered = if *json {
+                render_json(&report)
+            } else {
+                render_doctor_human(&report)
+            };
+            print!("{rendered}");
+            if !report.healthy {
+                std::process::exit(1);
+            }
+            return;
+        }
         Commands::ExportTypes { out, json } => (
             *json,
             ops::export_types(out).map(|report| {
@@ -303,6 +367,100 @@ fn render_export_human(report: &ExportTypesReport) -> String {
     ));
     for file in &report.files {
         out.push_str(&format!("  {file}\n"));
+    }
+    out
+}
+
+fn render_upgrade_human(plan: &UpgradePlan) -> String {
+    let mut out = String::new();
+    if plan.dry_run {
+        out.push_str(&format!(
+            "Dry run: upgrade `{}` -> `{}`\n",
+            plan.previous_kit_version, plan.target_kit_version
+        ));
+    } else if plan.applied {
+        out.push_str(&format!(
+            "Upgraded `{}` -> `{}`\n",
+            plan.previous_kit_version, plan.target_kit_version
+        ));
+    } else if plan.up_to_date {
+        out.push_str(&format!(
+            "Already up to date at `{}`\n",
+            plan.target_kit_version
+        ));
+    } else {
+        out.push_str(&format!(
+            "Upgrade `{}` -> `{}` made no file changes\n",
+            plan.previous_kit_version, plan.target_kit_version
+        ));
+    }
+    out.push_str(&format!("  frontend: {}\n", plan.frontend));
+    out.push_str(&format!(
+        "  installed modules: {}\n",
+        plan.installed_modules.join(", ")
+    ));
+    for path in &plan.files_to_create {
+        out.push_str(&format!("  create  {path}\n"));
+    }
+    for path in &plan.files_to_update {
+        out.push_str(&format!("  update  {path}\n"));
+    }
+    out.push_str(&format!(
+        "  unchanged managed files: {}\n",
+        plan.files_unchanged.len()
+    ));
+    for conflict in &plan.conflicts {
+        out.push_str(&format!(
+            "  conflict {} ({}, expected {}, actual {})\n",
+            conflict.path, conflict.reason, conflict.expected, conflict.actual
+        ));
+    }
+    for backup in &plan.backups {
+        out.push_str(&format!(
+            "  backup {} -> {} ({})\n",
+            backup.original, backup.backup, backup.sha256
+        ));
+    }
+    for notice in &plan.scaffold_notices {
+        out.push_str(&format!("  notice {}: {}\n", notice.path, notice.message));
+    }
+    out
+}
+
+fn render_doctor_check_line(check: &DoctorCheck) -> String {
+    let label = match check.status {
+        DoctorStatus::Ok => "ok",
+        DoctorStatus::Warn => "warn",
+        DoctorStatus::Error => "error",
+        DoctorStatus::Skipped => "skipped",
+    };
+    format!("  [{label}] {}: {}\n", check.id, check.message)
+}
+
+fn render_doctor_human(report: &DoctorReport) -> String {
+    let mut out = String::new();
+    out.push_str(&format!(
+        "{}: {}\n",
+        if report.healthy { "healthy" } else { "unhealthy" },
+        report.app_dir
+    ));
+    out.push_str(&format!("  cli kit version: {}\n", report.cli_kit_version));
+    if let Some(version) = &report.kit_version {
+        out.push_str(&format!("  app kit version: {version}\n"));
+    }
+    if let Some(frontend) = &report.frontend {
+        out.push_str(&format!("  frontend: {frontend}\n"));
+    }
+    out.push_str(&format!(
+        "  installed modules: {}\n",
+        report.installed_modules.join(", ")
+    ));
+    out.push_str(&format!(
+        "  errors: {}, warnings: {}\n",
+        report.error_count, report.warning_count
+    ));
+    for check in &report.checks {
+        out.push_str(&render_doctor_check_line(check));
     }
     out
 }
