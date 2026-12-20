@@ -105,7 +105,7 @@ fn base_builder(service: PrivacyService) -> ApplicationBuilder {
                 .add_connection("superuser", ConnectionConfig::new(super_db_url()));
         })
         .with_providers(|providers: &mut Providers| {
-            providers.add(PrivacyServiceProvider);
+            providers.add(PrivacyServiceProvider::default());
             providers.add(KitCoreServiceProvider);
         })
         .with_services(move |app| {
@@ -204,6 +204,75 @@ async fn reset_privacy_data(app: &Application) {
     .await;
 }
 
+const STANDIN_TENANCY_STATEMENTS: [&str; 9] = [
+    "CREATE TABLE accounts (
+        id UUID PRIMARY KEY,
+        name TEXT NOT NULL DEFAULT 'Org',
+        kind TEXT NOT NULL,
+        owner_user_id UUID NOT NULL,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+    )",
+    "CREATE TABLE account_memberships (
+        id UUID PRIMARY KEY,
+        account_id UUID NOT NULL,
+        user_id UUID NOT NULL,
+        role TEXT NOT NULL,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+    )",
+    "GRANT SELECT ON accounts, account_memberships TO app_user",
+    "ALTER TABLE account_memberships ENABLE ROW LEVEL SECURITY",
+    "ALTER TABLE account_memberships FORCE ROW LEVEL SECURITY",
+    "CREATE POLICY tenant_isolation ON account_memberships
+        USING (account_id = NULLIF(current_setting('app.current_account_id', true), '')::uuid)
+        WITH CHECK (account_id = NULLIF(current_setting('app.current_account_id', true), '')::uuid)",
+    "CREATE FUNCTION app_user_memberships(p_user_id uuid)
+        RETURNS TABLE (account_id uuid, role text)
+        LANGUAGE sql
+        STABLE
+        SECURITY DEFINER
+        SET search_path = pg_catalog, public
+        AS $$
+            SELECT m.account_id, m.role
+            FROM public.account_memberships AS m
+            WHERE m.user_id = p_user_id
+            ORDER BY m.account_id
+        $$",
+    "REVOKE ALL ON FUNCTION app_user_memberships(uuid) FROM PUBLIC",
+    "GRANT EXECUTE ON FUNCTION app_user_memberships(uuid) TO app_user",
+];
+
+async fn create_standin_tenancy(app: &Application) {
+    app.scope(async || {
+        let admin = db::connection("admin").expect("admin connection");
+        for statement in STANDIN_TENANCY_STATEMENTS {
+            admin
+                .query(statement)
+                .statement()
+                .await
+                .unwrap_or_else(|error| panic!("create stand-in tenancy object: {error}"));
+        }
+    })
+    .await;
+}
+
+async fn drop_standin_tenancy(app: &Application) {
+    app.scope(async || {
+        let admin = db::connection("admin").expect("admin connection");
+        for statement in [
+            "DROP FUNCTION app_user_memberships(uuid)",
+            "DROP TABLE account_memberships",
+            "DROP TABLE accounts",
+        ] {
+            admin
+                .query(statement)
+                .statement()
+                .await
+                .unwrap_or_else(|error| panic!("drop stand-in tenancy object: {error}"));
+        }
+    })
+    .await;
+}
+
 // ---------------------------------------------------------------------------
 // Request contexts: the host middleware kit-privacy expects
 // ---------------------------------------------------------------------------
@@ -280,6 +349,8 @@ struct MemoryStorage {
 struct MemoryState {
     objects: BTreeMap<String, StoredObject>,
     signed: Vec<SignedCall>,
+    fail_put: bool,
+    fail_signed_url: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -307,11 +378,22 @@ impl MemoryStorage {
     fn signed_calls(&self) -> Vec<SignedCall> {
         self.state.lock().unwrap().signed.clone()
     }
+
+    fn set_fail_put(&self, fail: bool) {
+        self.state.lock().unwrap().fail_put = fail;
+    }
+
+    fn set_fail_signed_url(&self, fail: bool) {
+        self.state.lock().unwrap().fail_signed_url = fail;
+    }
 }
 
 #[async_trait]
 impl StorageDriver for MemoryStorage {
     async fn put(&self, key: &str, body: Bytes, content_type: Option<&str>) -> StorageResult<()> {
+        if self.state.lock().unwrap().fail_put {
+            return Err(StorageError::Io("injected put failure".to_owned()));
+        }
         self.state.lock().unwrap().objects.insert(
             key.to_owned(),
             StoredObject {
@@ -374,6 +456,9 @@ impl StorageDriver for MemoryStorage {
     }
 
     async fn signed_url(&self, key: &str, options: SignedUrlOptions) -> StorageResult<String> {
+        if self.state.lock().unwrap().fail_signed_url {
+            return Err(StorageError::Signing("injected signing failure".to_owned()));
+        }
         self.state.lock().unwrap().signed.push(SignedCall {
             key: key.to_owned(),
             method: options.method,
@@ -393,6 +478,7 @@ impl StorageDriver for MemoryStorage {
 #[derive(Debug, Default)]
 struct CapturingAudit {
     events: Mutex<Vec<AuditEvent>>,
+    failing: Mutex<bool>,
 }
 
 impl CapturingAudit {
@@ -407,6 +493,10 @@ impl CapturingAudit {
             .iter()
             .map(|event| event.action.clone())
             .collect()
+    }
+
+    fn set_failing(&self, failing: bool) {
+        *self.failing.lock().unwrap() = failing;
     }
 
     fn events_named(&self, action: &str) -> Vec<AuditEvent> {
@@ -427,6 +517,12 @@ impl AuditHook for CapturingAudit {
     }
 
     async fn record(&self, event: &AuditEvent) -> Result<(), AuditError> {
+        if *self.failing.lock().unwrap() {
+            return Err(AuditError::HookFailed {
+                hook: self.name().to_owned(),
+                message: "injected audit sink failure".to_owned(),
+            });
+        }
         self.events.lock().unwrap().push(event.clone());
         Ok(())
     }
@@ -841,6 +937,71 @@ async fn scenario_01_rls_is_fail_closed_and_tenant_isolated() {
         .await;
     assert!(cross.is_err(), "RLS must refuse a cross-tenant insert");
 
+    // Cross-tenant UPDATE and DELETE affect zero rows on every privacy table.
+    let cross_mutations = app
+        .scope(async move || {
+            with_tenant_tx(account_a, async move |tx| {
+                let target = account_b.as_uuid();
+                let export_updated = db::query!(
+                    tx,
+                    "UPDATE privacy_export_requests SET updated_at = now() WHERE account_id = {target}"
+                )
+                .update()
+                .await?;
+                let export_deleted = db::query!(
+                    tx,
+                    "DELETE FROM privacy_export_requests WHERE account_id = {target}"
+                )
+                .delete()
+                .await?;
+                let deletion_updated = db::query!(
+                    tx,
+                    "UPDATE privacy_deletion_requests SET updated_at = now() WHERE account_id = {target}"
+                )
+                .update()
+                .await?;
+                let deletion_deleted = db::query!(
+                    tx,
+                    "DELETE FROM privacy_deletion_requests WHERE account_id = {target}"
+                )
+                .delete()
+                .await?;
+                let consent_updated = db::query!(
+                    tx,
+                    "UPDATE privacy_consents SET updated_at = now() WHERE account_id = {target}"
+                )
+                .update()
+                .await?;
+                let consent_deleted = db::query!(
+                    tx,
+                    "DELETE FROM privacy_consents WHERE account_id = {target}"
+                )
+                .delete()
+                .await?;
+                Ok([
+                    export_updated,
+                    export_deleted,
+                    deletion_updated,
+                    deletion_deleted,
+                    consent_updated,
+                    consent_deleted,
+                ])
+            })
+            .await
+        })
+        .await
+        .expect("cross-tenant mutations run under RLS");
+    assert_eq!(
+        cross_mutations,
+        [0, 0, 0, 0, 0, 0],
+        "cross-tenant UPDATE/DELETE must affect zero rows on all three tables"
+    );
+    assert_eq!(
+        app.scope(async || seeded_counts(account_b).await).await,
+        (1, 1, 1),
+        "tenant B rows must survive cross-tenant mutations"
+    );
+
     // Both storage constructors compose with `TenantScopedStorage`.
     let driver = MemoryStorage::default();
     let from_arc = PrivacyStorage::from_arc(Arc::new(driver));
@@ -849,6 +1010,12 @@ async fn scenario_01_rls_is_fail_closed_and_tenant_isolated() {
     let debug = format!("{from_arc:?}");
     assert!(debug.contains("PrivacyStorage"), "{debug}");
     assert!(debug.contains("[dyn StorageDriver]"), "{debug}");
+}
+
+#[derive(Debug, db::FromRow)]
+struct ConsentContactRow {
+    ip_address: Option<String>,
+    user_agent: Option<String>,
 }
 
 #[derive(Debug, db::FromRow)]
@@ -1100,6 +1267,92 @@ async fn scenario_02_export_orchestration_sanitizes_and_signs() {
         "{:?}",
         harness.audit.actions()
     );
+
+    // Storage put failure marks the row failed with a sanitized message.
+    let harness = Harness::new(
+        vec![Arc::new(FakeHook::new("auth", auth_export_fixture()))],
+        Arc::new(NoopSoleOwnerGuard),
+        PrivacyConfig::default(),
+    );
+    harness.prepare().await;
+    let app = &harness.app;
+    harness.storage.set_fail_put(true);
+    let put_failure = app
+        .scope(async || harness.service.request_export(account, user, true).await)
+        .await
+        .expect_err("storage put failure must surface");
+    assert!(
+        matches!(put_failure, PrivacyServiceError::Storage(_)),
+        "{put_failure:?}"
+    );
+    assert!(harness.storage.keys().is_empty(), "no object may remain");
+    let rows = app
+        .scope(async || harness.service.list_exports(account, user).await)
+        .await
+        .expect("list exports after put failure");
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].status, PrivacyExportStatusDto::Failed);
+    assert!(rows[0].error_message.is_some());
+    assert_eq!(harness.audit.events_named(AUDIT_EXPORT_FAILED).len(), 1);
+
+    // Signing failure after a successful put deletes the staged object, marks
+    // the row failed, and emits the failure event.
+    let harness = Harness::new(
+        vec![Arc::new(FakeHook::new("auth", auth_export_fixture()))],
+        Arc::new(NoopSoleOwnerGuard),
+        PrivacyConfig::default(),
+    );
+    harness.prepare().await;
+    let app = &harness.app;
+    harness.storage.set_fail_signed_url(true);
+    let signing_failure = app
+        .scope(async || harness.service.request_export(account, user, true).await)
+        .await
+        .expect_err("signing failure must surface");
+    assert!(
+        matches!(signing_failure, PrivacyServiceError::Storage(_)),
+        "{signing_failure:?}"
+    );
+    assert!(
+        harness.storage.keys().is_empty(),
+        "the staged object must be deleted after a post-put failure"
+    );
+    let rows = app
+        .scope(async || harness.service.list_exports(account, user).await)
+        .await
+        .expect("list exports after signing failure");
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].status, PrivacyExportStatusDto::Failed);
+    let message = rows[0].error_message.clone().expect("failure message");
+    assert!(message.contains("signing"), "{message}");
+    assert_eq!(harness.audit.events_named(AUDIT_EXPORT_FAILED).len(), 1);
+
+    // An audit-sink failure never masks a hook error.
+    let failing_hook = FakeHook::new("auth", auth_export_fixture()).failing("export");
+    let hook_calls = failing_hook.calls();
+    let harness = Harness::new(
+        vec![Arc::new(failing_hook)],
+        Arc::new(NoopSoleOwnerGuard),
+        PrivacyConfig::default(),
+    );
+    harness.prepare().await;
+    let app = &harness.app;
+    harness.audit.set_failing(true);
+    let hook_failure = app
+        .scope(async || harness.service.request_export(account, user, true).await)
+        .await
+        .expect_err("hook error must surface even when audit fails");
+    assert!(
+        matches!(hook_failure, PrivacyServiceError::Hook(_)),
+        "{hook_failure:?}"
+    );
+    assert_eq!(hook_calls.snapshot(), ["auth:export"]);
+    let rows = app
+        .scope(async || harness.service.list_exports(account, user).await)
+        .await
+        .expect("list failed exports with audit down");
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].status, PrivacyExportStatusDto::Failed);
 }
 
 // ---------------------------------------------------------------------------
@@ -1342,34 +1595,9 @@ async fn scenario_04_sole_owner_guard_blocks_before_hooks() {
         "the HTTP route must not run hooks"
     );
 
-    // The real PostgreSQL guard reads accounts/account_memberships.
-    app.scope(async move || {
-        let admin = db::connection("admin").expect("admin connection");
-        for statement in [
-            "CREATE TABLE accounts (
-                id UUID PRIMARY KEY,
-                name TEXT NOT NULL DEFAULT 'Org',
-                kind TEXT NOT NULL,
-                owner_user_id UUID NOT NULL,
-                created_at TIMESTAMPTZ NOT NULL DEFAULT now()
-            )",
-            "CREATE TABLE account_memberships (
-                id UUID PRIMARY KEY,
-                account_id UUID NOT NULL,
-                user_id UUID NOT NULL,
-                role TEXT NOT NULL,
-                created_at TIMESTAMPTZ NOT NULL DEFAULT now()
-            )",
-            "GRANT SELECT ON accounts, account_memberships TO app_user",
-        ] {
-            admin
-                .query(statement)
-                .statement()
-                .await
-                .expect("create stand-in tenancy tables");
-        }
-    })
-    .await;
+    // The real PostgreSQL guard reads accounts/account_memberships, with
+    // account_memberships protected by fail-closed tenant RLS.
+    create_standin_tenancy(app).await;
 
     let guard = PostgresSoleOwnerGuard::new();
     // No organization: nothing to block.
@@ -1469,17 +1697,80 @@ async fn scenario_04_sole_owner_guard_blocks_before_hooks() {
         .expect("guard allows ownership transfer");
     assert!(blocks.is_empty(), "{blocks:?}");
 
-    app.scope(async || {
-        let admin = db::connection("admin").expect("admin connection");
-        for statement in ["DROP TABLE account_memberships", "DROP TABLE accounts"] {
-            admin
-                .query(statement)
-                .statement()
+    // The stand-in membership table is fail-closed under RLS: unscoped reads
+    // return no rows while the SECURITY DEFINER helper resolves the user's
+    // accounts before a tenant GUC is bound.
+    let unscoped_memberships = app
+        .scope(async || {
+            let app_connection = db::connection("app").expect("app connection");
+            app_connection
+                .query("SELECT count(*) FROM account_memberships")
+                .scalar::<i64>()
                 .await
-                .expect("drop stand-in tenancy tables");
-        }
-    })
-    .await;
+                .expect("unscoped membership count")
+                .unwrap_or(-1)
+        })
+        .await;
+    assert_eq!(unscoped_memberships, 0, "RLS must hide memberships without a tenant");
+    let resolved_memberships = app
+        .scope(async move || {
+            let app_connection = db::connection("app").expect("app connection");
+            app_connection
+                .query(AssertSqlSafe(format!(
+                    "SELECT count(*) FROM app_user_memberships('{user}')"
+                )))
+                .scalar::<i64>()
+                .await
+                .expect("security definer memberships")
+                .unwrap_or(-1)
+        })
+        .await;
+    assert_eq!(resolved_memberships, 1, "function resolves the user's membership");
+
+    // Audit-sink failure never masks a sole-owner refusal: the guard block
+    // still returns SoleOwnerBlocked and the HTTP route still answers 409.
+    harness.audit.set_failing(true);
+    let blocked_with_bad_audit = app
+        .scope(async || {
+            harness
+                .service
+                .request_deletion(
+                    account,
+                    user,
+                    PrivacyDeletionModeDto::Delete,
+                    PrivacyDeletionScopeDto::Account,
+                    None,
+                )
+                .await
+        })
+        .await
+        .expect_err("audit failure must not mask the sole-owner refusal");
+    assert!(
+        matches!(blocked_with_bad_audit, PrivacyServiceError::SoleOwnerBlocked(_)),
+        "{blocked_with_bad_audit:?}"
+    );
+    let blocked_response = app
+        .post("/settings/privacy/deletions")
+        .header("x-test-user-id", user.to_string())
+        .header("x-account-id", account.to_string())
+        .header("x-test-permissions", PERM_PRIVACY_DELETE)
+        .json(json!({ "mode": "delete", "scope": "account" }))
+        .await;
+    blocked_response.assert_conflict();
+    let blocked_rows = app
+        .scope(async || harness.service.list_deletions(account, user).await)
+        .await
+        .expect("list blocked deletions");
+    assert_eq!(blocked_rows.len(), 4, "{blocked_rows:?}");
+    assert!(
+        blocked_rows
+            .iter()
+            .all(|row| row.status == PrivacyDeletionStatusDto::BlockedSoleOwner),
+        "{blocked_rows:?}"
+    );
+    harness.audit.set_failing(false);
+
+    drop_standin_tenancy(app).await;
 }
 
 // ---------------------------------------------------------------------------
@@ -1603,6 +1894,59 @@ async fn scenario_05_consent_lifecycle_and_module_hook() {
         3
     );
 
+    // Consent tokens are trimmed before persistence and lookup.
+    let trim_user = UserId::new();
+    let mut trimmed_input = RecordConsentInput::new("  policy_updates  ", " 2026-03 ");
+    trimmed_input.ip_address = Some("203.0.113.8".to_owned());
+    let trimmed = app
+        .scope(async || {
+            harness
+                .service
+                .record_consent(account, trim_user, trimmed_input.clone())
+                .await
+        })
+        .await
+        .expect("trimmed consent");
+    assert_eq!(trimmed.purpose, "policy_updates");
+    assert_eq!(trimmed.policy_version, "2026-03");
+    let withdrawn_trimmed = app
+        .scope(async || {
+            harness
+                .service
+                .withdraw_consent(account, trim_user, "  policy_updates  ")
+                .await
+        })
+        .await
+        .expect("trimmed withdraw");
+    assert_eq!(withdrawn_trimmed.id, trimmed.id);
+    assert_eq!(withdrawn_trimmed.status, PrivacyConsentStatusDto::Withdrawn);
+
+    // A concurrent duplicate grant is reconciled idempotently through the
+    // unique active-consent index instead of surfacing a database error.
+    let concurrent_user = UserId::new();
+    let concurrent_input = RecordConsentInput::new("analytics", "2026-04");
+    let (first, second) = app
+        .scope(async || {
+            let service = harness.service.clone();
+            let input_a = concurrent_input.clone();
+            let input_b = concurrent_input.clone();
+            tokio::join!(
+                service.record_consent(account, concurrent_user, input_a),
+                service.record_consent(account, concurrent_user, input_b)
+            )
+        })
+        .await;
+    let first = first.expect("first concurrent consent");
+    let second = second.expect("second concurrent consent");
+    assert_eq!(first.id, second.id);
+    assert_eq!(first.status, PrivacyConsentStatusDto::Granted);
+    assert_eq!(second.status, PrivacyConsentStatusDto::Granted);
+    let concurrent_rows = app
+        .scope(async || harness.service.list_consents(account, concurrent_user).await)
+        .await
+        .expect("concurrent consent rows");
+    assert_eq!(concurrent_rows.len(), 1, "{concurrent_rows:?}");
+
     // Consent history is tenant isolated.
     let other = app
         .scope(async || harness.service.list_consents(other_account, user).await)
@@ -1666,7 +2010,8 @@ async fn scenario_05_consent_lifecycle_and_module_hook() {
             admin
                 .query(AssertSqlSafe(format!(
                     "SELECT count(*) FROM privacy_consents
-                     WHERE account_id = '{account}' AND ip_address IS NOT NULL"
+                     WHERE account_id = '{account}' AND user_id = '{user}'
+                       AND ip_address IS NOT NULL"
                 )))
                 .scalar::<i64>()
                 .await
@@ -1731,13 +2076,33 @@ async fn scenario_06_http_rbac_provider_boot_and_types() {
         .json(json!({}))
         .await
         .assert_forbidden();
-    app.post("/settings/privacy/exports")
+    let export_response = app
+        .post("/settings/privacy/exports")
         .header("x-test-user-id", user.to_string())
         .header("x-account-id", account.to_string())
         .header("x-test-permissions", PERM_PRIVACY_EXPORT)
         .json(json!({ "scope": "global" }))
-        .await
-        .assert_ok();
+        .await;
+    export_response.assert_ok();
+    assert_eq!(
+        export_response.header("cache-control"),
+        Some("private, no-store")
+    );
+    let export_id = export_response.json()["export"]["id"]
+        .as_str()
+        .expect("export id")
+        .to_owned();
+    let download_response = app
+        .post(format!("/settings/privacy/exports/{export_id}/download-url"))
+        .header("x-test-user-id", user.to_string())
+        .header("x-account-id", account.to_string())
+        .header("x-test-permissions", PERM_PRIVACY_EXPORT)
+        .await;
+    download_response.assert_ok();
+    assert_eq!(
+        download_response.header("cache-control"),
+        Some("private, no-store")
+    );
     app.get("/settings/privacy/exports")
         .header("x-test-user-id", user.to_string())
         .header("x-account-id", account.to_string())
@@ -1758,15 +2123,44 @@ async fn scenario_06_http_rbac_provider_boot_and_types() {
         .header("x-test-user-id", user.to_string())
         .header("x-account-id", account.to_string())
         .header("x-test-permissions", PERM_PRIVACY_CONSENT)
+        .header("user-agent", "KitHttp/1.0")
         .json(json!({
             "purpose": "analytics",
             "policy_version": "v1",
             "ip_address": "203.0.113.11",
+            "user_agent": "Spoofed/9.9",
             "metadata": { "channel": "web" }
         }))
         .await;
     consent.assert_ok();
     assert_eq!(consent.json()["consent"]["status"], json!("granted"));
+    let consent_id = consent.json()["consent"]["id"]
+        .as_str()
+        .expect("consent id")
+        .to_owned();
+    let stored_contact = app
+        .scope(async move || {
+            let admin = db::connection("admin").expect("admin connection");
+            admin
+                .query(AssertSqlSafe(format!(
+                    "SELECT ip_address, user_agent FROM privacy_consents WHERE id = '{consent_id}'"
+                )))
+                .select_one_as::<ConsentContactRow>()
+                .await
+                .expect("stored consent contact")
+                .expect("consent row exists")
+        })
+        .await;
+    assert_eq!(
+        stored_contact.ip_address.as_deref(),
+        Some("127.0.0.1"),
+        "ip must come from the request, not the JSON body"
+    );
+    assert_eq!(
+        stored_contact.user_agent.as_deref(),
+        Some("KitHttp/1.0"),
+        "user agent must come from the request header"
+    );
     app.get("/settings/privacy/consents")
         .header("x-test-user-id", user.to_string())
         .header("x-account-id", account.to_string())
@@ -1828,7 +2222,7 @@ async fn scenario_06_http_rbac_provider_boot_and_types() {
                 .add_connection("superuser", ConnectionConfig::new(super_db_url()));
         })
         .with_providers(|providers: &mut Providers| {
-            providers.add(PrivacyServiceProvider);
+            providers.add(PrivacyServiceProvider::default());
             providers.add(KitCoreServiceProvider);
         })
         .create();
@@ -1879,6 +2273,356 @@ async fn scenario_06_http_rbac_provider_boot_and_types() {
         );
     }
     assert!(first_files.iter().any(|name| name == "privacy.ts"));
+}
+
+// ---------------------------------------------------------------------------
+// Scenario 7: hook-level sole-owner refusals with notices, and global scope
+// resolution under real RLS across multiple accounts
+// ---------------------------------------------------------------------------
+
+#[tokio::test]
+async fn scenario_07_sole_owner_hook_and_global_scope_under_rls() {
+    let _lock = PG_LOCK.lock().await;
+
+    // Hook-level sole-owner refusal combined with billing and privacy
+    // retention notices still surfaces blocked_sole_owner and preserves every
+    // report and notice on the recorded row.
+    let tenancy_hook =
+        FakeHook::new("tenancy", auth_export_fixture()).retaining(SOLE_OWNER_REASON, 0);
+    let billing_hook = FakeHook::new("billing", billing_export_fixture())
+        .retaining("invoices retained for 5 years under fiscal law", 4);
+    let harness = Harness::new(
+        vec![
+            Arc::new(tenancy_hook),
+            Arc::new(billing_hook),
+            Arc::new(PrivacyModuleHook::new()),
+        ],
+        Arc::new(NoopSoleOwnerGuard),
+        PrivacyConfig::default(),
+    );
+    harness.prepare().await;
+    let app = &harness.app;
+    let account = AccountId::new();
+    let user = UserId::new();
+    app.scope(async || {
+        harness
+            .service
+            .record_consent(account, user, RecordConsentInput::new("marketing_email", "v1"))
+            .await
+    })
+    .await
+    .expect("seed consent for retention notice");
+
+    let blocked = app
+        .scope(async || {
+            harness
+                .service
+                .request_deletion(
+                    account,
+                    user,
+                    PrivacyDeletionModeDto::Delete,
+                    PrivacyDeletionScopeDto::Account,
+                    None,
+                )
+                .await
+        })
+        .await
+        .expect_err("hook-level sole-owner refusal must block");
+    match &blocked {
+        PrivacyServiceError::SoleOwnerBlocked(blocks) => {
+            assert_eq!(blocks.len(), 1);
+            assert_eq!(blocks[0].reason, SOLE_OWNER_REASON);
+        }
+        other => panic!("unexpected error: {other:?}"),
+    }
+    let rows = app
+        .scope(async || harness.service.list_deletions(account, user).await)
+        .await
+        .expect("list blocked deletion");
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].status, PrivacyDeletionStatusDto::BlockedSoleOwner);
+    assert_eq!(rows[0].module_reports.len(), 3, "{rows:?}");
+    assert_eq!(rows[0].retention_notices.len(), 3, "{rows:?}");
+    let notice_modules: Vec<&str> = rows[0]
+        .retention_notices
+        .iter()
+        .map(|notice| notice.module_id.as_str())
+        .collect();
+    assert_eq!(notice_modules, ["tenancy", "billing", MODULE_ID]);
+    assert!(
+        rows[0]
+            .retention_notices
+            .iter()
+            .any(|notice| notice.reason.contains("sole owner"))
+    );
+    assert!(
+        rows[0]
+            .retention_notices
+            .iter()
+            .any(|notice| notice.reason.contains("fiscal"))
+    );
+    assert!(
+        rows[0]
+            .retention_notices
+            .iter()
+            .any(|notice| notice.reason.contains("consent history retained"))
+    );
+
+    let response = app
+        .post("/settings/privacy/deletions")
+        .header("x-test-user-id", user.to_string())
+        .header("x-account-id", account.to_string())
+        .header("x-test-permissions", PERM_PRIVACY_DELETE)
+        .json(json!({ "mode": "delete", "scope": "account" }))
+        .await;
+    response.assert_conflict();
+    assert_eq!(
+        response.json()["blocks"].as_array().map(Vec::len),
+        Some(1)
+    );
+
+    // Global-scope PrivacyModuleHook resolves every account the user belongs
+    // to or owns, under real RLS across multiple accounts.
+    let harness = Harness::new(
+        vec![Arc::new(PrivacyModuleHook::new())],
+        Arc::new(NoopSoleOwnerGuard),
+        PrivacyConfig::default(),
+    );
+    harness.prepare().await;
+    let app = &harness.app;
+    create_standin_tenancy(app).await;
+
+    let member_account = AccountId::new();
+    let owned_account = AccountId::new();
+    let owned_only_account = AccountId::new();
+    let other_account = AccountId::new();
+    let global_user = UserId::new();
+    let other_user = UserId::new();
+
+    app.scope(async move || {
+        let admin = db::connection("admin").expect("admin connection");
+        for (id, name, kind, owner) in [
+            (member_account, "Member Org", "organization", other_user),
+            (owned_account, "Owned Org", "organization", global_user),
+            (owned_only_account, "Owned Personal", "personal", global_user),
+            (other_account, "Other Org", "organization", other_user),
+        ] {
+            admin
+                .query(AssertSqlSafe(format!(
+                    "INSERT INTO accounts (id, name, kind, owner_user_id)
+                     VALUES ('{id}', '{name}', '{kind}', '{owner}')"
+                )))
+                .statement()
+                .await
+                .expect("seed stand-in account");
+        }
+        for (account_id, member, role) in [
+            (member_account, global_user, "member"),
+            (owned_account, global_user, "owner"),
+            (other_account, other_user, "owner"),
+        ] {
+            admin
+                .query(AssertSqlSafe(format!(
+                    "INSERT INTO account_memberships (id, account_id, user_id, role)
+                     VALUES ('{}', '{account_id}', '{member}', '{role}')",
+                    Uuid::now_v7()
+                )))
+                .statement()
+                .await
+                .expect("seed stand-in membership");
+        }
+    })
+    .await;
+
+    let unscoped_memberships = app
+        .scope(async || {
+            let app_connection = db::connection("app").expect("app connection");
+            app_connection
+                .query("SELECT count(*) FROM account_memberships")
+                .scalar::<i64>()
+                .await
+                .expect("unscoped membership count")
+                .unwrap_or(-1)
+        })
+        .await;
+    assert_eq!(unscoped_memberships, 0, "memberships must be fail-closed under RLS");
+
+    for (account_id, purpose, ip) in [
+        (member_account, "member_consent", "203.0.113.1"),
+        (owned_account, "owned_consent", "203.0.113.2"),
+        (owned_only_account, "owned_only_consent", "203.0.113.3"),
+        (other_account, "other_consent", "203.0.113.4"),
+    ] {
+        let mut input = RecordConsentInput::new(purpose, "v1");
+        input.ip_address = Some(ip.to_owned());
+        input.user_agent = Some("KitGlobal/1.0".to_owned());
+        app.scope(async || {
+            harness
+                .service
+                .record_consent(account_id, global_user, input)
+                .await
+        })
+        .await
+        .expect("seed global consent");
+    }
+
+    let completed = app
+        .scope(async || {
+            harness
+                .service
+                .request_export(member_account, global_user, false)
+                .await
+        })
+        .await
+        .expect("global export resolves the account union");
+    assert_eq!(completed.request.scope, "global");
+    assert_eq!(
+        completed.request.modules_exported,
+        [MODULE_ID.to_owned()]
+    );
+    let key = export_key(member_account, global_user, &completed.request.id);
+    let document: Value = serde_json::from_slice(
+        &harness
+            .storage
+            .object(&key)
+            .expect("stored global export")
+            .body,
+    )
+    .expect("global export document");
+    let consents = document["modules"][0]["records"]["consents"]
+        .as_array()
+        .expect("consent array");
+    assert_eq!(consents.len(), 3, "{consents:?}");
+    let purposes: Vec<&str> = consents
+        .iter()
+        .filter_map(|consent| consent["purpose"].as_str())
+        .collect();
+    assert!(purposes.contains(&"member_consent"), "{purposes:?}");
+    assert!(purposes.contains(&"owned_consent"), "{purposes:?}");
+    assert!(purposes.contains(&"owned_only_consent"), "{purposes:?}");
+    assert!(!purposes.contains(&"other_consent"), "{purposes:?}");
+
+    let anonymized = app
+        .scope(async || {
+            harness
+                .service
+                .request_deletion(
+                    member_account,
+                    global_user,
+                    PrivacyDeletionModeDto::Anonymize,
+                    PrivacyDeletionScopeDto::Global,
+                    None,
+                )
+                .await
+        })
+        .await
+        .expect("global anonymization");
+    assert_eq!(anonymized.status, PrivacyDeletionStatusDto::Retained);
+    assert_eq!(anonymized.module_reports[0].records_affected, 3);
+    assert_eq!(anonymized.retention_notices.len(), 1);
+
+    let (remaining_metadata, other_intact) = app
+        .scope(async move || {
+            let admin = db::connection("admin").expect("admin connection");
+            let remaining = admin
+                .query(AssertSqlSafe(format!(
+                    "SELECT count(*) FROM privacy_consents
+                     WHERE user_id = '{global_user}' AND ip_address IS NOT NULL"
+                )))
+                .scalar::<i64>()
+                .await
+                .expect("remaining metadata")
+                .unwrap_or(-1);
+            let other = admin
+                .query(AssertSqlSafe(format!(
+                    "SELECT count(*) FROM privacy_consents
+                     WHERE user_id = '{global_user}' AND purpose = 'other_consent'
+                       AND ip_address IS NOT NULL"
+                )))
+                .scalar::<i64>()
+                .await
+                .expect("other account metadata")
+                .unwrap_or(-1);
+            (remaining, other)
+        })
+        .await;
+    assert_eq!(remaining_metadata, 1, "only the unrelated account is untouched");
+    assert_eq!(other_intact, 1);
+
+    // Global scope with no resolvable account fails closed.
+    let stranger = UserId::new();
+    let failed = app
+        .scope(async || {
+            harness
+                .service
+                .request_export(member_account, stranger, false)
+                .await
+        })
+        .await
+        .expect_err("global scope without accounts must fail closed");
+    assert!(matches!(failed, PrivacyServiceError::Hook(_)), "{failed:?}");
+    let failed_rows = app
+        .scope(async || harness.service.list_exports(member_account, stranger).await)
+        .await
+        .expect("list failed global exports");
+    assert_eq!(failed_rows.len(), 1);
+    assert_eq!(failed_rows[0].status, PrivacyExportStatusDto::Failed);
+
+    // Without tenancy tables, the hook falls back to the active account scope.
+    drop_standin_tenancy(app).await;
+    let fallback_user = UserId::new();
+    app.scope(async || {
+        harness
+            .service
+            .record_consent(
+                member_account,
+                fallback_user,
+                RecordConsentInput::new("fallback_consent", "v1"),
+            )
+            .await
+    })
+    .await
+    .expect("seed fallback consent");
+    let exported = app
+        .scope(async || {
+            laravel::context::add(
+                kit_core::tenancy::ACCOUNT_ID_CONTEXT_KEY,
+                member_account.to_string(),
+            );
+            harness
+                .service
+                .request_export(member_account, fallback_user, false)
+                .await
+        })
+        .await
+        .expect("fallback to the active account context");
+    let key = export_key(member_account, fallback_user, &exported.request.id);
+    let document: Value = serde_json::from_slice(
+        &harness
+            .storage
+            .object(&key)
+            .expect("stored fallback export")
+            .body,
+    )
+    .expect("fallback export document");
+    assert_eq!(
+        document["modules"][0]["records"]["consents"]
+            .as_array()
+            .map(Vec::len),
+        Some(1)
+    );
+
+    let contextless_user = UserId::new();
+    let failed = app
+        .scope(async || {
+            harness
+                .service
+                .request_export(member_account, contextless_user, false)
+                .await
+        })
+        .await
+        .expect_err("no tenancy and no active account must fail closed");
+    assert!(matches!(failed, PrivacyServiceError::Hook(_)), "{failed:?}");
 }
 
 fn read_file(dir: &Path, name: &str) -> String {

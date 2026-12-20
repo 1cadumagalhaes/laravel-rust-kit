@@ -12,7 +12,7 @@
 use serde_json::{Map, Value};
 
 /// Normalized field names that are always removed.
-const EXACT_SECRET_KEYS: [&str; 34] = [
+const EXACT_SECRET_KEYS: [&str; 35] = [
     "password",
     "passwordhash",
     "passwordconfirmation",
@@ -43,6 +43,7 @@ const EXACT_SECRET_KEYS: [&str; 34] = [
     "encryptionkey",
     "encryptionkeyid",
     "keyhash",
+    "salt",
     "salts",
     "totpsecret",
     "otpsecret",
@@ -50,7 +51,7 @@ const EXACT_SECRET_KEYS: [&str; 34] = [
 ];
 
 /// Normalized suffixes that mark a value as secret.
-const SECRET_SUFFIXES: [&str; 10] = [
+const SECRET_SUFFIXES: [&str; 13] = [
     "encrypted",
     "secret",
     "secrets",
@@ -61,6 +62,9 @@ const SECRET_SUFFIXES: [&str; 10] = [
     "password",
     "passwordhash",
     "credential",
+    "salt",
+    "tokenhash",
+    "ciphertext",
 ];
 
 /// Normalized substrings that mark a value as secret anywhere in the name.
@@ -273,6 +277,43 @@ mod tests {
         let (sanitized, redacted) = sanitize_export_value(Value::Null);
         assert_eq!(sanitized, Value::Null);
         assert_eq!(redacted, 0);
+    }
+
+    #[test]
+    fn strips_salt_token_hash_and_ciphertext_keys_and_keeps_flags() {
+        let (sanitized, redacted) = sanitize_export_value(json!({
+            "totp_salt": "totp-salt-live",
+            "reset_token_hash": "reset-hash-live",
+            "key_ciphertext": "cipher-live",
+            "salt": "bare-salt-live",
+            "two_factor_enabled": true,
+            "hasPayerName": true,
+            "hasTaxId": true,
+            "hasPhone": false,
+            "hasBillingAddress": true
+        }));
+        assert_eq!(redacted, 4, "{sanitized}");
+        assert_absent(
+            &sanitized,
+            &["totp-salt-live", "reset-hash-live", "cipher-live", "bare-salt-live"],
+        );
+        assert_eq!(sanitized["two_factor_enabled"], json!(true));
+        assert_eq!(sanitized["hasPayerName"], json!(true));
+        assert_eq!(sanitized["hasTaxId"], json!(true));
+        assert_eq!(sanitized["hasPhone"], json!(false));
+        assert_eq!(sanitized["hasBillingAddress"], json!(true));
+        for key in ["totp_salt", "reset_token_hash", "key_ciphertext", "salt"] {
+            assert!(is_secret_key(key), "`{key}` must be stripped");
+        }
+        for key in [
+            "two_factor_enabled",
+            "hasPayerName",
+            "hasTaxId",
+            "hasPhone",
+            "hasBillingAddress",
+        ] {
+            assert!(!is_secret_key(key), "`{key}` must be preserved");
+        }
     }
 
     #[test]

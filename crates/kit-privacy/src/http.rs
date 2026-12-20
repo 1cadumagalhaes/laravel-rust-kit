@@ -116,12 +116,7 @@ async fn create_export(service: Inject<PrivacyService>, request: Request) -> Res
         .request_export(tenant.account_id, user_id, scope)
         .await
     {
-        Ok(completed) => Json(json!({
-            "export": completed.request,
-            "downloadUrl": completed.download_url,
-            "downloadExpiresAt": completed.download_expires_at,
-        }))
-        .into_response(),
+        Ok(completed) => export_completed_response(&completed),
         Err(err) => privacy_error_response(&err),
     }
 }
@@ -147,12 +142,7 @@ async fn issue_export_download_url(
         .issue_export_download_url(tenant.account_id, user_id, request_id)
         .await
     {
-        Ok(completed) => Json(json!({
-            "export": completed.request,
-            "downloadUrl": completed.download_url,
-            "downloadExpiresAt": completed.download_expires_at,
-        }))
-        .into_response(),
+        Ok(completed) => export_completed_response(&completed),
         Err(err) => privacy_error_response(&err),
     }
 }
@@ -242,7 +232,7 @@ async fn create_consent(service: Inject<PrivacyService>, request: Request) -> Re
         Ok(map) => map,
         Err(response) => return response,
     };
-    let consent = match parse_consent_input(&input) {
+    let consent = match parse_consent_input(&input, &request) {
         Ok(input) => input,
         Err(message) => return error_json(StatusCode::BAD_REQUEST, message),
     };
@@ -329,6 +319,16 @@ fn require_actor_and_tenant(
     Ok((actor.clone(), tenant.clone()))
 }
 
+fn export_completed_response(completed: &crate::service::CompletedExport) -> Response {
+    Json(json!({
+        "export": completed.request,
+        "downloadUrl": completed.download_url,
+        "downloadExpiresAt": completed.download_expires_at,
+    }))
+    .into_response()
+    .with_header("cache-control", "private, no-store")
+}
+
 fn error_json(status: StatusCode, message: &'static str) -> Response {
     (status, Json(json!({ "error": message }))).into_response()
 }
@@ -342,6 +342,9 @@ fn privacy_error_response(err: &PrivacyServiceError) -> Response {
             error_json(StatusCode::NOT_FOUND, "privacy record not found")
         }
         PrivacyServiceError::Forbidden(_) => error_json(StatusCode::FORBIDDEN, "forbidden"),
+        PrivacyServiceError::Conflict(_) => {
+            error_json(StatusCode::CONFLICT, "privacy operation conflict")
+        }
         PrivacyServiceError::ExportExpired(_) => {
             error_json(StatusCode::GONE, "privacy export has expired")
         }
@@ -401,7 +404,10 @@ fn required_deletion_scope(
     }
 }
 
-fn parse_consent_input(input: &Map<String, Value>) -> Result<RecordConsentInput, &'static str> {
+fn parse_consent_input(
+    input: &Map<String, Value>,
+    request: &Request,
+) -> Result<RecordConsentInput, &'static str> {
     let purpose = first_string(input, &["purpose"]).ok_or("missing purpose")?;
     let policy_version = first_string(input, &["policy_version", "policyVersion"])
         .ok_or("missing policy_version")?;
@@ -410,12 +416,17 @@ fn parse_consent_input(input: &Map<String, Value>) -> Result<RecordConsentInput,
         Some(value) if value.is_object() => value.clone(),
         Some(_) => return Err("invalid metadata"),
     };
+    let user_agent = request
+        .header("user-agent")
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .map(ToOwned::to_owned);
     Ok(RecordConsentInput {
         purpose: purpose.to_owned(),
         policy_version: policy_version.to_owned(),
         source: first_string(input, &["source"]).map(ToOwned::to_owned),
-        ip_address: first_string(input, &["ip_address", "ipAddress"]).map(ToOwned::to_owned),
-        user_agent: first_string(input, &["user_agent", "userAgent"]).map(ToOwned::to_owned),
+        ip_address: Some(request.ip().to_string()),
+        user_agent,
         metadata,
     })
 }
@@ -457,28 +468,58 @@ mod tests {
         assert!(required_deletion_mode(&map(&json!({ "mode": "drop" }))).is_err());
     }
 
+    fn test_request(user_agent: Option<&str>) -> Request {
+        let mut builder = http::Request::builder().uri("/settings/privacy/consents");
+        if let Some(user_agent) = user_agent {
+            builder = builder.header("user-agent", user_agent);
+        }
+        Request::from_http(
+            builder
+                .body(laravel::axum::body::Body::empty())
+                .expect("test request"),
+        )
+    }
+
     #[test]
-    fn consent_input_reads_camel_and_snake_case() {
-        let parsed = parse_consent_input(&map(&json!({
-            "purpose": "marketing_email",
-            "policyVersion": "2026-12-20",
-            "source": "signup",
-            "ipAddress": "203.0.113.7",
-            "metadata": { "channel": "web" }
-        })))
+    fn consent_input_uses_request_metadata_and_ignores_body_spoofing() {
+        let request = test_request(Some("KitTest/2.0"));
+        let parsed = parse_consent_input(
+            &map(&json!({
+                "purpose": "marketing_email",
+                "policyVersion": "2026-12-20",
+                "source": "signup",
+                "ipAddress": "203.0.113.7",
+                "user_agent": "Spoofed/1.0",
+                "metadata": { "channel": "web" }
+            })),
+            &request,
+        )
         .expect("valid consent input");
         assert_eq!(parsed.purpose, "marketing_email");
         assert_eq!(parsed.policy_version, "2026-12-20");
         assert_eq!(parsed.source.as_deref(), Some("signup"));
-        assert_eq!(parsed.ip_address.as_deref(), Some("203.0.113.7"));
+        assert_eq!(parsed.ip_address.as_deref(), Some("0.0.0.0"));
+        assert_eq!(parsed.user_agent.as_deref(), Some("KitTest/2.0"));
         assert_eq!(parsed.metadata["channel"], json!("web"));
 
-        assert!(parse_consent_input(&map(&json!({ "purpose": "x" }))).is_err());
-        assert!(parse_consent_input(&map(&json!({
-            "purpose": "x",
-            "policy_version": "v1",
-            "metadata": "nope"
-        })))
+        let no_agent = parse_consent_input(
+            &map(&json!({ "purpose": "x", "policy_version": "v1" })),
+            &test_request(None),
+        )
+        .expect("minimal consent input");
+        assert_eq!(no_agent.user_agent, None);
+
+        assert!(
+            parse_consent_input(&map(&json!({ "purpose": "x" })), &test_request(None)).is_err()
+        );
+        assert!(parse_consent_input(
+            &map(&json!({
+                "purpose": "x",
+                "policy_version": "v1",
+                "metadata": "nope"
+            })),
+            &test_request(None)
+        )
         .is_err());
     }
 

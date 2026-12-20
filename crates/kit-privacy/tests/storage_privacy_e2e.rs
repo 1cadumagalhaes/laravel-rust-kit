@@ -89,7 +89,7 @@ fn base_builder(privacy: PrivacyService, storage: StorageService) -> Application
                 .add_connection("superuser", ConnectionConfig::new(super_db_url()));
         })
         .with_providers(|providers: &mut Providers| {
-            providers.add(PrivacyServiceProvider);
+            providers.add(PrivacyServiceProvider::default());
             providers.add(KitCoreServiceProvider);
         })
         .with_services(move |app| {

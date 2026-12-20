@@ -51,6 +51,9 @@ impl SoleOwnerBlock {
 }
 
 /// A check that refuses deletion for a sole owner.
+///
+/// The service consults the guard **before** running any privacy hook, so a
+/// sole-owner refusal never lets a module partially mutate its data.
 #[async_trait]
 pub trait SoleOwnerGuard: Send + Sync {
     /// Return every organization account that blocks the subject's deletion.

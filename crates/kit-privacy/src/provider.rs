@@ -1,7 +1,6 @@
 //! `PrivacyServiceProvider` and module wiring.
 
-#[cfg(feature = "postgres")]
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 
 use kit_core::extensions::PrivacyRegistryExt;
 use kit_core::InertiaPage;
@@ -12,7 +11,7 @@ use kit_core::registries::{
     PageContractRegistryExt, PermissionDef, PermissionRegistryExt,
 };
 use laravel::config::{Config, Env};
-use laravel::container::Registrar;
+use laravel::container::{Container, Registrar};
 use laravel::foundation::{Providers, ServiceProvider};
 
 use crate::config::{
@@ -40,20 +39,63 @@ laravel::db::migrations!(pub fn migrations = "database/migrations");
 /// [`PrivacyService`](crate::PrivacyService): building it requires a storage
 /// driver, a sole-owner guard, and the audit/privacy registries, which belong
 /// to the host application.
-#[derive(Debug, Clone, Copy, Default)]
-pub struct PrivacyServiceProvider;
+#[derive(Debug, Clone, Default)]
+pub struct PrivacyServiceProvider {
+    config_error: Arc<Mutex<Option<String>>>,
+    resolved_config: Arc<Mutex<Option<PrivacyConfig>>>,
+}
+
+impl PrivacyServiceProvider {
+    /// Build a provider that reads `PRIVACY_*` settings from the environment.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    fn resolved_config(&self) -> PrivacyConfig {
+        self.resolved_config
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+            .unwrap_or_default()
+    }
+}
 
 impl ServiceProvider for PrivacyServiceProvider {
     fn providers(&self, providers: &mut Providers) {
         providers.add(KitCoreServiceProvider);
     }
 
-    fn config(&self, config: &mut Config, _env: &Env) {
-        config.set(PrivacyConfig::default());
+    fn config(&self, config: &mut Config, env: &Env) {
+        let (resolved, config_error) = match PrivacyConfig::from_env(env) {
+            Ok(value) => (value, None),
+            Err(error) => (PrivacyConfig::default(), Some(error.to_string())),
+        };
+        *self
+            .config_error
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = config_error;
+        *self
+            .resolved_config
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = Some(resolved.clone());
+        config.set(resolved);
+    }
+
+    async fn boot(&self, _app: &Container) -> laravel::Result<()> {
+        if let Some(message) = self
+            .config_error
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+        {
+            return Err(laravel::Error::msg(message));
+        }
+        Ok(())
     }
 
     fn register(&self, app: &mut Registrar) {
-        let privacy_config = app.config().section::<PrivacyConfig>().clone();
+        let privacy_config = self.resolved_config();
         let route_prefix = privacy_config.route_prefix.clone();
 
         #[cfg(feature = "postgres")]
@@ -124,7 +166,7 @@ mod tests {
         let app = Application::configure()
             .replace_env(Env::default())
             .with_providers(|providers| {
-                providers.add(PrivacyServiceProvider);
+                providers.add(PrivacyServiceProvider::default());
                 providers.add(KitCoreServiceProvider);
             })
             .create();
@@ -175,5 +217,41 @@ mod tests {
         let config = app.resolve::<PrivacyConfig>().await;
         assert_eq!(config.route_prefix, "/settings/privacy");
         assert!(config.allow_self_deletion);
+    }
+
+    #[tokio::test]
+    async fn provider_reads_env_and_fails_boot_closed_on_invalid_config() {
+        let app = Application::configure()
+            .replace_env(Env::from_iter([
+                ("PRIVACY_ROUTE_PREFIX", "/account/privacy"),
+                ("PRIVACY_EXPORT_URL_TTL_SECS", "120"),
+                ("PRIVACY_EXPORT_RETENTION_SECS", "600"),
+                ("PRIVACY_ALLOW_SELF_DELETION", "false"),
+            ]))
+            .with_providers(|providers| {
+                providers.add(PrivacyServiceProvider::default());
+            })
+            .create();
+        app.boot().await.expect("valid env boots");
+        let config = app.resolve::<PrivacyConfig>().await;
+        assert_eq!(config.route_prefix, "/account/privacy");
+        assert_eq!(config.export_url_ttl_secs, 120);
+        assert_eq!(config.export_retention_secs, 600);
+        assert!(!config.allow_self_deletion);
+
+        let broken = Application::configure()
+            .replace_env(Env::from_iter([("PRIVACY_ALLOW_SELF_DELETION", "maybe")]))
+            .with_providers(|providers| {
+                providers.add(PrivacyServiceProvider::default());
+            })
+            .create();
+        let error = broken
+            .boot()
+            .await
+            .expect_err("invalid config must fail closed");
+        assert!(
+            error.to_string().contains("PRIVACY_ALLOW_SELF_DELETION"),
+            "{error}"
+        );
     }
 }

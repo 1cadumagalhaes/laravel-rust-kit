@@ -10,6 +10,7 @@
 //! events the service emits carry identifiers and counters only: never record
 //! bodies, tokens, or personal data.
 
+use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use async_trait::async_trait;
@@ -182,25 +183,90 @@ impl PrivacyService {
             account_id: scope_to_account.then_some(account_id),
         };
 
-        let bundles = match self.privacy_registry.export_all(&subject).await {
-            Ok(bundles) => bundles,
+        let mut staged_object_key: Option<String> = None;
+        let result = self
+            .run_export(
+                account_id,
+                user_id,
+                request_id,
+                scope_to_account,
+                scope,
+                &subject,
+                &mut staged_object_key,
+            )
+            .await;
+
+        match result {
+            Ok(completed) => {
+                let request = &completed.request;
+                self.audit_registry
+                    .dispatch(&AuditEvent {
+                        account_id: Some(account_id),
+                        actor_id: Some(user_id),
+                        target_type: Some("privacy_export".to_owned()),
+                        target_id: Some(request_id.to_string()),
+                        ..AuditEvent::new(
+                            AUDIT_EXPORT_COMPLETED,
+                            json!({
+                                "request_id": request_id.to_string(),
+                                "scope": scope.as_str(),
+                                "module_count": request.modules_exported.len(),
+                                "size_bytes": request.size_bytes.unwrap_or(0),
+                                "redacted_field_count": request.redacted_field_count,
+                                "sha256_hex": request.sha256_hex.clone().unwrap_or_default(),
+                            }),
+                        )
+                    })
+                    .await?;
+                Ok(completed)
+            }
             Err(error) => {
+                if let Some(object_key) = staged_object_key {
+                    let tenant_storage =
+                        TenantScopedStorage::new(account_id, self.storage.clone());
+                    if let Err(cleanup) = tenant_storage.delete(&object_key).await {
+                        tracing::warn!(
+                            request_id = %request_id,
+                            object_key = %object_key,
+                            error = %cleanup,
+                            "staged privacy export could not be cleaned up after failure"
+                        );
+                    }
+                }
                 let message = sanitize_error_message(&error.to_string());
                 if let Err(secondary) = self
                     .mark_export_failed(account_id, request_id, &message)
                     .await
                 {
-                    tracing::error!(
+                    tracing::warn!(
                         request_id = %request_id,
                         error = %secondary,
                         "privacy export failure could not be recorded"
                     );
                 }
                 self.emit_export_failed(account_id, user_id, request_id, scope)
-                    .await?;
-                return Err(PrivacyServiceError::Hook(error));
+                    .await;
+                Err(error)
             }
-        };
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn run_export(
+        &self,
+        account_id: AccountId,
+        user_id: UserId,
+        request_id: Uuid,
+        scope_to_account: bool,
+        scope: PrivacyDeletionScopeDto,
+        subject: &PrivacySubject,
+        staged_object_key: &mut Option<String>,
+    ) -> Result<CompletedExport, PrivacyServiceError> {
+        let bundles = self
+            .privacy_registry
+            .export_all(subject)
+            .await
+            .map_err(PrivacyServiceError::Hook)?;
 
         let mut redacted_field_count = 0_u64;
         let mut modules_exported = Vec::with_capacity(bundles.len());
@@ -245,6 +311,7 @@ impl PrivacyService {
                 Some("application/json"),
             )
             .await?;
+        *staged_object_key = Some(object_key.clone());
 
         let now = IsoDateTime::now();
         let download_expires_at = deadline(now, self.config.export_url_ttl_secs)?;
@@ -267,26 +334,6 @@ impl PrivacyService {
                 &modules_exported,
                 expires_at,
             )
-            .await?;
-
-        self.audit_registry
-            .dispatch(&AuditEvent {
-                account_id: Some(account_id),
-                actor_id: Some(user_id),
-                target_type: Some("privacy_export".to_owned()),
-                target_id: Some(request_id.to_string()),
-                ..AuditEvent::new(
-                    AUDIT_EXPORT_COMPLETED,
-                    json!({
-                        "request_id": request_id.to_string(),
-                        "scope": scope.as_str(),
-                        "module_count": modules_exported.len(),
-                        "size_bytes": size_bytes,
-                        "redacted_field_count": redacted_field_count,
-                        "sha256_hex": sha256_hex,
-                    }),
-                )
-            })
             .await?;
 
         Ok(CompletedExport {
@@ -419,6 +466,12 @@ impl PrivacyService {
     /// `blocked_sole_owner` and the caller receives
     /// [`PrivacyServiceError::SoleOwnerBlocked`].
     ///
+    /// [`SoleOwnerGuard`] is the authoritative pre-hook gate, so modules never
+    /// partially mutate state before a refusal. Hook-level sole-owner refusals
+    /// are still detected as defense in depth and surface the same
+    /// [`PrivacyServiceError::SoleOwnerBlocked`] result while preserving every
+    /// module report and retention notice on the recorded row.
+    ///
     /// # Errors
     ///
     /// Returns [`PrivacyServiceError::Forbidden`] when self-service deletion is
@@ -473,10 +526,18 @@ impl PrivacyService {
                         reason: block.reason.clone(),
                     })
                     .collect();
-                self.mark_deletion_blocked(account_id, request_id, &notices, None)
-                    .await?;
+                if let Err(secondary) = self
+                    .mark_deletion_blocked(account_id, request_id, &notices, None)
+                    .await
+                {
+                    tracing::warn!(
+                        request_id = %request_id,
+                        error = %secondary,
+                        "sole owner deletion block could not be recorded"
+                    );
+                }
                 self.emit_deletion_blocked(account_id, user_id, request_id)
-                    .await?;
+                    .await;
                 return Err(PrivacyServiceError::SoleOwnerBlocked(blocks));
             }
         }
@@ -515,7 +576,7 @@ impl PrivacyService {
             })
             .collect();
 
-        if !notices.is_empty() && sole_owner_refusals.len() == notices.len() {
+        if !sole_owner_refusals.is_empty() {
             let blocks: Vec<SoleOwnerBlock> = sole_owner_refusals
                 .iter()
                 .map(|notice| SoleOwnerBlock {
@@ -525,10 +586,18 @@ impl PrivacyService {
                     reason: notice.reason.clone(),
                 })
                 .collect();
-            self.mark_deletion_blocked(account_id, request_id, &notices, Some(&reports))
-                .await?;
+            if let Err(secondary) = self
+                .mark_deletion_blocked(account_id, request_id, &notices, Some(&reports))
+                .await
+            {
+                tracing::warn!(
+                    request_id = %request_id,
+                    error = %secondary,
+                    "sole owner deletion block could not be recorded"
+                );
+            }
             self.emit_deletion_blocked(account_id, user_id, request_id)
-                .await?;
+                .await;
             return Err(PrivacyServiceError::SoleOwnerBlocked(blocks));
         }
 
@@ -537,9 +606,24 @@ impl PrivacyService {
         } else {
             PrivacyDeletionStatusDto::Retained
         };
-        let request = self
+        let request = match self
             .mark_deletion_finished(account_id, request_id, status, &reports, &notices)
-            .await?;
+            .await
+        {
+            Ok(request) => request,
+            Err(error) => {
+                self.record_deletion_failure(
+                    account_id,
+                    user_id,
+                    request_id,
+                    mode,
+                    scope,
+                    &error.to_string(),
+                )
+                .await;
+                return Err(error);
+            }
+        };
 
         let records_affected: u64 = reports.iter().map(|report| report.records_affected).sum();
         self.audit_registry
@@ -618,19 +702,16 @@ impl PrivacyService {
         user_id: UserId,
         input: RecordConsentInput,
     ) -> Result<PrivacyConsentDto, PrivacyServiceError> {
-        validate_consent_token("purpose", &input.purpose)?;
-        validate_consent_token("policy_version", &input.policy_version)?;
+        let purpose = input.purpose.trim().to_owned();
+        let policy_version = input.policy_version.trim().to_owned();
+        validate_consent_token("purpose", &purpose)?;
+        validate_consent_token("policy_version", &policy_version)?;
         if !input.metadata.is_object() {
             return Err(PrivacyServiceError::InvalidInput(
                 "consent metadata must be a JSON object".to_owned(),
             ));
         }
 
-        let consent_id = Uuid::now_v7();
-        let account = account_id.as_uuid();
-        let user = user_id.as_uuid();
-        let purpose = input.purpose.clone();
-        let policy_version = input.policy_version.clone();
         let source = input
             .source
             .clone()
@@ -640,9 +721,80 @@ impl PrivacyService {
         let ip_address = input.ip_address.clone();
         let user_agent = input.user_agent.clone();
         let metadata = input.metadata.clone();
-        let limit = 1_i64;
 
-        let (dto, granted) = with_tenant_tx(account_id, async move |tx| {
+        let mut attempts = 0_u32;
+        let (dto, granted) = loop {
+            attempts += 1;
+            let result = self
+                .record_consent_tx(
+                    account_id,
+                    user_id,
+                    purpose.clone(),
+                    policy_version.clone(),
+                    source.clone(),
+                    ip_address.clone(),
+                    user_agent.clone(),
+                    metadata.clone(),
+                )
+                .await;
+            match result {
+                Ok(result) => break result,
+                Err(error) if db::is_unique_violation(&error) => {
+                    if let Some(existing) =
+                        self.active_consent_row(account_id, user_id, &purpose).await?
+                        && existing.policy_version == policy_version
+                    {
+                        break (existing.into_dto(), false);
+                    }
+                    if attempts >= 3 {
+                        return Err(PrivacyServiceError::Conflict(format!(
+                            "consent for purpose `{purpose}` changed concurrently"
+                        )));
+                    }
+                }
+                Err(error) => return Err(db_error(error)),
+            }
+        };
+
+        if granted {
+            self.audit_registry
+                .dispatch(&AuditEvent {
+                    account_id: Some(account_id),
+                    actor_id: Some(user_id),
+                    target_type: Some("privacy_consent".to_owned()),
+                    target_id: Some(dto.id.clone()),
+                    ..AuditEvent::new(
+                        AUDIT_CONSENT_GRANTED,
+                        json!({
+                            "consent_id": dto.id,
+                            "purpose": dto.purpose,
+                            "policy_version": dto.policy_version,
+                        }),
+                    )
+                })
+                .await?;
+        }
+
+        Ok(dto)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn record_consent_tx(
+        &self,
+        account_id: AccountId,
+        user_id: UserId,
+        purpose: String,
+        policy_version: String,
+        source: String,
+        ip_address: Option<String>,
+        user_agent: Option<String>,
+        metadata: Value,
+    ) -> laravel::Result<(PrivacyConsentDto, bool)> {
+        let consent_id = Uuid::now_v7();
+        let account = account_id.as_uuid();
+        let user = user_id.as_uuid();
+        let limit = 1_i64;
+        with_tenant_tx(account_id, async move |tx| {
             let existing = db::query!(
                 tx,
                 "SELECT id, account_id, user_id, purpose, policy_version, status, granted_at,
@@ -720,28 +872,34 @@ impl PrivacyService {
             }
         })
         .await
-        .map_err(db_error)?;
+    }
 
-        if granted {
-            self.audit_registry
-                .dispatch(&AuditEvent {
-                    account_id: Some(account_id),
-                    actor_id: Some(user_id),
-                    target_type: Some("privacy_consent".to_owned()),
-                    target_id: Some(dto.id.clone()),
-                    ..AuditEvent::new(
-                        AUDIT_CONSENT_GRANTED,
-                        json!({
-                            "consent_id": dto.id,
-                            "purpose": dto.purpose,
-                            "policy_version": dto.policy_version,
-                        }),
-                    )
-                })
-                .await?;
-        }
-
-        Ok(dto)
+    async fn active_consent_row(
+        &self,
+        account_id: AccountId,
+        user_id: UserId,
+        purpose: &str,
+    ) -> Result<Option<ConsentRow>, PrivacyServiceError> {
+        let account = account_id.as_uuid();
+        let user = user_id.as_uuid();
+        let purpose = purpose.to_owned();
+        let limit = 1_i64;
+        with_tenant_tx(account_id, async move |tx| {
+            db::query!(
+                tx,
+                "SELECT id, account_id, user_id, purpose, policy_version, status, granted_at,
+                        withdrawn_at, source, metadata, created_at, updated_at
+                 FROM privacy_consents
+                 WHERE account_id = {account} AND user_id = {user} AND purpose = {purpose}
+                   AND status = 'granted'
+                 ORDER BY created_at DESC, id DESC
+                 LIMIT {limit}"
+            )
+            .select_one_as::<ConsentRow>()
+            .await
+        })
+        .await
+        .map_err(db_error)
     }
 
     /// Withdraw the active consent for `purpose`.
@@ -756,10 +914,10 @@ impl PrivacyService {
         user_id: UserId,
         purpose: &str,
     ) -> Result<PrivacyConsentDto, PrivacyServiceError> {
-        validate_consent_token("purpose", purpose)?;
+        let purpose = purpose.trim().to_owned();
+        validate_consent_token("purpose", &purpose)?;
         let account = account_id.as_uuid();
         let user = user_id.as_uuid();
-        let purpose = purpose.to_owned();
         let purpose_query = purpose.clone();
 
         let row = with_tenant_tx(account_id, async move |tx| {
@@ -1112,7 +1270,7 @@ impl PrivacyService {
             .mark_deletion_failed(account_id, request_id, &message)
             .await
         {
-            tracing::error!(
+            tracing::warn!(
                 request_id = %request_id,
                 error = %secondary,
                 "privacy deletion failure could not be recorded"
@@ -1133,7 +1291,7 @@ impl PrivacyService {
             )
         };
         if let Err(audit_error) = self.audit_registry.dispatch(&event).await {
-            tracing::error!(
+            tracing::warn!(
                 request_id = %request_id,
                 error = %audit_error,
                 "privacy deletion failure audit could not be dispatched"
@@ -1170,23 +1328,27 @@ impl PrivacyService {
         user_id: UserId,
         request_id: Uuid,
         scope: PrivacyDeletionScopeDto,
-    ) -> Result<(), PrivacyServiceError> {
-        self.audit_registry
-            .dispatch(&AuditEvent {
-                account_id: Some(account_id),
-                actor_id: Some(user_id),
-                target_type: Some("privacy_export".to_owned()),
-                target_id: Some(request_id.to_string()),
-                ..AuditEvent::new(
-                    AUDIT_EXPORT_FAILED,
-                    json!({
-                        "request_id": request_id.to_string(),
-                        "scope": scope.as_str(),
-                    }),
-                )
-            })
-            .await?;
-        Ok(())
+    ) {
+        let event = AuditEvent {
+            account_id: Some(account_id),
+            actor_id: Some(user_id),
+            target_type: Some("privacy_export".to_owned()),
+            target_id: Some(request_id.to_string()),
+            ..AuditEvent::new(
+                AUDIT_EXPORT_FAILED,
+                json!({
+                    "request_id": request_id.to_string(),
+                    "scope": scope.as_str(),
+                }),
+            )
+        };
+        if let Err(error) = self.audit_registry.dispatch(&event).await {
+            tracing::warn!(
+                request_id = %request_id,
+                error = %error,
+                "privacy export failure audit could not be dispatched"
+            );
+        }
     }
 
     async fn emit_deletion_blocked(
@@ -1194,20 +1356,24 @@ impl PrivacyService {
         account_id: AccountId,
         user_id: UserId,
         request_id: Uuid,
-    ) -> Result<(), PrivacyServiceError> {
-        self.audit_registry
-            .dispatch(&AuditEvent {
-                account_id: Some(account_id),
-                actor_id: Some(user_id),
-                target_type: Some("privacy_deletion".to_owned()),
-                target_id: Some(request_id.to_string()),
-                ..AuditEvent::new(
-                    AUDIT_DELETION_BLOCKED_SOLE_OWNER,
-                    json!({ "request_id": request_id.to_string() }),
-                )
-            })
-            .await?;
-        Ok(())
+    ) {
+        let event = AuditEvent {
+            account_id: Some(account_id),
+            actor_id: Some(user_id),
+            target_type: Some("privacy_deletion".to_owned()),
+            target_id: Some(request_id.to_string()),
+            ..AuditEvent::new(
+                AUDIT_DELETION_BLOCKED_SOLE_OWNER,
+                json!({ "request_id": request_id.to_string() }),
+            )
+        };
+        if let Err(error) = self.audit_registry.dispatch(&event).await {
+            tracing::warn!(
+                request_id = %request_id,
+                error = %error,
+                "privacy deletion blocked audit could not be dispatched"
+            );
+        }
     }
 }
 
@@ -1223,16 +1389,89 @@ impl PrivacyModuleHook {
         Self
     }
 
+    async fn resolve_account_scope(
+        subject: &PrivacySubject,
+        operation: &'static str,
+    ) -> Result<Vec<AccountId>, PrivacyError> {
+        if let Some(account_id) = subject.account_id {
+            return Ok(vec![account_id]);
+        }
+
+        let user = subject.user_id.as_uuid();
+        let tenancy_present = db::query!(
+            "SELECT (to_regclass('public.accounts') IS NOT NULL
+                AND (to_regproc('public.app_user_memberships(uuid)') IS NOT NULL
+                    OR to_regprocedure('public.app_user_memberships(uuid)') IS NOT NULL)) AS present"
+        )
+        .scalar::<bool>()
+        .await
+        .map_err(|error| hook_failure(operation, &error))?
+        .unwrap_or(false);
+
+        if tenancy_present {
+            let mut accounts = BTreeSet::new();
+            let memberships = db::query!("SELECT account_id FROM app_user_memberships({user})")
+                .select_as::<AccountIdRow>()
+                .await
+                .map_err(|error| hook_failure(operation, &error))?;
+            for row in memberships {
+                accounts.insert(row.account_id);
+            }
+            let owned = db::query!(
+                "SELECT id AS account_id FROM accounts WHERE owner_user_id = {user}"
+            )
+            .select_as::<AccountIdRow>()
+            .await
+            .map_err(|error| hook_failure(operation, &error))?;
+            for row in owned {
+                accounts.insert(row.account_id);
+            }
+            if accounts.is_empty() {
+                return Err(PrivacyError::HookFailed {
+                    module_id: MODULE_ID.to_owned(),
+                    operation,
+                    message: "global privacy scope found no account for the subject".to_owned(),
+                });
+            }
+            return Ok(accounts
+                .into_iter()
+                .map(AccountId::from_uuid)
+                .collect());
+        }
+
+        if let Some(raw_account_id) = kit_core::tenancy::current_account_id()
+            && let Ok(account_id) = Uuid::parse_str(raw_account_id.trim())
+        {
+            return Ok(vec![AccountId::from_uuid(account_id)]);
+        }
+
+        Err(PrivacyError::HookFailed {
+            module_id: MODULE_ID.to_owned(),
+            operation,
+            message: "global privacy scope requires tenancy tables or an active account"
+                .to_owned(),
+        })
+    }
+
     async fn export_consents(
         subject: &PrivacySubject,
     ) -> Result<PrivacyExportBundle, PrivacyError> {
-        let Some(account_id) = subject.account_id else {
-            return Ok(PrivacyExportBundle {
-                module_id: MODULE_ID.to_owned(),
-                records: json!({ "consents": [] }),
-            });
-        };
-        let user = subject.user_id.as_uuid();
+        let accounts = Self::resolve_account_scope(subject, "export").await?;
+        let mut consents = Vec::new();
+        for account_id in accounts {
+            consents.extend(Self::export_consents_for_account(account_id, subject.user_id).await?);
+        }
+        Ok(PrivacyExportBundle {
+            module_id: MODULE_ID.to_owned(),
+            records: json!({ "consents": consents }),
+        })
+    }
+
+    async fn export_consents_for_account(
+        account_id: AccountId,
+        user_id: UserId,
+    ) -> Result<Vec<Value>, PrivacyError> {
+        let user = user_id.as_uuid();
         let rows = with_tenant_tx(account_id, async move |tx| {
             db::query!(
                 tx,
@@ -1248,25 +1487,35 @@ impl PrivacyModuleHook {
         .await
         .map_err(|error| hook_failure("export", &error))?;
 
-        let consents: Vec<Value> = rows.iter().map(ConsentRow::export_json).collect();
-        Ok(PrivacyExportBundle {
-            module_id: MODULE_ID.to_owned(),
-            records: json!({ "consents": consents }),
-        })
+        Ok(rows.iter().map(ConsentRow::export_json).collect())
     }
 
     async fn scrub_consents(
         subject: &PrivacySubject,
         operation: &'static str,
     ) -> Result<PrivacyOperationReport, PrivacyError> {
-        let Some(account_id) = subject.account_id else {
-            return Ok(PrivacyOperationReport {
-                module_id: MODULE_ID.to_owned(),
-                records_affected: 0,
-                retained_reason: None,
-            });
-        };
-        let user = subject.user_id.as_uuid();
+        let accounts = Self::resolve_account_scope(subject, operation).await?;
+        let mut affected = 0_u64;
+        let mut remaining = 0_i64;
+        for account_id in accounts {
+            let (account_affected, account_remaining) =
+                Self::scrub_consents_for_account(account_id, subject.user_id, operation).await?;
+            affected = affected.saturating_add(account_affected);
+            remaining = remaining.saturating_add(account_remaining);
+        }
+        Ok(PrivacyOperationReport {
+            module_id: MODULE_ID.to_owned(),
+            records_affected: affected,
+            retained_reason: (remaining > 0).then(|| CONSENT_RETAINED_REASON.to_owned()),
+        })
+    }
+
+    async fn scrub_consents_for_account(
+        account_id: AccountId,
+        user_id: UserId,
+        operation: &'static str,
+    ) -> Result<(u64, i64), PrivacyError> {
+        let user = user_id.as_uuid();
         let (affected, remaining) = with_tenant_tx(account_id, async move |tx| {
             let affected = db::query!(
                 tx,
@@ -1288,11 +1537,7 @@ impl PrivacyModuleHook {
         .await
         .map_err(|error| hook_failure(operation, &error))?;
 
-        Ok(PrivacyOperationReport {
-            module_id: MODULE_ID.to_owned(),
-            records_affected: affected,
-            retained_reason: (remaining > 0).then(|| CONSENT_RETAINED_REASON.to_owned()),
-        })
+        Ok((affected, remaining))
     }
 }
 
@@ -1445,6 +1690,11 @@ impl DeletionRow {
             updated_at: IsoDateTime::from_timestamp(self.updated_at),
         }
     }
+}
+
+#[derive(Debug, Clone, db::FromRow)]
+struct AccountIdRow {
+    account_id: Uuid,
 }
 
 #[derive(Debug, Clone, db::FromRow)]

@@ -20,6 +20,9 @@ pub enum PrivacyServiceError {
     /// The export's retention window has passed.
     #[error("the privacy export `{0}` has expired")]
     ExportExpired(String),
+    /// The record changed concurrently in a way the request cannot reconcile.
+    #[error("privacy operation conflict: {0}")]
+    Conflict(String),
     /// Deletion was refused because the subject is the sole owner of an
     /// organization that still has active members.
     #[error("deletion blocked: the user is the sole owner of {} organization account(s)", .0.len())]
