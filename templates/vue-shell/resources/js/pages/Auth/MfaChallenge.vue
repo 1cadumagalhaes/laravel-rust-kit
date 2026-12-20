@@ -115,7 +115,7 @@ function toggleRecoveryMode(): void {
               for="mfa-recovery-code"
               class="text-sm font-medium leading-none text-foreground"
             >
-              Recovery code
+              {{ t('auth.mfaRecoveryCodeLabel') }}
             </label>
             <Input
               id="mfa-recovery-code"
@@ -160,7 +160,7 @@ function toggleRecoveryMode(): void {
             :aria-pressed="recoveryMode"
             @click="toggleRecoveryMode"
           >
-            {{ recoveryMode ? 'Use an authenticator code' : t('auth.mfaRecoveryCode') }}
+            {{ recoveryMode ? t('auth.mfaUseAuthenticatorCode') : t('auth.mfaRecoveryCode') }}
           </Button>
         </div>
       </CardContent>

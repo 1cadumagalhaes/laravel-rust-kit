@@ -13,6 +13,7 @@ export { default as Dialog } from './Dialog.vue';
 export { default as DropdownMenu } from './DropdownMenu.vue';
 export { default as Input } from './Input.vue';
 export { default as Label } from './Label.vue';
+export { default as PasswordInput } from './PasswordInput.vue';
 export { default as Select } from './Select.vue';
 export { default as Separator } from './Separator.vue';
 export { default as Switch } from './Switch.vue';

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick } from 'vue';
+import { computed, nextTick, reactive, ref } from 'vue';
 import { Head, useForm } from '@inertiajs/vue3';
 import {
   CircleAlert,
@@ -21,6 +21,7 @@ import CardHeader from '@/components/ui/CardHeader.vue';
 import CardTitle from '@/components/ui/CardTitle.vue';
 import Input from '@/components/ui/Input.vue';
 import { useI18n } from '@/composables/useI18n';
+import { isValidEmail } from '@/lib/validation';
 import type { ProfileSettingsPageProps } from '@/types/pages';
 
 const props = defineProps<ProfileSettingsPageProps>();
@@ -33,30 +34,90 @@ const form = useForm({
 });
 const resendForm = useForm({});
 
+const dirty = reactive({
+  name: false,
+  email: false,
+});
+const submitAttempted = ref(false);
+
 const emailUnverified = computed(() => props.user.emailVerifiedAt === null);
 const verifiedLabel = computed(() => formatDate(props.user.emailVerifiedAt));
+
+const nameError = computed<string | null>(() => {
+  if (!dirty.name && !submitAttempted.value) {
+    return null;
+  }
+  return form.name.trim() === '' ? t('validation.nameRequired') : null;
+});
+
+const emailValid = computed(
+  () => props.canChangeEmail && form.email.trim() !== '' && isValidEmail(form.email),
+);
+const emailError = computed<string | null>(() => {
+  if (!props.canChangeEmail) {
+    return null;
+  }
+  if (!dirty.email && !submitAttempted.value) {
+    return null;
+  }
+  if (form.email.trim() === '') {
+    return t('validation.emailRequired');
+  }
+  if (!isValidEmail(form.email)) {
+    return t('validation.emailInvalid');
+  }
+  return null;
+});
+
+const hasClientErrors = computed(() => nameError.value !== null || emailError.value !== null);
+
+const nameDescribedBy = computed(() => {
+  if (form.errors.name) {
+    return 'profile-name-server-error';
+  }
+  if (nameError.value) {
+    return 'profile-name-error';
+  }
+  return undefined;
+});
+
 const emailDescribedBy = computed(() => {
   const ids: string[] = [];
   if (!props.canChangeEmail) {
     ids.push('profile-email-hint');
   }
   if (form.errors.email) {
+    ids.push('profile-email-server-error');
+  } else if (emailError.value) {
     ids.push('profile-email-error');
+  } else if (props.canChangeEmail && dirty.email && emailValid.value) {
+    ids.push('profile-email-valid');
+  } else if (props.canChangeEmail) {
+    ids.push('profile-email-format-hint');
   }
   return ids.length > 0 ? ids.join(' ') : undefined;
 });
 
 function focusFirstInvalidField(): void {
-  if (form.errors.name) {
+  if (form.errors.name || nameError.value) {
     document.getElementById('profile-name')?.focus();
     return;
   }
-  if (form.errors.email) {
+  if (props.canChangeEmail && (form.errors.email || emailError.value)) {
     document.getElementById('profile-email')?.focus();
   }
 }
 
 function save(): void {
+  submitAttempted.value = true;
+  dirty.name = true;
+  if (props.canChangeEmail) {
+    dirty.email = true;
+  }
+  if (hasClientErrors.value) {
+    void nextTick(() => focusFirstInvalidField());
+    return;
+  }
   form.post('/settings/profile', {
     preserveScroll: true,
     onError: () => {
@@ -125,6 +186,13 @@ function resendVerification(): void {
         </CardHeader>
         <CardContent>
           <form class="grid gap-4" novalidate @submit.prevent="save">
+            <Alert v-if="submitAttempted && hasClientErrors" variant="destructive" role="alert">
+              <CircleAlert class="mt-0.5 size-5 shrink-0 text-destructive" aria-hidden="true" />
+              <AlertDescription class="text-foreground/90">
+                {{ t('validation.fixErrors') }}
+              </AlertDescription>
+            </Alert>
+
             <div class="grid gap-2">
               <label
                 for="profile-name"
@@ -139,16 +207,27 @@ function resendVerification(): void {
                 autocomplete="name"
                 name="name"
                 required
-                :aria-invalid="form.errors.name ? 'true' : undefined"
-                :aria-describedby="form.errors.name ? 'profile-name-error' : undefined"
+                :aria-invalid="form.errors.name || nameError ? 'true' : undefined"
+                :aria-describedby="nameDescribedBy"
+                @blur="dirty.name = true"
               />
               <p
                 v-if="form.errors.name"
+                id="profile-name-server-error"
+                role="alert"
+                class="flex items-center gap-1.5 text-sm font-medium text-destructive"
+              >
+                <CircleAlert class="size-4 shrink-0" aria-hidden="true" />
+                <span>{{ form.errors.name }}</span>
+              </p>
+              <p
+                v-else-if="nameError"
                 id="profile-name-error"
                 role="alert"
-                class="text-sm font-medium text-destructive"
+                class="flex items-center gap-1.5 text-sm font-medium text-destructive"
               >
-                {{ form.errors.name }}
+                <CircleAlert class="size-4 shrink-0" aria-hidden="true" />
+                <span>{{ nameError }}</span>
               </p>
             </div>
 
@@ -167,8 +246,9 @@ function resendVerification(): void {
                 autocomplete="email"
                 name="email"
                 :disabled="!props.canChangeEmail"
-                :aria-invalid="form.errors.email ? 'true' : undefined"
+                :aria-invalid="form.errors.email || emailError ? 'true' : undefined"
                 :aria-describedby="emailDescribedBy"
+                @blur="dirty.email = true"
               />
               <p
                 v-if="!props.canChangeEmail"
@@ -179,11 +259,37 @@ function resendVerification(): void {
               </p>
               <p
                 v-if="form.errors.email"
+                id="profile-email-server-error"
+                role="alert"
+                class="flex items-center gap-1.5 text-sm font-medium text-destructive"
+              >
+                <CircleAlert class="size-4 shrink-0" aria-hidden="true" />
+                <span>{{ form.errors.email }}</span>
+              </p>
+              <p
+                v-else-if="emailError"
                 id="profile-email-error"
                 role="alert"
-                class="text-sm font-medium text-destructive"
+                class="flex items-center gap-1.5 text-sm font-medium text-destructive"
               >
-                {{ form.errors.email }}
+                <CircleAlert class="size-4 shrink-0" aria-hidden="true" />
+                <span>{{ emailError }}</span>
+              </p>
+              <p
+                v-else-if="props.canChangeEmail && dirty.email && emailValid"
+                id="profile-email-valid"
+                aria-live="polite"
+                class="flex items-center gap-1.5 text-sm font-medium text-success"
+              >
+                <CircleCheck class="size-4 shrink-0" aria-hidden="true" />
+                <span>{{ t('validation.emailValid') }}</span>
+              </p>
+              <p
+                v-else-if="props.canChangeEmail"
+                id="profile-email-format-hint"
+                class="text-xs text-muted-foreground"
+              >
+                {{ t('validation.emailFormatHint') }}
               </p>
             </div>
 
