@@ -190,6 +190,7 @@ Parity verified across all three shells:
 - [Phase 4 upgrade CLI (`kit-cli upgrade` & `kit-cli doctor`)](docs/phase-4/01-upgrade-cli.md)
 - [Phase 4 production readiness scorecard](docs/phase-4/02-production-readiness.md)
 - [Phase 4 docs and examples](docs/phase-4/03-docs-examples.md)
+- [Phase 4 v1.0 final integration release report](docs/phase-4/04-v1-release-report.md)
 
 **License**
 
