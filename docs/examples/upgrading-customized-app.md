@@ -34,14 +34,16 @@ kit-cli status --app ./my-app --json
 
 Expected status: `installedModules: ["auth"]`, `frontend: "vue"`,
 `accountMode: "both"`, `mailDriver: "log"`, and `managedFilesClean: true`. The
-only managed files are `src/modules/registered.rs` and
-`src/policies/registered.rs`; `--frontend` can be `react` or `svelte` with the
-same workflow (only the page extensions and typecheck tool change).
+kit-managed files are `src/modules/registered.rs`, `src/policies/registered.rs`,
+and every generated `resources/js/types/generated/*.ts` DTO; `--frontend` can be
+`react` or `svelte` with the same workflow (only the page extensions and
+typecheck tool change).
 
 ## Step 2 — Customize source-owned files
 
-`kit-cli` only rewrites the two managed files (and additive bookkeeping). All
-product edits belong in source-owned files:
+`kit-cli` only rewrites kit-managed files (the two registration files plus the
+generated TypeScript DTOs) and its own additive bookkeeping. All product edits
+belong in source-owned files:
 
 1. **UI page / theme token.** Edit a heading or class in
    `resources/js/pages/Projects/Index.vue` (or `Index.tsx` / `Index.svelte`),
@@ -133,7 +135,9 @@ The plan sets `ok: true`, `dryRun: true`, `applied: false`,
 `module: "tenancy"`, `installedModules: ["auth", "tenancy"]`,
 `dependenciesSatisfied: ["auth"]`, the `cargoDependency` (`crateName:
 "kit-tenancy"` plus its path or version), and the files to create/update (the
-updates are `.kit/manifest.json`, `Cargo.toml`, and the two managed files).
+updates are `.kit/manifest.json`, `Cargo.toml`, and the managed files — both
+registration files plus the generated `resources/js/types/generated/*.ts`
+DTOs re-emitted for the new module).
 Apply it and add billing with its provider crates:
 
 ```bash
@@ -182,9 +186,9 @@ kit-cli status --app ./my-app --json
 
 Expected: `billingProviders: ["stripe", "woovi"]`, `installedModules` equals
 `["admin", "auth", "billing", "flags", "tenancy"]`, `managedFilesClean: true`,
-and both managed files report `clean: true`. `kit-cli add` is atomic: it
+and every `managedFiles` entry reports `clean: true`. `kit-cli add` is atomic: it
 validates dependencies, Cargo dependencies, existing scaffold paths
-(`FileConflict`), and managed-file digests before writing anything.
+(`FileConflict`), and every managed-file digest before writing anything.
 
 ## Step 4 — Hit and recover from a managed-file conflict
 
@@ -245,36 +249,51 @@ kit-cli status --app ./my-app
 kit-cli add storage --app ./my-app
 ```
 
-Status must again show `managed files clean: true` with `ok` for both managed
-files; `add storage` then succeeds and writes its new module files.
+Status must again show `managed files clean: true` with `ok` for every managed
+file; `add storage` then succeeds and writes its new module files.
 
 ## Step 5 — Preview upgrades and health checks
 
-> [!NOTE]
-> `kit-cli upgrade` and `kit-cli doctor` are **Wave 4.1 sibling deliverables
-> implemented in `P4-Upgrade-CLI` and reconciled in Wave 4.2 (`P4-Integrate`)**.
-> They are not part of the base `kit-cli` binary at this commit; the commands
-> below are the planned interface for previewing future starter upgrades and
-> health checks.
+`kit-cli upgrade` re-renders the kit-managed files for this app (the two
+registration files and every generated DTO) and touches nothing you own.
+Preview it first — a dry run creates no `.kit/.lock` and writes nothing:
 
 ```bash
-# Preview an upgrade plan without writing files.
-kit-cli upgrade --dry-run --json
+# Plan the upgrade and print it as JSON. Exit 0; no writes, no lock.
+kit-cli upgrade --app ./my-app --dry-run --json
 
-# Apply an upgrade, overwriting conflicting scaffold/generated files; this
-# never bypasses manual reconciliation of SHA-256-protected managedFiles
-# (`src/modules/registered.rs`, `src/policies/registered.rs`).
-kit-cli upgrade --overwrite-conflicts
+# Apply it: exits 0 when applied, or when there is nothing to do
+# (`applied: false, upToDate: true`).
+kit-cli upgrade --app ./my-app
 
-# Report environment and project health diagnostics.
-kit-cli doctor --json
+# Managed-file drift is a hard refusal, not a silent overwrite: exit 1 with
+# code UpgradeConflict and zero writes. --overwrite-conflicts first copies the
+# on-disk bytes to .kit/backups/<timestamp>-v<version>/<path>, then overwrites.
+kit-cli upgrade --app ./my-app --overwrite-conflicts
+
+# Read-only health report (six checks, no lock, no writes).
+kit-cli doctor --app ./my-app --json
+kit-cli doctor --app ./my-app
 ```
 
-Until those commands land in the integrated release, use the checks available
-now: `kit-cli status --app ./my-app --json`, `cargo check --all-targets`,
-`npm run check`, and `cargo run --bin export_types` for a drift-free type
-sync. See [docs/guides/customization-and-upgrades.md](../guides/customization-and-upgrades.md)
-for the full upgrade workflow and policy.
+Two properties are worth internalizing:
+
+- `--overwrite-conflicts` does **not** mean "force". It backs up files it
+  overwrites, refuses extra `manifest.managedFiles` entries that are drifted or
+  missing (`InvalidManifest`), and never touches user-owned paths. If your
+  custom code lives where the guide says it should (Step 2), an upgrade is
+  either a no-op or a pure kit-file refresh.
+- `kit-cli doctor` exits `0` only when `errorCount == 0`; the human output
+  prints `[ok]`, `[warn]`, `[error]` or `[skipped]` per check, and the `--json`
+  form carries the same `checks[]`. It re-exports the expected DTOs into a temp
+  directory to compare bytes, so a "types out of sync" verdict is real drift,
+  not a timestamp artifact.
+
+Full reference — flags, exit codes, backup layout and the `UpgradePlan`,
+`UpgradeConflict` and `DoctorReport` schemas: [docs/guides/customization-and-upgrades.md §3](../guides/customization-and-upgrades.md).
+The same checks in non-`kit-cli` form: `kit-cli status --app ./my-app --json`,
+`cargo check --all-targets`, `npm run check`, and
+`cargo run --bin export_types` for a drift-free type sync.
 
 ## Step 6 — Re-sync types and verify
 
@@ -290,10 +309,12 @@ cargo check --all-targets
 cd ..
 
 kit-cli status --app ./my-app --json
+kit-cli doctor --app ./my-app --json
 ```
 
 Expected: `cargo run --bin export_types` writes the updated generated types
 into `resources/js/types/generated/`; `npm run check` runs the frontend
-typecheck and Vite build; `cargo check --all-targets` succeeds; and status
-reports `managedFilesClean: true`. Your custom provider, policy, page, and CSS
-edits remain untouched in their source-owned files.
+typecheck and Vite build; `cargo check --all-targets` succeeds; status reports
+`managedFilesClean: true`; and `doctor` reports `"healthy": true` with
+`errorCount: 0`. Your custom provider, policy, page, and CSS edits remain
+untouched in their source-owned files.

@@ -68,8 +68,9 @@ and `scaffoldFiles` are also present):
 ```
 
 The generated `src/policies/registered.rs` and `src/modules/registered.rs` are
-the only managed files recorded in `managedFiles`; all other source files are
-owned by your application.
+tracked in `managedFiles`, which also records every generated
+`resources/js/types/generated/*.ts` DTO (`index.ts` plus the module barrels for the
+11 installed modules); all other source files are owned by your application.
 
 ## 2. Environment configuration
 
@@ -84,7 +85,7 @@ Every variable below exists in `templates/vue-shell/.env.example` (uncomment
 the commented storage lines). Values are placeholders to replace:
 
 ```dotenv
-# --- Core: the app refuses to boot without APP_KEY and DATABASE_URL ---
+# --- Core: APP_KEY and DATABASE_URL are mandatory; compose.yaml refuses to start without them ---
 APP_KEY=base64:REPLACE_WITH_KEY_GENERATE_SHOW
 DATABASE_URL=postgres://postgres:local-dev-only@127.0.0.1:55444/kit_app
 
@@ -141,6 +142,12 @@ Notes on the values:
   listed in `.env.example`). Export it before any compose command:
   `export POSTGRES_PASSWORD=local-dev-only`. Keep all real credentials out of
   version control.
+- `APP_KEY` has no zero-byte or hard-coded fallback. `compose.yaml` enforces
+  `${APP_KEY:?APP_KEY must be set}`, so a Compose deployment fails at container
+  boot; a bare binary started with a missing or malformed `APP_KEY` still serves,
+  but `Application::encrypter()` returns `Err` and every encrypted cookie/session
+  route fails closed with HTTP `500` and `0` `Set-Cookie` headers (so a login
+  cannot mint a session). `DATABASE_URL` has no fallback either and fails at boot.
 - `BILLING_PII_KEY` and `BILLING_PII_HASH_KEY` must be set together: generated
   apps bind `BillingService` only when both keys are provided (leaving both empty
   omits `BillingService` registration instead of running billing without
@@ -159,7 +166,8 @@ Notes on the values:
   port; no path, wildcard, or trailing text). There is no loopback bypass, so
   add your local browser origin explicitly if the browser will call `/mcp`.
   Requests with no `Origin` header (CLI/curl) are allowed.
-- `SMTP_TLS` is one of `starttls`, `implicit_tls`, or `none`. For production
+- `SMTP_TLS` is one of `starttls`, `implicit_tls`, or `none`; any other value
+  fails closed at boot with a non-zero exit. For production
   use your provider's host, port, TLS mode, and `SMTP_USERNAME` /
   `SMTP_PASSWORD`. Locally, `docker compose --profile dev up -d mailpit`
   starts Mailpit on `127.0.0.1:1025` (web UI `127.0.0.1:8025`), matching the
@@ -190,13 +198,18 @@ npm run check
 cargo check --all-targets
 
 kit-cli status --app . --json
+kit-cli doctor --app . --json
 ```
 
 With all 11 modules installed at `kitVersion 0.1.0`, the unified migration run
 applies all 26 migrations in one pass. `npm run check` runs the frontend
 typecheck (`vue-tsc`, `tsc`, or `svelte-check` depending on the chosen
 frontend) and Vite build. `kit-cli status --json` must report
-`managedFilesClean: true` and the 11 installed modules.
+`managedFilesClean: true` and the 11 installed modules, and `kit-cli doctor
+--json` must report `"healthy": true` with `errorCount: 0` across its six checks
+(`manifest_valid`, `module_dependencies`, `managed_files_integrity`,
+`scaffolds_present`, `generated_types_sync`, `env_example_present`). `doctor` is
+read-only: it never locks or writes, so it is safe to run on any checkout.
 
 ## 4. Replace the sample `Projects` module with your own domain
 
@@ -707,7 +720,12 @@ Send the provider's exact raw request bytes and signature headers (do not let a
 client re-encode the JSON). Responses are:
 
 - `200 OK` with `{"ok":true,"duplicate":false,"eventId":"<id>"}` for a new
-  event; a replayed event returns `200` with `"duplicate":true`.
+  event; a replayed event returns `200` with `"duplicate":true` and
+  `"eventId":null`. A delivery whose row is stuck at `status='failed'` (for
+  example the earlier `502` below) is different: the provider's own retry
+  atomically claims that row `FOR UPDATE SKIP LOCKED`, resets it to `pending`,
+  re-reconciles, and answers `200` with `"duplicate":false` again — retries
+  recover instead of deduplicating away.
 - `401 Unauthorized` for an invalid, expired, or environment-mismatched
   signature (`invalid webhook signature`, `expired webhook timestamp`,
   `webhook environment mismatch`).
