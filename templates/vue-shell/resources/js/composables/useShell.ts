@@ -1,4 +1,4 @@
-import { computed, getCurrentInstance, onMounted, onUnmounted, ref, watch } from 'vue';
+import { computed, effectScope, getCurrentInstance, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue';
 import { usePage } from '@inertiajs/vue3';
 import type { NavItemDto, ShellProps } from '@/types/generated';
 import type { LiveNotificationToastDto } from '@/types/pages';
@@ -42,11 +42,13 @@ export interface NotificationUpdatedDetail {
 /* Module-level singleton state shared by every `useShell()` caller            */
 /* -------------------------------------------------------------------------- */
 
-const page = usePage<ExtendedShellProps>();
+const boundPage = shallowRef<ReturnType<typeof usePage<ExtendedShellProps>> | null>(null);
 
 const shellState = computed<ExtendedShellProps>(
-  () => (page.props ?? ({} as ExtendedShellProps)) as ExtendedShellProps,
+  () => (boundPage.value?.props ?? ({} as ExtendedShellProps)) as ExtendedShellProps,
 );
+
+let watchersInitialized = false;
 
 /** Authoritative unread count once a poll or live event has synced it. */
 const liveUnreadCount = ref<number | null>(null);
@@ -260,27 +262,38 @@ function releaseShellSubscription(): void {
   }
 }
 
-/** Keep the live badge in sync with the props of the latest Inertia page. */
-watch(
-  () => shellState.value.unreadNotificationsCount,
-  (value) => {
-    liveUnreadCount.value = typeof value === 'number' && Number.isFinite(value) ? value : null;
-  },
-  { immediate: true },
-);
+function ensureShellWatchers(): void {
+  if (watchersInitialized) {
+    return;
+  }
 
-/** Signing out clears every piece of live notification state. */
-watch(
-  () => shellState.value.auth,
-  (user) => {
-    if (user == null) {
-      liveUnreadCount.value = null;
-      lastSeenLatestId.value = null;
-      hasSeededLatest.value = false;
-      activeToast.value = null;
-    }
-  },
-);
+  watchersInitialized = true;
+  const scope = effectScope(true);
+
+  scope.run(() => {
+    /** Keep the live badge in sync with the props of the latest Inertia page. */
+    watch(
+      () => shellState.value.unreadNotificationsCount,
+      (value) => {
+        liveUnreadCount.value = typeof value === 'number' && Number.isFinite(value) ? value : null;
+      },
+      { immediate: true },
+    );
+
+    /** Signing out clears every piece of live notification state. */
+    watch(
+      () => shellState.value.auth,
+      (user) => {
+        if (user == null) {
+          liveUnreadCount.value = null;
+          lastSeenLatestId.value = null;
+          hasSeededLatest.value = false;
+          activeToast.value = null;
+        }
+      },
+    );
+  });
+}
 
 /**
  * Publish a live notification update to the whole tab.
@@ -344,7 +357,9 @@ export async function triggerTestNotification(
     emitNotificationUpdated();
   }
 
-  void refreshUnreadNotifications();
+  if (!listenersAttached) {
+    void refreshUnreadNotifications();
+  }
 
   return latest;
 }
@@ -376,6 +391,10 @@ export function scheduleTestNotification(
  * of window listeners, and one toast.
  */
 export function useShell() {
+  const page = usePage<ExtendedShellProps>();
+  boundPage.value = page;
+  ensureShellWatchers();
+
   const instance = getCurrentInstance();
 
   if (instance !== null) {
@@ -383,7 +402,9 @@ export function useShell() {
     onUnmounted(releaseShellSubscription);
   }
 
-  const shell = shellState;
+  const shell = computed<ExtendedShellProps>(
+    () => (page.props ?? ({} as ExtendedShellProps)) as ExtendedShellProps,
+  );
 
   const user = computed(() => shell.value.auth);
   const activeAccount = computed(() => shell.value.activeAccount);
