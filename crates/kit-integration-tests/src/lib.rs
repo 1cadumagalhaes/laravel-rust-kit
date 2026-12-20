@@ -5,6 +5,8 @@
 //! an Axum mock HTTP API server for Stripe + AbacatePay, HMAC webhook signing,
 //! an ES256 P-256 WebAuthn soft authenticator, and generated-app server lifecycle.
 
+#![forbid(unsafe_code)]
+
 use std::collections::{BTreeMap, HashMap};
 use std::fs;
 use std::path::{Path, PathBuf};
