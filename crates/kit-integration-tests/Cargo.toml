@@ -29,4 +29,19 @@ url = "2"
 uuid = { workspace = true }
 
 [dev-dependencies]
+async-trait = { workspace = true }
+kit-admin = { workspace = true }
+kit-api = { workspace = true }
+kit-auth = { workspace = true }
+kit-billing = { workspace = true }
+kit-billing-polar = { workspace = true }
+kit-billing-woovi = { workspace = true }
+kit-core = { workspace = true }
+kit-flags = { workspace = true }
+kit-mail-smtp = { workspace = true }
+kit-mcp = { workspace = true }
+kit-notifications = { workspace = true }
+kit-oauth = { workspace = true }
+kit-privacy = { workspace = true }
+kit-storage = { workspace = true }
 totp-rs = { version = "6", default-features = false, features = ["alloc"] }
