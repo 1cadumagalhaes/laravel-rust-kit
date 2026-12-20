@@ -133,7 +133,7 @@ function modeButtonClass(active: boolean): string {
       :class="
         cn(
           'fixed end-4 z-40 inline-flex min-h-12 min-w-12 items-center justify-center rounded-full bg-primary text-primary-foreground shadow-lg transition-[transform,bottom,background-color] duration-200 hover:bg-primary/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background sm:end-6',
-          activeToast ? 'bottom-52 sm:bottom-52' : 'bottom-4 sm:bottom-6',
+          activeToast ? 'bottom-56' : 'bottom-4 sm:bottom-6',
         )
       "
       :aria-label="t('chat.widget.open')"

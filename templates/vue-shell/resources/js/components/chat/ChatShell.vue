@@ -190,7 +190,7 @@ function modeButtonClass(active: boolean): string {
             </DialogClose>
           </div>
 
-          <div class="min-h-0 flex-1 overflow-hidden">
+          <div class="flex min-h-0 flex-1 flex-col overflow-hidden">
             <ChatConversationList
               :conversations="chat.sortedConversations.value"
               :active-conversation-id="chat.activeConversation.value?.id ?? null"

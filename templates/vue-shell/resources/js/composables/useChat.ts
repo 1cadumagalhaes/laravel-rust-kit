@@ -214,7 +214,9 @@ export function useChat(options: UseChatOptions = {}) {
 
   let streamAbortController: AbortController | null = null;
   let selectAbortController: AbortController | null = null;
+  let createAbortController: AbortController | null = null;
   let selectSequence = 0;
+  let createSequence = 0;
   let streamSequence = 0;
   let isCreatingConversation = false;
 
@@ -322,6 +324,15 @@ export function useChat(options: UseChatOptions = {}) {
     isLoadingMessages.value = false;
   }
 
+  function abortCreation(): void {
+    createSequence += 1;
+    if (createAbortController !== null) {
+      createAbortController.abort();
+      createAbortController = null;
+    }
+    isCreatingConversation = false;
+  }
+
   function resetStreamingState(conversationId?: string): void {
     streamSequence += 1;
     abortStream();
@@ -334,6 +345,13 @@ export function useChat(options: UseChatOptions = {}) {
   }
 
   function stopStreaming(): void {
+    if (createAbortController !== null) {
+      abortCreation();
+      isStreaming.value = false;
+      streamingStatus.value = '';
+      streamingContent.value = '';
+      return;
+    }
     if (streamAbortController !== null) {
       streamAbortController.abort();
     }
@@ -371,7 +389,12 @@ export function useChat(options: UseChatOptions = {}) {
     title?: string,
   ): Promise<ChatConversationDto | null> {
     abortSelection();
+    abortCreation();
     const thisSelSeq = selectSequence;
+    const thisCreateSeq = (createSequence += 1);
+    const controller = new AbortController();
+    createAbortController = controller;
+    isCreatingConversation = true;
     error.value = null;
     const body: CreateConversationPayload = title !== undefined && title.trim() !== ''
       ? { mode, title: title.trim() }
@@ -383,12 +406,13 @@ export function useChat(options: UseChatOptions = {}) {
         credentials: 'same-origin',
         headers: buildHeaders('application/json', true),
         body: JSON.stringify(body),
+        signal: controller.signal,
       });
 
       if (!response.ok) {
-        if (thisSelSeq === selectSequence) {
+        if (thisCreateSeq === createSequence && thisSelSeq === selectSequence) {
           const errorMessage = await readResponseError(response, t('chat.errors.createConversation'));
-          if (thisSelSeq === selectSequence) {
+          if (thisCreateSeq === createSequence && thisSelSeq === selectSequence) {
             error.value = errorMessage;
           }
         }
@@ -398,22 +422,33 @@ export function useChat(options: UseChatOptions = {}) {
       const payload = (await response.json()) as ChatConversationResponse;
       const created = payload.conversation;
       upsertConversation(created);
-      if (thisSelSeq === selectSequence) {
+      if (thisCreateSeq === createSequence && thisSelSeq === selectSequence) {
         activeConversation.value = created;
         activeMode.value = created.mode;
         messages.value = [];
         lastFailedPrompt.value = null;
       }
       return created;
-    } catch {
+    } catch (err) {
+      if (isAbortError(err) || controller.signal.aborted || thisCreateSeq !== createSequence) {
+        return null;
+      }
       if (thisSelSeq === selectSequence) {
         error.value = t('chat.errors.createConversation');
       }
       return null;
+    } finally {
+      if (createAbortController === controller) {
+        createAbortController = null;
+      }
+      if (thisCreateSeq === createSequence) {
+        isCreatingConversation = false;
+      }
     }
   }
 
   function startNewConversation(mode?: ChatMode): void {
+    abortCreation();
     abortSelection();
     resetStreamingState(activeConversation.value?.id);
     activeConversation.value = null;
@@ -426,6 +461,7 @@ export function useChat(options: UseChatOptions = {}) {
   }
 
   async function selectConversation(id: string): Promise<void> {
+    abortCreation();
     abortSelection();
     if (isStreaming.value && activeConversation.value?.id !== id) {
       resetStreamingState(activeConversation.value?.id);
@@ -591,6 +627,7 @@ export function useChat(options: UseChatOptions = {}) {
     error.value = null;
 
     if (activeConversation.value?.id === id) {
+      abortCreation();
       abortSelection();
       resetStreamingState(id);
     }
@@ -652,25 +689,26 @@ export function useChat(options: UseChatOptions = {}) {
 
     let conversation = activeConversation.value;
     if (conversation === null) {
-      isCreatingConversation = true;
       isStreaming.value = true;
-      abortSelection();
-      const expectedSelSeq = selectSequence + 1;
-      let created: ChatConversationDto | null = null;
-      try {
-        created = await createConversation(effectiveMode);
-      } finally {
-        isCreatingConversation = false;
+      streamingStatus.value =
+        effectiveMode === 'support'
+          ? t('chat.thread.streamingSupport')
+          : t('chat.thread.streamingDefault');
+      const creationPromise = createConversation(effectiveMode);
+      const thisCreateSeq = createSequence;
+      const created = await creationPromise;
+      if (thisCreateSeq !== createSequence) {
+        return;
       }
       if (created === null) {
         isStreaming.value = false;
-        if (selectSequence === expectedSelSeq) {
-          lastFailedPrompt.value = trimmed;
-        }
+        streamingStatus.value = '';
+        lastFailedPrompt.value = trimmed;
         return;
       }
       if (activeConversation.value?.id !== created.id) {
         isStreaming.value = false;
+        streamingStatus.value = '';
         return;
       }
       conversation = created;
@@ -775,6 +813,10 @@ export function useChat(options: UseChatOptions = {}) {
         },
       );
 
+      if (thisStreamSeq !== streamSequence) {
+        return;
+      }
+
       if (!response.ok) {
         if (thisStreamSeq !== streamSequence) {
           return;
@@ -799,8 +841,15 @@ export function useChat(options: UseChatOptions = {}) {
         let trailingCr = '';
 
         while (true) {
+          if (thisStreamSeq !== streamSequence) {
+            await reader.cancel().catch(() => undefined);
+            break;
+          }
           const { done, value } = await reader.read();
-          if (done) {
+          if (done || thisStreamSeq !== streamSequence) {
+            if (!done) {
+              await reader.cancel().catch(() => undefined);
+            }
             break;
           }
           const decoded = decoder.decode(value, { stream: true });
@@ -816,19 +865,19 @@ export function useChat(options: UseChatOptions = {}) {
             if (sse !== null) {
               handleSseEvent(sse);
             }
-            if (sawErrorEvent) {
+            if (sawErrorEvent || thisStreamSeq !== streamSequence) {
               break;
             }
             separatorIndex = buffer.indexOf('\n\n');
           }
 
-          if (sawErrorEvent) {
+          if (sawErrorEvent || thisStreamSeq !== streamSequence) {
             await reader.cancel().catch(() => undefined);
             break;
           }
         }
 
-        if (!sawErrorEvent) {
+        if (!sawErrorEvent && thisStreamSeq === streamSequence) {
           const finalDecoded = decoder.decode();
           const finalNormalized = normalizeChunkNewlines(trailingCr + finalDecoded, true);
           buffer += finalNormalized.ready;
@@ -935,7 +984,7 @@ export function useChat(options: UseChatOptions = {}) {
       return;
     }
 
-    const targetConversationId = activeConversation.value?.id ?? null;
+    const targetConversationId = activeConversation.value?.id;
     const previousRating: ChatFeedbackRating = current.metadata.feedback ?? null;
     const nextRating: ChatFeedbackRating =
       rating === null ? null : previousRating === rating ? null : rating;
@@ -1024,6 +1073,7 @@ export function useChat(options: UseChatOptions = {}) {
     });
 
     onUnmounted(() => {
+      abortCreation();
       abortStream();
       abortSelection();
     });
