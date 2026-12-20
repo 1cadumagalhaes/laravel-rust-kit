@@ -1,6 +1,7 @@
 [workspace]
 resolver = "3"
 members = [
+    "crates/kit-auth",
     "crates/kit-core",
     "crates/kit-mail-smtp",
     "crates/kit-tenancy",
