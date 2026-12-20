@@ -1,0 +1,280 @@
+//! Service provider wiring tenancy configuration, RBAC, service, navigation,
+//! page contracts, privacy hook, and audit hook into a `laravel-rust`
+//! application.
+
+use std::sync::Arc;
+
+use kit_core::extensions::{AuditRegistry, AuditRegistryExt, PrivacyRegistryExt};
+use kit_core::inertia::InertiaPage;
+use kit_core::inertia::NavItemDto;
+use kit_core::provider::KitCoreServiceProvider;
+use kit_core::registries::{
+    ModuleDescriptor, ModuleRegistryExt, NavigationRegistryExt, PageContractDef,
+    PageContractRegistryExt, PermissionDef, PermissionRegistryExt,
+};
+use kit_core::tenancy::AccountMode;
+use laravel::container::{Container, Registrar};
+use laravel::foundation::{Providers, ServiceProvider};
+
+use crate::config::{
+    MODULE_ID, PERM_ACCOUNT_READ, PERM_MEMBERS_READ, TENANCY_PERMISSIONS, TenancyConfig,
+};
+use crate::hooks::{TenancyAuditHook, TenancyPrivacyHook};
+use crate::rbac::RbacService;
+use crate::service::TenancyService;
+
+/// Navigation identifier for the account settings page.
+pub const NAV_ACCOUNT_SETTINGS: &str = "tenancy.account-settings";
+/// Navigation identifier for the members page.
+pub const NAV_MEMBERS: &str = "tenancy.members";
+
+/// Registers the tenancy module with the application.
+#[derive(Debug, Clone, Default)]
+pub struct TenancyServiceProvider {
+    config: TenancyConfig,
+}
+
+impl TenancyServiceProvider {
+    /// Build a provider from the full tenancy configuration.
+    #[must_use]
+    pub fn new(config: TenancyConfig) -> Self {
+        Self { config }
+    }
+
+    /// Build a provider whose account mode is set to `mode`.
+    #[must_use]
+    pub fn with_mode(mode: AccountMode) -> Self {
+        Self {
+            config: TenancyConfig::default().with_account_mode(mode),
+        }
+    }
+}
+
+impl ServiceProvider for TenancyServiceProvider {
+    fn providers(&self, providers: &mut Providers) {
+        providers.add(KitCoreServiceProvider);
+    }
+
+    fn register(&self, app: &mut Registrar) {
+        let config = self.config.clone();
+        let guard = self.config.permission_guard.clone();
+        let account_mode = self.config.account_mode;
+
+        app.singleton(move |_app| {
+            let config = config.clone();
+            async move { Ok(config) }
+        });
+        app.singleton(move |_app| {
+            let guard = guard.clone();
+            async move { RbacService::new(guard).map_err(laravel::Error::from) }
+        });
+        app.singleton(|app| async move {
+            let config = app.resolve::<TenancyConfig>().await?;
+            let rbac = app.resolve::<RbacService>().await?;
+            let mut service = TenancyService::new((*config).clone(), (*rbac).clone());
+            if let Ok(audit) = app.resolve::<AuditRegistry>().await {
+                service = service.with_audit_registry((*audit).clone());
+            }
+            Ok(service)
+        });
+
+        app.modules().register(ModuleDescriptor::new(
+            MODULE_ID,
+            env!("CARGO_PKG_VERSION"),
+            Vec::<String>::new(),
+        ));
+
+        for permission in TENANCY_PERMISSIONS {
+            app.permissions().register(PermissionDef::new(
+                permission,
+                MODULE_ID,
+                format!("Tenancy permission `{permission}`"),
+            ));
+        }
+
+        app.navigation().register(NavItemDto::new(
+            NAV_ACCOUNT_SETTINGS,
+            MODULE_ID,
+            "Account settings",
+            "/settings/account",
+            "settings",
+            Some(PERM_ACCOUNT_READ.to_owned()),
+            100,
+        ));
+        if account_mode.allows_organizations() {
+            app.navigation().register(NavItemDto::new(
+                NAV_MEMBERS,
+                MODULE_ID,
+                "Members",
+                "/settings/members",
+                "users",
+                Some(PERM_MEMBERS_READ.to_owned()),
+                110,
+            ));
+        }
+
+        app.page_contracts().register(PageContractDef::new(
+            crate::dto::AccountSettingsPageProps::COMPONENT,
+            "AccountSettingsPageProps",
+            MODULE_ID,
+        ));
+        if account_mode.allows_organizations() {
+            app.page_contracts().register(PageContractDef::new(
+                crate::dto::MembersPageProps::COMPONENT,
+                "MembersPageProps",
+                MODULE_ID,
+            ));
+        }
+
+        app.privacy().register(Arc::new(TenancyPrivacyHook::with_guard(
+            self.config.permission_guard.clone(),
+        )));
+        app.audit().register(Arc::new(TenancyAuditHook));
+    }
+
+    async fn boot(&self, app: &Container) -> laravel::Result<()> {
+        let _config = app.resolve::<TenancyConfig>().await?;
+        let _rbac = app.resolve::<RbacService>().await?;
+        let _service = app.resolve::<TenancyService>().await?;
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use kit_core::extensions::{AuditRegistry, PrivacyRegistry};
+    use kit_core::provider::KitCoreBootState;
+    use kit_core::registries::{
+        ModuleRegistry, NavigationRegistry, PageContractRegistry, PermissionRegistry,
+    };
+    use laravel::Application;
+    use laravel::config::Env;
+    use laravel::foundation::Providers;
+
+    use super::*;
+    use crate::config::TENANCY_PERMISSIONS;
+
+    struct OtherModuleProvider;
+
+    impl ServiceProvider for OtherModuleProvider {
+        fn providers(&self, providers: &mut Providers) {
+            providers.add(KitCoreServiceProvider);
+        }
+    }
+
+    fn app_with(provider: TenancyServiceProvider) -> Application {
+        Application::configure()
+            .replace_env(Env::default())
+            .with_providers(move |providers| {
+                providers.add(provider);
+                providers.add(OtherModuleProvider);
+            })
+            .create()
+    }
+
+    #[tokio::test]
+    async fn kit_core_provider_boots_once_alongside_another_provider() {
+        let app = app_with(TenancyServiceProvider::default());
+        app.boot().await.expect("the application boots");
+
+        let state = app.resolve::<KitCoreBootState>().await;
+        assert_eq!(state.count(), 1, "KitCoreServiceProvider boots once");
+    }
+
+    #[tokio::test]
+    async fn registers_module_permissions_hooks_and_page_contracts() {
+        let app = app_with(TenancyServiceProvider::default());
+        app.boot().await.expect("the application boots");
+
+        let modules = app.resolve::<ModuleRegistry>().await;
+        assert!(modules.contains(MODULE_ID));
+        let module = modules
+            .modules()
+            .iter()
+            .find(|module| module.id == MODULE_ID)
+            .expect("tenancy module registered");
+        assert!(module.depends_on.is_empty(), "{:?}", module.depends_on);
+
+        let permissions = app.resolve::<PermissionRegistry>().await;
+        assert_eq!(TENANCY_PERMISSIONS.len(), 8);
+        for permission in TENANCY_PERMISSIONS {
+            assert!(
+                permissions.contains(permission),
+                "missing permission `{permission}`"
+            );
+        }
+        assert_eq!(permissions.for_module(MODULE_ID).len(), 8);
+
+        let contracts = app.resolve::<PageContractRegistry>().await;
+        assert!(contracts.component("Tenancy/AccountSettings").is_some());
+        assert!(contracts.component("Tenancy/Members").is_some());
+
+        let privacy = app.resolve::<PrivacyRegistry>().await;
+        assert!(privacy
+            .hooks()
+            .iter()
+            .any(|hook| hook.module_id() == MODULE_ID));
+
+        let audit = app.resolve::<AuditRegistry>().await;
+        assert!(audit
+            .hooks()
+            .iter()
+            .any(|hook| hook.name() == MODULE_ID));
+
+        let config = app.resolve::<TenancyConfig>().await;
+        assert_eq!(config.account_mode, AccountMode::Both);
+        let _rbac = app.resolve::<RbacService>().await;
+        let service = app.resolve::<TenancyService>().await;
+        assert_eq!(service.config().account_mode, AccountMode::Both);
+        assert!(service.rbac().guard() == config.permission_guard);
+    }
+
+    #[tokio::test]
+    async fn personal_only_omits_members_navigation_and_contract() {
+        let app = app_with(TenancyServiceProvider::with_mode(AccountMode::PersonalOnly));
+        app.boot().await.expect("the application boots");
+
+        let navigation = app.resolve::<NavigationRegistry>().await;
+        let ids: Vec<&str> = navigation.all().iter().map(|item| item.id.as_str()).collect();
+        assert!(ids.contains(&NAV_ACCOUNT_SETTINGS), "{ids:?}");
+        assert!(!ids.contains(&NAV_MEMBERS), "{ids:?}");
+
+        let contracts = app.resolve::<PageContractRegistry>().await;
+        assert!(contracts.component("Tenancy/AccountSettings").is_some());
+        assert!(contracts.component("Tenancy/Members").is_none());
+    }
+
+    #[tokio::test]
+    async fn organization_modes_include_members_navigation() {
+        for mode in [AccountMode::OrganizationsOnly, AccountMode::Both] {
+            let app = app_with(TenancyServiceProvider::with_mode(mode));
+            app.boot().await.expect("the application boots");
+
+            let navigation = app.resolve::<NavigationRegistry>().await;
+            let ids: Vec<&str> = navigation.all().iter().map(|item| item.id.as_str()).collect();
+            assert!(
+                ids.contains(&NAV_ACCOUNT_SETTINGS),
+                "{mode:?}: {ids:?}"
+            );
+            assert!(ids.contains(&NAV_MEMBERS), "{mode:?}: {ids:?}");
+
+            let contracts = app.resolve::<PageContractRegistry>().await;
+            assert!(contracts.component("Tenancy/AccountSettings").is_some());
+            assert!(contracts.component("Tenancy/Members").is_some());
+        }
+    }
+
+    #[tokio::test]
+    async fn empty_permission_guard_fails_application_boot() {
+        let provider = TenancyServiceProvider::new(
+            TenancyConfig::default().with_permission_guard("   "),
+        );
+        let app = app_with(provider);
+        let error = app.boot().await.expect_err("empty permission guard fails boot");
+        let message = error.to_string();
+        assert!(
+            message.contains("guard"),
+            "expected guard error, got: {message}"
+        );
+    }
+}

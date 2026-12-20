@@ -1,0 +1,37 @@
+[package]
+name = "kit-tenancy"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Accounts, memberships, invitations, and UUIDv7 RBAC for laravel-rust kits."
+
+[features]
+default = ["postgres"]
+postgres = ["kit-core/postgres", "laravel-rust/database-postgres"]
+
+[lints]
+workspace = true
+
+[dependencies]
+kit-core = { workspace = true }
+laravel-rust = { workspace = true }
+ts-rs = { workspace = true }
+uuid = { workspace = true }
+jiff = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+async-trait = { workspace = true }
+tracing = { workspace = true }
+http = { workspace = true }
+sha2 = { workspace = true }
+hex = { workspace = true }
+spatie-laravel-permission = "=0.1.7"
+getrandom = "0.4"
+
+[dev-dependencies]
+tokio = { workspace = true }
+tempfile = { workspace = true }
+futures-util = { workspace = true }
