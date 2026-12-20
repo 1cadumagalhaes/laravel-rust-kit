@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Head, Link, router } from '@inertiajs/react';
 import {
   Bell,
@@ -25,6 +25,7 @@ import {
 import type { SelectOption, TabItem } from '@/components/ui';
 import AppLayout from '@/layouts/AppLayout';
 import { useI18n } from '@/hooks/useI18n';
+import { useShell } from '@/hooks/useShell';
 import type { NotificationsIndexPageProps } from '@/types/notifications';
 
 const ALL_CATEGORIES = '__all__';
@@ -34,17 +35,26 @@ interface InitialQuery {
   category: string;
 }
 
-function readInitialQuery(): InitialQuery {
-  if (typeof window === 'undefined') {
-    return { tab: 'all', category: ALL_CATEGORIES };
-  }
-  const params = new URLSearchParams(window.location.search);
+function parseQuery(search: string): InitialQuery {
+  const params = new URLSearchParams(search);
   const unreadOnly = params.get('unread_only') ?? params.get('unreadOnly');
   const category = params.get('category');
   return {
     tab: unreadOnly === '1' || unreadOnly === 'true' ? 'unread' : 'all',
     category: category && category.trim() !== '' ? category : ALL_CATEGORIES,
   };
+}
+
+function readInitialQuery(): InitialQuery {
+  if (typeof window === 'undefined') {
+    return { tab: 'all', category: ALL_CATEGORIES };
+  }
+  return parseQuery(window.location.search);
+}
+
+function queryFromUrl(url: string): InitialQuery {
+  const queryIndex = url.indexOf('?');
+  return parseQuery(queryIndex === -1 ? '' : url.slice(queryIndex + 1));
 }
 
 function safeActionUrl(raw: string | null): string | null {
@@ -81,10 +91,18 @@ function isExternalUrl(url: string): boolean {
 
 export function NotificationsIndex(props: NotificationsIndexPageProps) {
   const { t, formatDate } = useI18n();
+  const { page } = useShell();
 
   const [initial] = useState<InitialQuery>(readInitialQuery);
   const [activeTab, setActiveTab] = useState(initial.tab);
   const [selectedCategory, setSelectedCategory] = useState(initial.category);
+
+  useEffect(() => {
+    const next = queryFromUrl(page.url);
+    setActiveTab(next.tab);
+    setSelectedCategory(next.category);
+  }, [page.url]);
+
   const [pendingId, setPendingId] = useState<string | null>(null);
   const [markingAll, setMarkingAll] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);

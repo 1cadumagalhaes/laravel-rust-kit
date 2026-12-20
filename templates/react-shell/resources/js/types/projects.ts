@@ -1,7 +1,7 @@
 /**
  * Inertia page prop contracts for the replaceable sample `projects` module.
  *
- * Matches `templates/react-shell/src/modules/projects.rs` verbatim (camelCase).
+ * Matches the generated app's src/modules/projects.rs verbatim (camelCase).
  */
 export type ProjectStatus = 'active' | 'archived';
 

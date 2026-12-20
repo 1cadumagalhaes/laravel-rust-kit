@@ -1,4 +1,4 @@
-import { useSyncExternalStore } from 'react';
+import { useEffect, useSyncExternalStore } from 'react';
 import type { ThemePreference, ThemePreset } from '@/types/pages';
 
 export type { ThemePreference, ThemePreset } from '@/types/pages';
@@ -397,9 +397,9 @@ export function toggleTheme(): void {
 
 /** Reactive access to the theme preference and preset shared across the shell. */
 export function useTheme() {
-  if (!initialized) {
+  useEffect(() => {
     initTheme();
-  }
+  }, []);
   const state = useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
   const { theme, preset, systemPrefersDark } = state;
   const resolvedTheme: 'light' | 'dark' =

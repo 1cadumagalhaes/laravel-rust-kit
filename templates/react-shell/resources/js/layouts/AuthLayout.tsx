@@ -49,9 +49,9 @@ export function AuthLayout({ children }: AuthLayoutProps) {
           onClick={toggleTheme}
         >
           {resolvedTheme === 'dark' ? (
-            <Moon className="size-5" aria-hidden="true" />
-          ) : (
             <Sun className="size-5" aria-hidden="true" />
+          ) : (
+            <Moon className="size-5" aria-hidden="true" />
           )}
         </Button>
       </header>

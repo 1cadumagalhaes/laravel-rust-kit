@@ -1,3 +1,4 @@
+import type { AriaAttributes } from 'react';
 import { Check, ChevronDown } from 'lucide-react';
 import * as SelectPrimitive from '@radix-ui/react-select';
 import { cn } from '@/lib/utils';
@@ -26,6 +27,8 @@ export interface SelectProps {
   name?: string;
   disabled?: boolean;
   ariaLabel?: string;
+  'aria-invalid'?: AriaAttributes['aria-invalid'];
+  'aria-describedby'?: AriaAttributes['aria-describedby'];
   className?: string;
 }
 
@@ -38,6 +41,8 @@ export function Select({
   name,
   disabled = false,
   ariaLabel,
+  'aria-invalid': ariaInvalid,
+  'aria-describedby': ariaDescribedBy,
   className,
 }: SelectProps) {
   return (
@@ -52,8 +57,10 @@ export function Select({
       <SelectPrimitive.Trigger
         id={id}
         aria-label={ariaLabel}
+        aria-invalid={ariaInvalid}
+        aria-describedby={ariaDescribedBy}
         className={cn(
-          'flex min-h-10 w-full items-center justify-between gap-2 rounded-md border border-input bg-background px-3 py-2 text-sm text-foreground shadow-sm transition-colors data-[placeholder]:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background disabled:cursor-not-allowed disabled:opacity-50',
+          'flex min-h-10 w-full items-center justify-between gap-2 rounded-md border border-input bg-background px-3 py-2 text-sm text-foreground shadow-sm transition-colors data-[placeholder]:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background disabled:cursor-not-allowed disabled:opacity-50 aria-[invalid=true]:border-destructive',
           className,
         )}
       >

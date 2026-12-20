@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Head, router, useForm } from '@inertiajs/react';
 import {
   ChevronLeft,
@@ -59,6 +59,14 @@ export default function Billing(props: AdminBillingPageProps) {
   const [providerFilter, setProviderFilter] = useState<string>(
     props.providerFilter ?? ALL_PROVIDERS,
   );
+
+  useEffect(() => {
+    setStatusInput(props.statusFilter ?? '');
+  }, [props.statusFilter]);
+
+  useEffect(() => {
+    setProviderFilter(props.providerFilter ?? ALL_PROVIDERS);
+  }, [props.providerFilter]);
 
   const [noteOpen, setNoteOpen] = useState(false);
   const [noteError, setNoteError] = useState('');

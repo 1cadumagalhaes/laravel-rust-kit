@@ -1,10 +1,10 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { CircleAlert, CircleCheck, Info, TriangleAlert, X, type LucideIcon } from 'lucide-react';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui';
 import { useI18n } from '@/hooks/useI18n';
 import { useShell } from '@/hooks/useShell';
 import { cn } from '@/lib/utils';
-import type { FlashLevel } from '@/types/generated';
+import type { FlashLevel, FlashMessageDto } from '@/types/generated';
 
 interface FlashAppearance {
   icon: LucideIcon;
@@ -43,30 +43,13 @@ export interface FlashBannerProps {
 export function FlashBanner({ className, onDismiss }: FlashBannerProps) {
   const { flash } = useShell();
   const { t } = useI18n();
-  const [dismissedKey, setDismissedKey] = useState<string | null>(null);
+  const [dismissedFlash, setDismissedFlash] = useState<FlashMessageDto | null>(null);
 
-  useEffect(() => {
-    if (!flash) {
-      setDismissedKey(null);
-    }
-  }, [flash]);
-
-  let visible: {
-    level: FlashLevel;
-    message: string;
-    key: string;
-    appearance: FlashAppearance;
-  } | null = null;
-  if (flash) {
-    const key = `${flash.level}:${flash.message}`;
-    if (dismissedKey !== key) {
-      visible = { ...flash, key, appearance: APPEARANCE[flash.level] };
-    }
-  }
+  const visible = flash !== null && flash !== dismissedFlash ? flash : null;
 
   function dismiss(): void {
-    if (visible) {
-      setDismissedKey(visible.key);
+    if (flash !== null) {
+      setDismissedFlash(flash);
     }
     onDismiss?.();
   }
@@ -75,20 +58,21 @@ export function FlashBanner({ className, onDismiss }: FlashBannerProps) {
     return null;
   }
 
-  const Icon = visible.appearance.icon;
+  const appearance = APPEARANCE[visible.level];
+  const Icon = appearance.icon;
 
   return (
     <div
       role={visible.level === 'error' ? 'alert' : 'status'}
       aria-live={visible.level === 'error' ? 'assertive' : 'polite'}
     >
-      <Alert variant={visible.appearance.variant} className={cn('items-start', className)}>
+      <Alert variant={appearance.variant} className={cn('items-start', className)}>
         <Icon
-          className={cn('mt-0.5 size-5 shrink-0', visible.appearance.iconClass)}
+          className={cn('mt-0.5 size-5 shrink-0', appearance.iconClass)}
           aria-hidden="true"
         />
         <div className="grid flex-1 gap-1">
-          <AlertTitle>{t(visible.appearance.labelKey)}</AlertTitle>
+          <AlertTitle>{t(appearance.labelKey)}</AlertTitle>
           <AlertDescription className="text-foreground/90">{visible.message}</AlertDescription>
         </div>
         <button

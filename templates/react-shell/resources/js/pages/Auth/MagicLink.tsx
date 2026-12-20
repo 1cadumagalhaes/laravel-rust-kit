@@ -20,6 +20,30 @@ import type { MagicLinkPageProps } from '@/types/auth';
 const inlineLinkClass =
   'inline-flex min-h-10 items-center rounded-sm text-sm font-medium text-primary underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background';
 
+const DEFAULT_CONFIRM_URL = '/auth/magic-link/confirm';
+
+function safeConfirmationUrl(raw: string): string | null {
+  const trimmed = raw.trim();
+  if (trimmed === '' || trimmed.includes('\\')) {
+    return null;
+  }
+  if (trimmed.startsWith('/')) {
+    return trimmed.startsWith('//') ? null : trimmed;
+  }
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+      return null;
+    }
+    if (typeof window === 'undefined' || parsed.origin !== window.location.origin) {
+      return null;
+    }
+    return trimmed;
+  } catch {
+    return null;
+  }
+}
+
 export default function MagicLink({ mode, confirmUrl, csrfToken, status }: MagicLinkPageProps) {
   const { t } = useI18n();
 
@@ -27,7 +51,10 @@ export default function MagicLink({ mode, confirmUrl, csrfToken, status }: Magic
 
   const isConfirmMode = mode === 'confirm';
   const trimmedConfirmUrl = confirmUrl?.trim() ?? '';
-  const confirmationTarget = trimmedConfirmUrl === '' ? null : trimmedConfirmUrl;
+  const confirmationTarget =
+    trimmedConfirmUrl === ''
+      ? null
+      : (safeConfirmationUrl(trimmedConfirmUrl) ?? DEFAULT_CONFIRM_URL);
 
   function requestMagicLink(): void {
     requestForm.post('/auth/magic-link', {

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Head, Link, router } from '@inertiajs/react';
 import {
   CheckCircle2,
@@ -31,6 +31,14 @@ export default function Users(props: AdminUsersPageProps) {
 
   const [search, setSearch] = useState<string>(props.search ?? '');
   const [adminOnly, setAdminOnly] = useState<boolean>(props.adminOnly);
+
+  useEffect(() => {
+    setSearch(props.search ?? '');
+  }, [props.search]);
+
+  useEffect(() => {
+    setAdminOnly(props.adminOnly);
+  }, [props.adminOnly]);
 
   const hasPrev = props.pagination.page > 1;
   const hasNext = props.pagination.page < props.pagination.totalPages;

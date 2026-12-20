@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { router, useForm } from '@inertiajs/react';
 import { Building2, Check, ChevronsUpDown, Loader2, Plus, User } from 'lucide-react';
 import { Button, Dialog, DropdownMenu, Input, type DropdownMenuAction } from '@/components/ui';
@@ -29,12 +29,6 @@ export function AccountSwitcher({
     name: '',
     slug: '',
   });
-
-  useEffect(() => {
-    if (createOpen) {
-      document.getElementById('create-org-name')?.focus();
-    }
-  }, [createOpen]);
 
   const canCreateOrganization = shell.accountMode !== 'personal_only';
 
@@ -271,6 +265,7 @@ export function AccountSwitcher({
               </label>
               <Input
                 id="create-org-name"
+                autoFocus
                 value={createForm.data.name}
                 onChange={(event) => createForm.setData('name', event.target.value)}
                 name="name"

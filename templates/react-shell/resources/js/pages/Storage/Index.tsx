@@ -1,4 +1,4 @@
-import { useRef, useState, type ChangeEvent } from 'react';
+import { useEffect, useRef, useState, type ChangeEvent } from 'react';
 import { Head } from '@inertiajs/react';
 import { Download, HardDrive, Search, Trash2, Upload } from 'lucide-react';
 import {
@@ -57,6 +57,10 @@ export function StorageIndex(props: StorageIndexPageProps) {
 
   const [objects, setObjects] = useState<StorageObjectDto[]>([...props.objects]);
   const [prefixFilter, setPrefixFilter] = useState('');
+
+  useEffect(() => {
+    setObjects([...props.objects]);
+  }, [props.objects]);
   const [filtering, setFiltering] = useState(false);
 
   const [selectedFile, setSelectedFile] = useState<File | null>(null);

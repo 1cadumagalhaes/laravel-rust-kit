@@ -60,6 +60,7 @@ type BadgeVariant =
 type DialogMode = 'create' | 'edit';
 
 interface VariantDraft {
+  id: string;
   key: string;
   label: string;
   weight: string;
@@ -327,8 +328,7 @@ export default function Flags(props: AdminFlagsPageProps) {
       preserveScroll: true,
       preserveState: true,
       onSuccess: () => {
-        ruleForm.setData('scopeId', '');
-        ruleForm.setData('rolloutPercentage', '');
+        ruleForm.setData((previous) => ({ ...previous, scopeId: '', rolloutPercentage: '' }));
         setRemovingRuleId(null);
         setRuleSuccess(t('admin.flags.ruleAdded'));
       },
@@ -376,6 +376,13 @@ export default function Flags(props: AdminFlagsPageProps) {
   const [editingExperimentKey, setEditingExperimentKey] = useState<string | null>(null);
   const [experimentError, setExperimentError] = useState('');
   const [variantDrafts, setVariantDrafts] = useState<VariantDraft[]>([]);
+  const variantIdCounter = useRef(0);
+
+  function nextVariantId(): string {
+    variantIdCounter.current += 1;
+    return `variant-${variantIdCounter.current}`;
+  }
+
   const experimentForm = useForm({
     experimentKey: '',
     name: '',
@@ -406,8 +413,18 @@ export default function Flags(props: AdminFlagsPageProps) {
       salt: '',
     });
     setVariantDrafts([
-      { key: 'control', label: t('admin.flags.defaultVariantControl'), weight: '1' },
-      { key: 'treatment', label: t('admin.flags.defaultVariantTreatment'), weight: '1' },
+      {
+        id: nextVariantId(),
+        key: 'control',
+        label: t('admin.flags.defaultVariantControl'),
+        weight: '1',
+      },
+      {
+        id: nextVariantId(),
+        key: 'treatment',
+        label: t('admin.flags.defaultVariantTreatment'),
+        weight: '1',
+      },
     ]);
     setExperimentDialogOpen(true);
   }
@@ -426,16 +443,22 @@ export default function Flags(props: AdminFlagsPageProps) {
       salt: experiment.salt,
     });
     const drafts = experiment.variants.map((variant) => ({
+      id: nextVariantId(),
       key: variant.key,
       label: variant.label,
       weight: String(variant.weight),
     }));
-    setVariantDrafts(drafts.length > 0 ? drafts : [{ key: '', label: '', weight: '1' }]);
+    setVariantDrafts(
+      drafts.length > 0 ? drafts : [{ id: nextVariantId(), key: '', label: '', weight: '1' }],
+    );
     setExperimentDialogOpen(true);
   }
 
   function addVariant(): void {
-    setVariantDrafts((current) => [...current, { key: '', label: '', weight: '1' }]);
+    setVariantDrafts((current) => [
+      ...current,
+      { id: nextVariantId(), key: '', label: '', weight: '1' },
+    ]);
   }
 
   function removeVariant(index: number): void {
@@ -444,7 +467,7 @@ export default function Flags(props: AdminFlagsPageProps) {
     );
   }
 
-  function updateVariant(index: number, field: keyof VariantDraft, value: string): void {
+  function updateVariant(index: number, field: 'key' | 'label' | 'weight', value: string): void {
     setVariantDrafts((current) =>
       current.map((draft, position) =>
         position === index ? { ...draft, [field]: value } : draft,
@@ -1451,7 +1474,7 @@ export default function Flags(props: AdminFlagsPageProps) {
               </div>
               {variantDrafts.map((variant, index) => (
                 <div
-                  key={index}
+                  key={variant.id}
                   className="grid gap-2 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_6rem_auto] sm:items-center"
                 >
                   <Input

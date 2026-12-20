@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Head, router } from '@inertiajs/react';
 import {
   ChevronLeft,
@@ -48,6 +48,11 @@ export default function Jobs(props: AdminJobsPageProps) {
 
   const [activeTab, setActiveTab] = useState<string>('queued');
   const [queueInput, setQueueInput] = useState<string>(props.queueFilter ?? '');
+
+  useEffect(() => {
+    setQueueInput(props.queueFilter ?? '');
+  }, [props.queueFilter]);
+
   const [errorOpen, setErrorOpen] = useState(false);
   const [errorJob, setErrorJob] = useState<AdminFailedJobDto | null>(null);
 

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Head, router } from '@inertiajs/react';
 import { Check, Copy, KeyRound, Plus, Trash2, TriangleAlert } from 'lucide-react';
 import {
@@ -49,6 +49,11 @@ export default function ApiKeys(props: ApiKeysPageProps) {
   const [revealedName, setRevealedName] = useState('');
   const [copied, setCopied] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [createError, setCreateError] = useState<string | null>(null);
+
+  useEffect(() => {
+    setKeys([...props.keys]);
+  }, [props.keys]);
 
   const environmentOptions: SelectOption[] = props.environments.map((env) => ({
     value: env,
@@ -70,7 +75,7 @@ export default function ApiKeys(props: ApiKeysPageProps) {
   }
 
   function openCreateDialog(): void {
-    setErrorMessage(null);
+    setCreateError(null);
     setName('');
     setEnvironment(props.defaultEnvironment);
     setSelectedScopes(props.availableScopes.slice(0, 1).map((opt) => opt.scope));
@@ -93,14 +98,14 @@ export default function ApiKeys(props: ApiKeysPageProps) {
   }
 
   async function createKey(): Promise<void> {
-    setErrorMessage(null);
+    setCreateError(null);
     const trimmedName = name.trim();
     if (trimmedName === '') {
-      setErrorMessage(t('apiKeys.errors.nameRequired'));
+      setCreateError(t('apiKeys.errors.nameRequired'));
       return;
     }
     if (selectedScopes.length === 0) {
-      setErrorMessage(t('apiKeys.errors.scopesRequired'));
+      setCreateError(t('apiKeys.errors.scopesRequired'));
       return;
     }
 
@@ -109,7 +114,7 @@ export default function ApiKeys(props: ApiKeysPageProps) {
     if (rawLimit !== '') {
       const parsed = Number(rawLimit);
       if (!Number.isInteger(parsed) || parsed < 1 || parsed > props.maxRateLimitPerMinute) {
-        setErrorMessage(
+        setCreateError(
           t('apiKeys.errors.rateLimitRange', {
             max: formatNumber(props.maxRateLimitPerMinute),
           }),
@@ -123,7 +128,7 @@ export default function ApiKeys(props: ApiKeysPageProps) {
     if (expiresAtInput.trim() !== '') {
       const parsedDate = new Date(expiresAtInput);
       if (Number.isNaN(parsedDate.getTime()) || parsedDate.getTime() <= Date.now()) {
-        setErrorMessage(t('apiKeys.errors.invalidExpiry'));
+        setCreateError(t('apiKeys.errors.invalidExpiry'));
         return;
       }
       expiresAt = parsedDate.toISOString();
@@ -145,7 +150,7 @@ export default function ApiKeys(props: ApiKeysPageProps) {
       });
       const payload: unknown = await response.json().catch(() => null);
       if (!response.ok) {
-        setErrorMessage(extractErrorMessage(payload, t('apiKeys.errors.create')));
+        setCreateError(extractErrorMessage(payload, t('apiKeys.errors.create')));
         return;
       }
       const created = payload as Partial<CreatedApiKeyResponseDto> | null;
@@ -160,7 +165,7 @@ export default function ApiKeys(props: ApiKeysPageProps) {
       }
       setCreateDialogOpen(false);
     } catch {
-      setErrorMessage(t('apiKeys.errors.create'));
+      setCreateError(t('apiKeys.errors.create'));
     } finally {
       setCreating(false);
     }
@@ -389,7 +394,10 @@ export default function ApiKeys(props: ApiKeysPageProps) {
 
         <Dialog
           open={createDialogOpen}
-          onOpenChange={setCreateDialogOpen}
+          onOpenChange={(open) => {
+            setCreateDialogOpen(open);
+            setCreateError(null);
+          }}
           title={t('apiKeys.create.title')}
           description={t('apiKeys.create.description')}
           closeLabel={t('app.close')}
@@ -402,6 +410,12 @@ export default function ApiKeys(props: ApiKeysPageProps) {
               void createKey();
             }}
           >
+            {createError ? (
+              <Alert variant="destructive" role="alert">
+                <AlertDescription>{createError}</AlertDescription>
+              </Alert>
+            ) : null}
+
             <div className="grid gap-1.5">
               <Label htmlFor="api-key-name">{t('apiKeys.fields.name')}</Label>
               <Input
@@ -496,6 +510,7 @@ export default function ApiKeys(props: ApiKeysPageProps) {
                 disabled={creating}
                 onClick={() => {
                   setCreateDialogOpen(false);
+                  setCreateError(null);
                 }}
               >
                 {t('common.cancel')}

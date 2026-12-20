@@ -36,13 +36,41 @@ function socialRedirectHref(providerId: string): string {
   return `/auth/social/${encodeURIComponent(providerId)}/redirect`;
 }
 
+function safeRedirectTarget(raw: string): string | null {
+  const trimmed = raw.trim();
+  if (trimmed === '' || trimmed.includes('\\')) {
+    return null;
+  }
+  if (trimmed.startsWith('/')) {
+    return trimmed.startsWith('//') ? null : trimmed;
+  }
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+      return null;
+    }
+    if (
+      typeof window === 'undefined' ||
+      parsed.origin !== window.location.origin
+    ) {
+      return null;
+    }
+    return trimmed;
+  } catch {
+    return null;
+  }
+}
+
 function readRedirect(payload: unknown): string {
   if (
     typeof payload === 'object' &&
     payload !== null &&
     typeof (payload as Record<string, unknown>).redirect === 'string'
   ) {
-    return (payload as Record<string, unknown>).redirect as string;
+    const target = safeRedirectTarget((payload as Record<string, unknown>).redirect as string);
+    if (target !== null) {
+      return target;
+    }
   }
   return '/dashboard';
 }

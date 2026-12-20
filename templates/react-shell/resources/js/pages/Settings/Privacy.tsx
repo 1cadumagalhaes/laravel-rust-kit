@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Head } from '@inertiajs/react';
 import {
   CheckCircle2,
@@ -70,6 +70,18 @@ export default function Privacy(props: PrivacySettingsPageProps) {
   const [deletionsList, setDeletionsList] = useState<PrivacyDeletionRequestDto[]>(() => [
     ...props.deletions,
   ]);
+
+  useEffect(() => {
+    setExportsList([...props.exports]);
+  }, [props.exports]);
+
+  useEffect(() => {
+    setConsentsList([...props.consents]);
+  }, [props.consents]);
+
+  useEffect(() => {
+    setDeletionsList([...props.deletions]);
+  }, [props.deletions]);
 
   const [exportScope, setExportScopeState] = useState<'account' | 'global'>('account');
   const [requestingExport, setRequestingExport] = useState(false);

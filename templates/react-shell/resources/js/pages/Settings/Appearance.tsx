@@ -63,7 +63,9 @@ export default function Appearance(props: AppearanceSettingsPageProps) {
   const { shell } = useShell();
   const { t, locale, formatDate, formatNumber, formatMoney } = useI18n();
 
-  hydrateThemeFromServer(props.currentTheme, props.currentThemePreset);
+  useEffect(() => {
+    hydrateThemeFromServer(props.currentTheme, props.currentThemePreset);
+  }, [props.currentTheme, props.currentThemePreset]);
 
   const { theme, preset, presets, resolvedTheme, setTheme, setPreset } = useTheme();
 

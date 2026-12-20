@@ -64,7 +64,7 @@ export default function UserDetail(props: AdminUserDetailPageProps) {
     if (next === null) {
       return;
     }
-    adminForm.setData('isPlatformAdmin', next);
+    adminForm.transform(() => ({ isPlatformAdmin: next }));
     adminForm.post(`/admin/users/${encodeURIComponent(props.user.id)}/platform-admin`, {
       preserveScroll: true,
       onSuccess: () => {

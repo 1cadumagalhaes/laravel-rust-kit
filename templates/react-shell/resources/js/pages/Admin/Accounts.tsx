@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Head, router } from '@inertiajs/react';
 import { Building2, ChevronLeft, ChevronRight, Search } from 'lucide-react';
 import {
@@ -26,6 +26,14 @@ export default function Accounts(props: AdminAccountsPageProps) {
 
   const [search, setSearch] = useState<string>(props.search ?? '');
   const [kindFilter, setKindFilter] = useState<string>(props.kind ?? ALL_KINDS);
+
+  useEffect(() => {
+    setSearch(props.search ?? '');
+  }, [props.search]);
+
+  useEffect(() => {
+    setKindFilter(props.kind ?? ALL_KINDS);
+  }, [props.kind]);
 
   const kindOptions: SelectOption[] = [
     { value: ALL_KINDS, label: t('admin.filter.allKinds') },

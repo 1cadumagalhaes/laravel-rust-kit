@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Head, router } from '@inertiajs/react';
 import { Braces, ChevronLeft, ChevronRight, ScrollText, Search } from 'lucide-react';
 import {
@@ -52,6 +52,20 @@ export default function Audit(props: AdminAuditPageProps) {
   const [from, setFrom] = useState<string>(() => toDatetimeLocal(props.filters.from));
   const [to, setTo] = useState<string>(() => toDatetimeLocal(props.filters.to));
   const [filterError, setFilterError] = useState('');
+
+  useEffect(() => {
+    setAction(props.filters.action ?? '');
+    setActorId(props.filters.actorId ?? '');
+    setAccountId(props.filters.accountId ?? '');
+    setFrom(toDatetimeLocal(props.filters.from));
+    setTo(toDatetimeLocal(props.filters.to));
+  }, [
+    props.filters.action,
+    props.filters.actorId,
+    props.filters.accountId,
+    props.filters.from,
+    props.filters.to,
+  ]);
 
   const [metadataOpen, setMetadataOpen] = useState(false);
   const [metadataEvent, setMetadataEvent] = useState<AuditEventDto | null>(null);
