@@ -6,6 +6,7 @@ members = [
     "crates/kit-billing-abacatepay",
     "crates/kit-billing-stripe",
     "crates/kit-core",
+    "crates/kit-integration-tests",
     "crates/kit-mail-smtp",
     "crates/kit-tenancy",
     "tools/kit-cli",
