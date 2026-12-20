@@ -2541,6 +2541,30 @@ dependencies = [
 ]
 
 [[package]]
+name = "kit-api"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "getrandom 0.4.4",
+ "hex",
+ "http",
+ "jiff 1.1.1",
+ "kit-core",
+ "kit-tenancy",
+ "laravel-rust",
+ "serde",
+ "serde_json",
+ "sha2",
+ "subtle",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+ "ts-rs",
+ "uuid",
+]
+
+[[package]]
 name = "kit-auth"
 version = "0.1.0"
 dependencies = [
@@ -2768,6 +2792,25 @@ dependencies = [
  "serde",
  "thiserror 2.0.21",
  "tokio",
+]
+
+[[package]]
+name = "kit-mcp"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "http",
+ "jiff 1.1.1",
+ "kit-api",
+ "kit-core",
+ "kit-tenancy",
+ "laravel-rust",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+ "uuid",
 ]
 
 [[package]]

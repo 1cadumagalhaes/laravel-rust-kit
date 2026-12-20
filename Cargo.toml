@@ -1,6 +1,7 @@
 [workspace]
 resolver = "3"
 members = [
+    "crates/kit-api",
     "crates/kit-auth",
     "crates/kit-billing",
     "crates/kit-billing-abacatepay",
@@ -10,6 +11,7 @@ members = [
     "crates/kit-core",
     "crates/kit-integration-tests",
     "crates/kit-mail-smtp",
+    "crates/kit-mcp",
     "crates/kit-notifications",
     "crates/kit-oauth",
     "crates/kit-tenancy",
@@ -31,12 +33,14 @@ license = "MIT"
 publish = false
 
 [workspace.dependencies]
+kit-api = { path = "crates/kit-api" }
 kit-auth = { path = "crates/kit-auth" }
 kit-billing = { path = "crates/kit-billing" }
 kit-billing-polar = { path = "crates/kit-billing-polar" }
 kit-billing-woovi = { path = "crates/kit-billing-woovi" }
 kit-core = { path = "crates/kit-core" }
 kit-mail-smtp = { path = "crates/kit-mail-smtp" }
+kit-mcp = { path = "crates/kit-mcp" }
 kit-notifications = { path = "crates/kit-notifications" }
 kit-oauth = { path = "crates/kit-oauth" }
 kit-tenancy = { path = "crates/kit-tenancy" }
