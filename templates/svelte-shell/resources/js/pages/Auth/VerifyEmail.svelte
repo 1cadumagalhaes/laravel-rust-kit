@@ -49,9 +49,9 @@
           <Alert variant="success">
             <CircleCheck class="mt-0.5 size-5 shrink-0 text-success" aria-hidden="true" />
             <div class="grid gap-1">
-              <AlertTitle>E-mail verified</AlertTitle>
+              <AlertTitle>{t('auth.verifyEmailVerifiedTitle')}</AlertTitle>
               <AlertDescription class="text-foreground/90">
-                Your e-mail address is confirmed. You can continue to your dashboard.
+                {t('auth.verifyEmailVerifiedDescription')}
               </AlertDescription>
             </div>
           </Alert>
@@ -77,7 +77,7 @@
             <div class="grid gap-1">
               <AlertTitle>{t('flash.error')}</AlertTitle>
               <AlertDescription class="text-foreground/90">
-                We could not resend the verification e-mail. Please try again.
+                {t('auth.verifyEmailResendError')}
               </AlertDescription>
             </div>
           </Alert>

@@ -153,9 +153,7 @@
             <Select
               id="accounts-kind"
               bind:value={kindFilter}
-              name="kind"
               options={kindOptions}
-              ariaLabel={t('admin.accounts.kind')}
             />
           </div>
 

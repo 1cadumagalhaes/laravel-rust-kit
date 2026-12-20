@@ -82,6 +82,67 @@ export interface DashboardAnnouncementDto {
   actionLabel: string | null;
 }
 
+/**
+ * Payload pushed by the live notification channel when a new notification is
+ * delivered to the signed-in actor.
+ */
+export interface LiveNotificationToastDto {
+  id: string;
+  title: string;
+  body: string;
+  category?: string | null;
+  actionUrl?: string | null;
+  createdAt?: string | null;
+}
+
+/** One point of the dashboard revenue/events chart. */
+export interface DashboardRevenuePointDto {
+  label: string;
+  revenueMinor: number;
+  events: number;
+}
+
+/** Revenue split per billing provider for the dashboard. */
+export interface DashboardProviderBreakdownDto {
+  provider: string;
+  revenueMinor: number;
+  sharePct: number;
+  paymentsCount: number;
+}
+
+/** Recently updated project surfaced on the dashboard. */
+export interface DashboardRecentProjectDto {
+  id: string;
+  name: string;
+  status: string;
+  updatedAt: string;
+}
+
+/** Aggregated feature-flag and experiment insights shown on the dashboard. */
+export interface DashboardFeatureFlagStatsDto {
+  cohortRetentionPct: number;
+  conversionRatePct: number;
+  activeExperiments: number;
+}
+
+/** Aggregated dashboard snapshot returned by the server for the active account. */
+export interface DashboardMetricsDto {
+  range: string;
+  activeProjects: number;
+  totalProjects: number;
+  membersCount: number;
+  storageObjectsCount: number;
+  storageBytes: number;
+  unreadNotifications: number;
+  apiKeysCount: number;
+  mrrMinor: number;
+  currency: string;
+  revenueSeries: DashboardRevenuePointDto[];
+  providerBreakdown: DashboardProviderBreakdownDto[];
+  recentProjects: DashboardRecentProjectDto[];
+  featureFlagStats: DashboardFeatureFlagStatsDto;
+}
+
 export interface DashboardPageProps {
   /** Optional announcements shown above the dashboard content, newest first. */
   announcements?: DashboardAnnouncementDto[];
@@ -89,6 +150,70 @@ export interface DashboardPageProps {
   canAccessBilling?: boolean;
   /** Whether organization management is enabled for this application. */
   canAccessOrganizationSettings?: boolean;
+  /** Aggregated dashboard metrics, when the server supplies them. */
+  metrics?: DashboardMetricsDto | null;
+}
+
+export interface AnalyticsPageProps {
+  /** Active filter selection for the analytics report. */
+  filters: { range: string; provider: string; granularity: string };
+  /** Headline revenue and engagement indicators. */
+  kpis: {
+    mrrMinor: number;
+    arpuMinor: number;
+    churnRatePct: number;
+    conversionRatePct: number;
+    activeUsers: number;
+    netRevenueMinor: number;
+    currency: string;
+  };
+  /** Revenue, active-user, and conversion trend points. */
+  timeseries: { label: string; revenueMinor: number; activeUsers: number; conversions: number }[];
+  /** Checkout funnel steps with absolute and relative conversion. */
+  funnel: { step: string; count: number; ratePct: number }[];
+  /** Revenue split per billing provider. */
+  byProvider: {
+    provider: string;
+    revenueMinor: number;
+    paymentsCount: number;
+    refundRatePct: number;
+    sharePct: number;
+  }[];
+  /** Weekly retention cohorts. */
+  cohorts: { cohort: string; size: number; w1: number; w2: number; w3: number; w4: number }[];
+  /** Experiment exposure and conversion results. */
+  experiments: {
+    experimentKey: string;
+    name: string;
+    status: string;
+    totalExposures: number;
+    variants: {
+      key: string;
+      label: string;
+      exposures: number;
+      conversions: number;
+      conversionRatePct: number;
+    }[];
+  }[];
+}
+
+export interface OnboardingPageProps {
+  /** The actor completing the wizard. */
+  user: AuthUserDto;
+  /** Locale tags the application can serve, such as `en` or `pt-BR`. */
+  availableLocales: string[];
+  /** IANA timezone identifiers the actor may pick. */
+  availableTimezones: string[];
+  /** Whether the actor already belongs to an organization. */
+  hasOrganization: boolean;
+  /** Projects already created in the active workspace. */
+  projectsCount: number;
+  /** Whether the actor may create an organization. */
+  canCreateOrganization: boolean;
+  /** Whether the actor may invite members. */
+  canInviteMembers: boolean;
+  /** Whether the actor may create projects. */
+  canCreateProjects: boolean;
 }
 
 export interface ErrorPageProps {

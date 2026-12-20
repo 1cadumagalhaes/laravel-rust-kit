@@ -291,9 +291,7 @@ export default function Billing(props: AdminBillingPageProps) {
                     id="billing-provider"
                     value={providerFilter}
                     onValueChange={setProviderFilter}
-                    name="provider"
                     options={providerOptions}
-                    ariaLabel={t('admin.filter.provider')}
                   />
                 </div>
 

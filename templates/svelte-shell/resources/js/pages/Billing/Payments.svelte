@@ -27,13 +27,6 @@
     PaymentStatusDto,
   } from '@/types/billing';
 
-  const PROVIDER_LABELS: Record<BillingProviderId, string> = {
-    stripe: 'Stripe',
-    polar: 'Polar.sh',
-    abacate_pay: 'AbacatePay',
-    woovi: 'Woovi',
-  };
-
   type BadgeVariant =
     | 'default'
     | 'secondary'
@@ -46,25 +39,18 @@
   interface StatusAppearance {
     icon: LucideIcon;
     variant: BadgeVariant;
-    label: string;
   }
 
   const STATUS_APPEARANCE: Record<PaymentStatusDto, StatusAppearance> = {
-    pending: { icon: Clock, variant: 'warning', label: 'Pending' },
-    processing: { icon: LoaderCircle, variant: 'info', label: 'Processing' },
-    succeeded: { icon: CircleCheck, variant: 'success', label: 'Succeeded' },
-    failed: { icon: CircleX, variant: 'destructive', label: 'Failed' },
-    expired: { icon: XCircle, variant: 'outline', label: 'Expired' },
-    refund_pending: { icon: Clock, variant: 'warning', label: 'Refund pending' },
-    refunded: { icon: Undo2, variant: 'info', label: 'Refunded' },
-    partially_refunded: { icon: Undo2, variant: 'warning', label: 'Partially refunded' },
-    disputed: { icon: TriangleAlert, variant: 'destructive', label: 'Disputed' },
-  };
-
-  const KIND_LABELS: Record<PaymentKindDto, string> = {
-    one_time: 'One-time',
-    subscription_cycle: 'Subscription cycle',
-    refund: 'Refund',
+    pending: { icon: Clock, variant: 'warning' },
+    processing: { icon: LoaderCircle, variant: 'info' },
+    succeeded: { icon: CircleCheck, variant: 'success' },
+    failed: { icon: CircleX, variant: 'destructive' },
+    expired: { icon: XCircle, variant: 'outline' },
+    refund_pending: { icon: Clock, variant: 'warning' },
+    refunded: { icon: Undo2, variant: 'info' },
+    partially_refunded: { icon: Undo2, variant: 'warning' },
+    disputed: { icon: TriangleAlert, variant: 'destructive' },
   };
 
   interface PaymentRow {
@@ -81,8 +67,18 @@
   const formatDate = i18n.formatDate;
   const formatMoney = i18n.formatMoney;
 
+  function statusLabel(status: PaymentStatusDto): string {
+    return t(`billing.payments.status.${status}`);
+  }
+
+  function kindLabel(kind: PaymentKindDto): string {
+    return t(`billing.payments.kind.${kind}`);
+  }
+
   function providerLabel(id: BillingProviderId): string {
-    return PROVIDER_LABELS[id] ?? id;
+    const key = `billing.provider.${id}`;
+    const label = t(key);
+    return label === key ? id : label;
   }
 
   const paymentRows = $derived<PaymentRow[]>(
@@ -92,7 +88,7 @@
         payment,
         variant: appearance.variant,
         icon: appearance.icon,
-        label: appearance.label,
+        label: statusLabel(payment.status),
       };
     }),
   );
@@ -111,11 +107,13 @@
 
     <Card>
       <CardHeader>
-        <CardTitle as="h2">Payment history</CardTitle>
+        <CardTitle as="h2">{t('billing.payments.historyTitle')}</CardTitle>
         <CardDescription>
-          <span class="tabular-nums">{payments.length}</span>
-          payments recorded for this account ({merchantCountry} ·
-          {defaultEnvironment}).
+          {t('billing.payments.historyDescription', {
+            count: payments.length,
+            country: merchantCountry,
+            env: defaultEnvironment,
+          })}
         </CardDescription>
       </CardHeader>
 
@@ -125,23 +123,23 @@
             class="flex flex-col items-center gap-2 rounded-lg border border-dashed border-border px-6 py-10 text-center"
           >
             <ReceiptText class="size-6 text-muted-foreground" aria-hidden="true" />
-            <p class="text-sm font-medium">No payments yet</p>
+            <p class="text-sm font-medium">{t('billing.payments.emptyTitle')}</p>
             <p class="text-sm text-muted-foreground">
-              Completed and pending payments appear here once a checkout starts.
+              {t('billing.payments.emptyDescription')}
             </p>
           </div>
         {:else}
-          <Table caption="Payment history">
+          <Table caption={t('billing.payments.caption')}>
             <thead>
               <tr>
-                <th scope="col">Payment</th>
-                <th scope="col">{t('billing.payments.provider')}</th>
-                <th scope="col">Kind</th>
-                <th scope="col">Status</th>
-                <th scope="col"><span class="block text-end">Amount</span></th>
-                <th scope="col"><span class="block text-end">Refunded</span></th>
-                <th scope="col">Paid</th>
-                <th scope="col">Expires</th>
+                <th scope="col">{t('billing.payments.colPayment')}</th>
+                <th scope="col">{t('billing.common.provider')}</th>
+                <th scope="col">{t('billing.payments.colKind')}</th>
+                <th scope="col">{t('billing.payments.colStatus')}</th>
+                <th scope="col"><span class="block text-end">{t('billing.payments.colAmount')}</span></th>
+                <th scope="col"><span class="block text-end">{t('billing.payments.colRefunded')}</span></th>
+                <th scope="col">{t('billing.payments.colPaid')}</th>
+                <th scope="col">{t('billing.payments.colExpires')}</th>
               </tr>
             </thead>
             <tbody>
@@ -153,7 +151,7 @@
                   <td class="whitespace-nowrap">
                     <span class="font-medium">{providerLabel(row.payment.provider)}</span>
                   </td>
-                  <td>{KIND_LABELS[row.payment.kind]}</td>
+                  <td>{kindLabel(row.payment.kind)}</td>
                   <td>
                     <Badge variant={row.variant}>
                       <row.icon class="size-3.5 shrink-0" aria-hidden="true" />

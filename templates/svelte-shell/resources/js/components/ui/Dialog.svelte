@@ -2,6 +2,7 @@
   import { X } from '@lucide/svelte';
   import { Dialog } from 'bits-ui';
   import type { Snippet } from 'svelte';
+  import { useI18n } from '@/lib/i18n.svelte';
   import { cn } from '@/lib/utils';
 
   interface Props {
@@ -19,12 +20,17 @@
     open = $bindable(false),
     title,
     description = '',
-    closeLabel = 'Close',
+    closeLabel = undefined,
     class: className = undefined,
     trigger,
     children,
     footer,
   }: Props = $props();
+
+  const i18n = useI18n();
+
+  /** Falls back to the localized label so the close button is never unlabeled. */
+  const resolvedCloseLabel = $derived(closeLabel ?? i18n.t('app.close'));
 </script>
 
 <Dialog.Root bind:open>
@@ -58,7 +64,7 @@
         </div>
         <Dialog.Close
           class="-me-2 -mt-2 inline-flex size-10 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
-          aria-label={closeLabel}
+          aria-label={resolvedCloseLabel}
         >
           <X class="size-4" aria-hidden="true" />
         </Dialog.Close>

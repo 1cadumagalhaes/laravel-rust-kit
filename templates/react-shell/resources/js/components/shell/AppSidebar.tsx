@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Link } from '@inertiajs/react';
 import * as DialogPrimitive from '@radix-ui/react-dialog';
 import {
+  BarChart3,
   Bell,
   Building2,
   CreditCard,
@@ -62,6 +63,7 @@ const ICONS: Record<string, LucideIcon> = {
   'hard-drive': HardDrive,
   link: LinkIcon,
   'folder-kanban': FolderKanban,
+  'bar-chart-3': BarChart3,
   gauge: Gauge,
   flag: Flag,
   'scroll-text': ScrollText,
@@ -72,6 +74,8 @@ const FALLBACK_ICON: LucideIcon = LayoutGrid;
 
 const KNOWN_LABELS_BY_PATH: Readonly<Record<string, string>> = {
   '/dashboard': 'nav.dashboard',
+  '/analytics': 'nav.analytics',
+  '/onboarding': 'nav.onboarding',
   '/projects': 'nav.projects',
   '/notifications': 'nav.notifications',
   '/storage': 'nav.storage',
@@ -165,9 +169,13 @@ export function AppSidebar({ className }: AppSidebarProps) {
     showAccountSwitcher,
     sortedNavigation,
     adminNavigation,
+    unreadNotificationsCount,
   } = useShell();
   const { t } = useI18n();
   const { resolvedTheme, toggleTheme } = useTheme();
+
+  const notificationBadgeText =
+    unreadNotificationsCount > 99 ? '99+' : String(unreadNotificationsCount);
 
   const [mobileOpen, setMobileOpen] = useState(false);
   const menuButtonRef = useRef<HTMLButtonElement | null>(null);
@@ -355,6 +363,11 @@ export function AppSidebar({ className }: AppSidebarProps) {
           aria-hidden="true"
         />
         <span className="truncate">{item.label}</span>
+        {normalizePath(item.href) === '/notifications' && unreadNotificationsCount > 0 ? (
+          <span className="ms-auto inline-flex min-w-5 items-center justify-center rounded-full bg-primary px-1.5 py-0.5 text-[11px] font-semibold leading-none text-primary-foreground tabular-nums">
+            {notificationBadgeText}
+          </span>
+        ) : null}
       </Link>
     );
   }

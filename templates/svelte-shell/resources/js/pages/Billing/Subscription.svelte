@@ -40,13 +40,6 @@
     SubscriptionStatusDto,
   } from '@/types/billing';
 
-  const PROVIDER_LABELS: Record<BillingProviderId, string> = {
-    stripe: 'Stripe',
-    polar: 'Polar.sh',
-    abacate_pay: 'AbacatePay',
-    woovi: 'Woovi',
-  };
-
   type BadgeVariant =
     | 'default'
     | 'secondary'
@@ -59,33 +52,25 @@
   interface StatusAppearance {
     icon: LucideIcon;
     variant: BadgeVariant;
-    label: string;
   }
 
   const STATUS_APPEARANCE: Record<SubscriptionStatusDto, StatusAppearance> = {
-    incomplete: { icon: CircleDashed, variant: 'outline', label: 'Incomplete' },
-    awaiting_mandate: { icon: CalendarClock, variant: 'warning', label: 'Awaiting mandate' },
-    trialing: { icon: Gift, variant: 'info', label: 'Trial' },
-    active: { icon: CircleCheck, variant: 'success', label: 'Active' },
-    past_due: { icon: TriangleAlert, variant: 'destructive', label: 'Past due' },
-    paused: { icon: PauseCircle, variant: 'warning', label: 'Paused' },
-    canceled: { icon: Ban, variant: 'outline', label: 'Canceled' },
-    expired: { icon: XCircle, variant: 'destructive', label: 'Expired' },
+    incomplete: { icon: CircleDashed, variant: 'outline' },
+    awaiting_mandate: { icon: CalendarClock, variant: 'warning' },
+    trialing: { icon: Gift, variant: 'info' },
+    active: { icon: CircleCheck, variant: 'success' },
+    past_due: { icon: TriangleAlert, variant: 'destructive' },
+    paused: { icon: PauseCircle, variant: 'warning' },
+    canceled: { icon: Ban, variant: 'outline' },
+    expired: { icon: XCircle, variant: 'destructive' },
   };
 
-  const PAYMENT_METHOD_LABELS: Record<PaymentMethodKindDto, string> = {
-    card: 'Card',
-    pix_automatico: 'Pix Automático',
-    pix_manual: 'Pix',
-    boleto: 'Boleto',
-    other: 'Other',
-  };
-
-  const SOURCE_TYPE_LABELS: Record<EntitlementSourceTypeDto, string> = {
-    subscription: 'Subscription',
-    one_time_payment: 'One-time payment',
-    manual_grant: 'Manual grant',
-    free_tier: 'Free tier',
+  const PAYMENT_METHOD_KEYS: Record<PaymentMethodKindDto, string> = {
+    card: 'billing.common.card',
+    pix_automatico: 'billing.common.pixAutomatico',
+    pix_manual: 'billing.common.pixManual',
+    boleto: 'billing.common.boleto',
+    other: 'billing.common.other',
   };
 
   const ACTIVE_SUBSCRIPTION_STATUSES = new Set<SubscriptionStatusDto>([
@@ -103,11 +88,7 @@
     icon: LucideIcon;
   }
 
-  let {
-    subscriptions,
-    providers,
-    entitlements,
-  }: BillingOverviewPageProps = $props();
+  let { subscriptions, providers, entitlements }: BillingOverviewPageProps = $props();
 
   const i18n = useI18n();
   const t = i18n.t;
@@ -170,7 +151,17 @@
   );
 
   function providerLabel(id: BillingProviderId): string {
-    return PROVIDER_LABELS[id] ?? id;
+    const key = `billing.provider.${id}`;
+    const label = t(key);
+    return label === key ? id : label;
+  }
+
+  function statusLabel(status: SubscriptionStatusDto): string {
+    return t(`billing.subscription.status.${status}`);
+  }
+
+  function paymentMethodLabel(kind: PaymentMethodKindDto): string {
+    return t(PAYMENT_METHOD_KEYS[kind]);
   }
 
   function intervalLabel(interval: BillingIntervalDto): string {
@@ -261,7 +252,17 @@
   }
 
   function entitlementSourceLabel(source: EntitlementSourceTypeDto): string {
-    return SOURCE_TYPE_LABELS[source];
+    return t(`billing.subscription.source.${source}`);
+  }
+
+  function entitlementStateLabel(state: 'revoked' | 'expired' | 'active'): string {
+    if (state === 'revoked') {
+      return t('billing.subscription.stateRevoked');
+    }
+    if (state === 'expired') {
+      return t('billing.subscription.stateExpired');
+    }
+    return t('billing.subscription.stateActive');
   }
 
   function entitlementState(entitlement: EntitlementDto): 'revoked' | 'expired' | 'active' {
@@ -280,7 +281,7 @@
       return {
         entitlement,
         active: state === 'active',
-        label: state === 'active' ? 'Active' : state === 'revoked' ? 'Revoked' : 'Expired',
+        label: entitlementStateLabel(state),
         icon: state === 'active' ? CircleCheck : Ban,
       };
     }),
@@ -313,9 +314,9 @@
     {#if !subscription}
       <Card>
         <CardHeader>
-          <CardTitle as="h2">No active subscription</CardTitle>
+          <CardTitle as="h2">{t('billing.subscription.noActiveTitle')}</CardTitle>
           <CardDescription>
-            This account is not subscribed to a paid plan. Browse the available plans to start one.
+            {t('billing.subscription.noActiveDescription')}
           </CardDescription>
         </CardHeader>
         <CardFooter>
@@ -331,15 +332,17 @@
       <Card>
         <CardHeader>
           <div class="flex flex-wrap items-center gap-2">
-            <CardTitle as="h2">{subscription.planKey ?? 'Subscription'}</CardTitle>
+            <CardTitle as="h2">
+              {subscription.planKey ?? t('billing.subscription.defaultName')}
+            </CardTitle>
             <Badge variant={subscriptionAppearance.variant}>
               <subscriptionAppearance.icon class="size-3.5 shrink-0" aria-hidden="true" />
-              {subscriptionAppearance.label}
+              {statusLabel(subscription.status)}
             </Badge>
             {#if subscription.cancelAtPeriodEnd}
               <Badge variant="warning">
                 <CalendarClock class="size-3.5 shrink-0" aria-hidden="true" />
-                Ends at period end
+                {t('billing.subscription.endsAtPeriodEnd')}
               </Badge>
             {/if}
           </div>
@@ -353,27 +356,27 @@
             <p class="text-2xl font-semibold tabular-nums">{formatMoney(subscription.amount)}</p>
             <p class="text-sm text-muted-foreground">{intervalLabel(subscription.interval)}</p>
             <p class="text-sm text-muted-foreground">
-              · {PAYMENT_METHOD_LABELS[subscription.paymentMethodKind]}
+              · {paymentMethodLabel(subscription.paymentMethodKind)}
             </p>
           </div>
 
           <dl class="grid gap-3 text-sm sm:grid-cols-2">
             <div class="grid gap-0.5">
-              <dt class="text-muted-foreground">{t('billing.subscription.title')} start</dt>
+              <dt class="text-muted-foreground">{t('billing.subscription.startDate')}</dt>
               <dd class="tabular-nums">
                 {formatDate(subscription.currentPeriodStart) || '—'}
               </dd>
             </div>
             <div class="grid gap-0.5">
-              <dt class="text-muted-foreground">Current period end</dt>
+              <dt class="text-muted-foreground">{t('billing.subscription.currentPeriodEnd')}</dt>
               <dd class="tabular-nums">{formatDate(subscription.currentPeriodEnd) || '—'}</dd>
             </div>
             <div class="grid gap-0.5">
-              <dt class="text-muted-foreground">Trial ends</dt>
+              <dt class="text-muted-foreground">{t('billing.subscription.trialEnds')}</dt>
               <dd class="tabular-nums">{formatDate(subscription.trialEndsAt) || '—'}</dd>
             </div>
             <div class="grid gap-0.5">
-              <dt class="text-muted-foreground">Canceled at</dt>
+              <dt class="text-muted-foreground">{t('billing.subscription.canceledAt')}</dt>
               <dd class="tabular-nums">{formatDate(subscription.canceledAt) || '—'}</dd>
             </div>
           </dl>
@@ -389,16 +392,12 @@
               }}
             >
               <ExternalLink class="size-4" aria-hidden="true" />
-              Customer portal
+              {t('billing.subscription.customerPortal')}
             </Button>
           {/if}
 
           {#if canCancel}
-            <Button
-              variant="destructive"
-              disabled={cancelProcessing}
-              onclick={openCancelDialog}
-            >
+            <Button variant="destructive" disabled={cancelProcessing} onclick={openCancelDialog}>
               {canCancelAtPeriodEnd
                 ? t('billing.subscription.cancelAction')
                 : t('billing.subscription.cancelImmediatelyAction')}
@@ -407,8 +406,7 @@
 
           {#if !hasCustomerPortal && !canCancel}
             <p class="text-sm text-muted-foreground">
-              This provider does not offer self-service cancellation or a customer portal. Contact
-              support to change the subscription.
+              {t('billing.subscription.noSelfService')}
             </p>
           {/if}
           {#if portalError}
@@ -422,10 +420,9 @@
 
     <Card>
       <CardHeader>
-        <CardTitle as="h2">Entitlements</CardTitle>
+        <CardTitle as="h2">{t('billing.subscription.entitlementsTitle')}</CardTitle>
         <CardDescription>
-          What this account is entitled to use. Entitlements come from verified billing state and
-          are independent of roles and permissions.
+          {t('billing.subscription.entitlementsDescription')}
         </CardDescription>
       </CardHeader>
 
@@ -435,14 +432,14 @@
             {t('common.empty')}
           </p>
         {:else}
-          <Table caption="Account entitlements">
+          <Table caption={t('billing.subscription.entitlementsCaption')}>
             <thead>
               <tr>
-                <th scope="col">Feature</th>
-                <th scope="col">Source</th>
-                <th scope="col">Granted</th>
-                <th scope="col">Expires</th>
-                <th scope="col">Revoked</th>
+                <th scope="col">{t('billing.subscription.colFeature')}</th>
+                <th scope="col">{t('billing.subscription.colSource')}</th>
+                <th scope="col">{t('billing.subscription.colGranted')}</th>
+                <th scope="col">{t('billing.subscription.colExpires')}</th>
+                <th scope="col">{t('billing.subscription.colRevoked')}</th>
               </tr>
             </thead>
             <tbody>

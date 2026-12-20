@@ -42,13 +42,6 @@ import type {
   SubscriptionStatusDto,
 } from '@/types/billing';
 
-const PROVIDER_LABELS: Record<BillingProviderId, string> = {
-  stripe: 'Stripe',
-  polar: 'Polar.sh',
-  abacate_pay: 'AbacatePay',
-  woovi: 'Woovi',
-};
-
 type BadgeVariant =
   | 'default'
   | 'secondary'
@@ -61,33 +54,25 @@ type BadgeVariant =
 interface StatusAppearance {
   icon: LucideIcon;
   variant: BadgeVariant;
-  label: string;
 }
 
 const STATUS_APPEARANCE: Record<SubscriptionStatusDto, StatusAppearance> = {
-  incomplete: { icon: CircleDashed, variant: 'outline', label: 'Incomplete' },
-  awaiting_mandate: { icon: CalendarClock, variant: 'warning', label: 'Awaiting mandate' },
-  trialing: { icon: Gift, variant: 'info', label: 'Trial' },
-  active: { icon: CircleCheck, variant: 'success', label: 'Active' },
-  past_due: { icon: TriangleAlert, variant: 'destructive', label: 'Past due' },
-  paused: { icon: PauseCircle, variant: 'warning', label: 'Paused' },
-  canceled: { icon: Ban, variant: 'outline', label: 'Canceled' },
-  expired: { icon: XCircle, variant: 'destructive', label: 'Expired' },
+  incomplete: { icon: CircleDashed, variant: 'outline' },
+  awaiting_mandate: { icon: CalendarClock, variant: 'warning' },
+  trialing: { icon: Gift, variant: 'info' },
+  active: { icon: CircleCheck, variant: 'success' },
+  past_due: { icon: TriangleAlert, variant: 'destructive' },
+  paused: { icon: PauseCircle, variant: 'warning' },
+  canceled: { icon: Ban, variant: 'outline' },
+  expired: { icon: XCircle, variant: 'destructive' },
 };
 
-const PAYMENT_METHOD_LABELS: Record<PaymentMethodKindDto, string> = {
-  card: 'Card',
-  pix_automatico: 'Pix Automático',
-  pix_manual: 'Pix',
-  boleto: 'Boleto',
-  other: 'Other',
-};
-
-const SOURCE_TYPE_LABELS: Record<EntitlementSourceTypeDto, string> = {
-  subscription: 'Subscription',
-  one_time_payment: 'One-time payment',
-  manual_grant: 'Manual grant',
-  free_tier: 'Free tier',
+const PAYMENT_METHOD_KEYS: Record<PaymentMethodKindDto, string> = {
+  card: 'billing.common.card',
+  pix_automatico: 'billing.common.pixAutomatico',
+  pix_manual: 'billing.common.pixManual',
+  boleto: 'billing.common.boleto',
+  other: 'billing.common.other',
 };
 
 const ACTIVE_SUBSCRIPTION_STATUSES = new Set<string>([
@@ -97,10 +82,6 @@ const ACTIVE_SUBSCRIPTION_STATUSES = new Set<string>([
   'awaiting_mandate',
   'paused',
 ]);
-
-function providerLabel(id: BillingProviderId): string {
-  return PROVIDER_LABELS[id] ?? id;
-}
 
 function safeRedirectUrl(raw: string): string | null {
   const trimmed = raw.trim();
@@ -140,15 +121,18 @@ function entitlementState(entitlement: EntitlementDto): 'revoked' | 'expired' | 
   return 'active';
 }
 
-function entitlementStateLabel(state: 'revoked' | 'expired' | 'active'): string {
-  if (state === 'active') {
-    return 'Active';
-  }
-  return state === 'revoked' ? 'Revoked' : 'Expired';
-}
-
 export function BillingSubscription(props: BillingOverviewPageProps) {
   const { t, formatDate, formatMoney } = useI18n();
+
+  function entitlementStateLabel(state: 'revoked' | 'expired' | 'active'): string {
+    if (state === 'revoked') {
+      return t('billing.subscription.stateRevoked');
+    }
+    if (state === 'expired') {
+      return t('billing.subscription.stateExpired');
+    }
+    return t('billing.subscription.stateActive');
+  }
 
   const [cancelProcessing, setCancelProcessing] = useState(false);
   const [cancelError, setCancelError] = useState<string | null>(null);
@@ -177,8 +161,26 @@ export function BillingSubscription(props: BillingOverviewPageProps) {
     ACTIVE_SUBSCRIPTION_STATUSES.has(subscription.status) &&
     !subscription.cancelAtPeriodEnd;
 
+  function providerLabel(id: BillingProviderId): string {
+    const key = `billing.provider.${id}`;
+    const label = t(key);
+    return label === key ? id : label;
+  }
+
+  function statusLabel(status: SubscriptionStatusDto): string {
+    return t(`billing.subscription.status.${status}`);
+  }
+
+  function paymentMethodLabel(kind: PaymentMethodKindDto): string {
+    return t(PAYMENT_METHOD_KEYS[kind]);
+  }
+
   function intervalLabel(interval: BillingIntervalDto): string {
     return t(`billing.interval.${interval}`);
+  }
+
+  function entitlementSourceLabel(source: EntitlementSourceTypeDto): string {
+    return t(`billing.subscription.source.${source}`);
   }
 
   function openCancelDialog(): void {
@@ -290,10 +292,9 @@ export function BillingSubscription(props: BillingOverviewPageProps) {
         {!subscription ? (
           <Card>
             <CardHeader>
-              <CardTitle as="h2">No active subscription</CardTitle>
+              <CardTitle as="h2">{t('billing.subscription.noActiveTitle')}</CardTitle>
               <CardDescription>
-                This account is not subscribed to a paid plan. Browse the available plans to start
-                one.
+                {t('billing.subscription.noActiveDescription')}
               </CardDescription>
             </CardHeader>
             <CardFooter>
@@ -309,15 +310,17 @@ export function BillingSubscription(props: BillingOverviewPageProps) {
           <Card>
             <CardHeader>
               <div className="flex flex-wrap items-center gap-2">
-                <CardTitle as="h2">{subscription.planKey ?? 'Subscription'}</CardTitle>
+                <CardTitle as="h2">
+                  {subscription.planKey ?? t('billing.subscription.defaultName')}
+                </CardTitle>
                 <Badge variant={statusAppearance?.variant ?? 'outline'}>
                   <StatusIcon className="size-3.5 shrink-0" aria-hidden="true" />
-                  {statusAppearance?.label ?? subscription.status}
+                  {statusLabel(subscription.status)}
                 </Badge>
                 {subscription.cancelAtPeriodEnd ? (
                   <Badge variant="warning">
                     <CalendarClock className="size-3.5 shrink-0" aria-hidden="true" />
-                    Ends at period end
+                    {t('billing.subscription.endsAtPeriodEnd')}
                   </Badge>
                 ) : null}
               </div>
@@ -335,31 +338,37 @@ export function BillingSubscription(props: BillingOverviewPageProps) {
                   {intervalLabel(subscription.interval)}
                 </p>
                 <p className="text-sm text-muted-foreground">
-                  {`· ${PAYMENT_METHOD_LABELS[subscription.paymentMethodKind]}`}
+                  {`· ${paymentMethodLabel(subscription.paymentMethodKind)}`}
                 </p>
               </div>
 
               <dl className="grid gap-3 text-sm sm:grid-cols-2">
                 <div className="grid gap-0.5">
                   <dt className="text-muted-foreground">
-                    {t('billing.subscription.title')} start
+                    {t('billing.subscription.startDate')}
                   </dt>
                   <dd className="tabular-nums">
                     {formatDate(subscription.currentPeriodStart) || '—'}
                   </dd>
                 </div>
                 <div className="grid gap-0.5">
-                  <dt className="text-muted-foreground">Current period end</dt>
+                  <dt className="text-muted-foreground">
+                    {t('billing.subscription.currentPeriodEnd')}
+                  </dt>
                   <dd className="tabular-nums">
                     {formatDate(subscription.currentPeriodEnd) || '—'}
                   </dd>
                 </div>
                 <div className="grid gap-0.5">
-                  <dt className="text-muted-foreground">Trial ends</dt>
+                  <dt className="text-muted-foreground">
+                    {t('billing.subscription.trialEnds')}
+                  </dt>
                   <dd className="tabular-nums">{formatDate(subscription.trialEndsAt) || '—'}</dd>
                 </div>
                 <div className="grid gap-0.5">
-                  <dt className="text-muted-foreground">Canceled at</dt>
+                  <dt className="text-muted-foreground">
+                    {t('billing.subscription.canceledAt')}
+                  </dt>
                   <dd className="tabular-nums">{formatDate(subscription.canceledAt) || '—'}</dd>
                 </div>
               </dl>
@@ -375,7 +384,7 @@ export function BillingSubscription(props: BillingOverviewPageProps) {
                   }}
                 >
                   <ExternalLink className="size-4" aria-hidden="true" />
-                  Customer portal
+                  {t('billing.subscription.customerPortal')}
                 </Button>
               ) : null}
 
@@ -393,8 +402,7 @@ export function BillingSubscription(props: BillingOverviewPageProps) {
 
               {!hasCustomerPortal && !canCancel ? (
                 <p className="text-sm text-muted-foreground">
-                  This provider does not offer self-service cancellation or a customer portal.
-                  Contact support to change the subscription.
+                  {t('billing.subscription.noSelfService')}
                 </p>
               ) : null}
               {portalError ? (
@@ -408,10 +416,9 @@ export function BillingSubscription(props: BillingOverviewPageProps) {
 
         <Card>
           <CardHeader>
-            <CardTitle as="h2">Entitlements</CardTitle>
+            <CardTitle as="h2">{t('billing.subscription.entitlementsTitle')}</CardTitle>
             <CardDescription>
-              What this account is entitled to use. Entitlements come from verified billing state
-              and are independent of roles and permissions.
+              {t('billing.subscription.entitlementsDescription')}
             </CardDescription>
           </CardHeader>
 
@@ -419,14 +426,14 @@ export function BillingSubscription(props: BillingOverviewPageProps) {
             {props.entitlements.length === 0 ? (
               <p className="text-sm text-muted-foreground">{t('common.empty')}</p>
             ) : (
-              <Table caption="Account entitlements">
+              <Table caption={t('billing.subscription.entitlementsCaption')}>
                 <thead>
                   <tr>
-                    <th scope="col">Feature</th>
-                    <th scope="col">Source</th>
-                    <th scope="col">Granted</th>
-                    <th scope="col">Expires</th>
-                    <th scope="col">Revoked</th>
+                    <th scope="col">{t('billing.subscription.colFeature')}</th>
+                    <th scope="col">{t('billing.subscription.colSource')}</th>
+                    <th scope="col">{t('billing.subscription.colGranted')}</th>
+                    <th scope="col">{t('billing.subscription.colExpires')}</th>
+                    <th scope="col">{t('billing.subscription.colRevoked')}</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -450,7 +457,7 @@ export function BillingSubscription(props: BillingOverviewPageProps) {
                             </Badge>
                           </span>
                         </td>
-                        <td>{SOURCE_TYPE_LABELS[entitlement.sourceType]}</td>
+                        <td>{entitlementSourceLabel(entitlement.sourceType)}</td>
                         <td className="whitespace-nowrap tabular-nums">
                           {formatDate(entitlement.grantedAt) || '—'}
                         </td>

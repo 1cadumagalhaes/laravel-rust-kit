@@ -1,5 +1,6 @@
+import { useEffect, useRef, useState } from 'react';
 import { Link, useForm } from '@inertiajs/react';
-import { CircleCheck, Loader2, Mail } from 'lucide-react';
+import { CircleAlert, CircleCheck, Loader2, Mail } from 'lucide-react';
 import {
   Alert,
   AlertDescription,
@@ -15,6 +16,7 @@ import {
 } from '@/components/ui';
 import { useI18n } from '@/hooks/useI18n';
 import AuthLayout from '@/layouts/AuthLayout';
+import { isValidEmail } from '@/lib/validation';
 import type { ForgotPasswordPageProps } from '@/types/auth';
 
 const inlineLinkClass =
@@ -24,9 +26,60 @@ export default function ForgotPassword({ canLogin, status }: ForgotPasswordPageP
   const { t } = useI18n();
 
   const form = useForm({ email: '' });
+  const [emailDirty, setEmailDirty] = useState(false);
+  const [submitAttempted, setSubmitAttempted] = useState(false);
+  const shouldFocusError = useRef(false);
+
+  useEffect(() => {
+    if (!shouldFocusError.current) {
+      return;
+    }
+    shouldFocusError.current = false;
+    if (form.errors.email) {
+      document.getElementById('forgot-password-email')?.focus();
+    }
+  }, [form.errors]);
+
+  const emailValid = form.data.email.trim() !== '' && isValidEmail(form.data.email);
+  const emailError: string | null = (() => {
+    if (!emailDirty && !submitAttempted) {
+      return null;
+    }
+    if (form.data.email.trim() === '') {
+      return t('validation.emailRequired');
+    }
+    if (!isValidEmail(form.data.email)) {
+      return t('validation.emailInvalid');
+    }
+    return null;
+  })();
+
+  const emailDescribedBy = (() => {
+    if (form.errors.email) {
+      return 'forgot-password-email-server-error';
+    }
+    if (emailError) {
+      return 'forgot-password-email-error';
+    }
+    if (emailDirty && emailValid) {
+      return 'forgot-password-email-valid';
+    }
+    return 'forgot-password-email-hint';
+  })();
 
   function submit(): void {
-    form.post('/forgot-password', { preserveScroll: true });
+    setSubmitAttempted(true);
+    setEmailDirty(true);
+    if (form.data.email.trim() === '' || !isValidEmail(form.data.email)) {
+      document.getElementById('forgot-password-email')?.focus();
+      return;
+    }
+    form.post('/forgot-password', {
+      preserveScroll: true,
+      onError: () => {
+        shouldFocusError.current = true;
+      },
+    });
   }
 
   return (
@@ -58,6 +111,15 @@ export default function ForgotPassword({ canLogin, status }: ForgotPasswordPageP
               submit();
             }}
           >
+            {submitAttempted && emailError ? (
+              <Alert variant="destructive" role="alert">
+                <CircleAlert className="mt-0.5 size-5 shrink-0 text-destructive" aria-hidden="true" />
+                <AlertDescription className="text-foreground/90">
+                  {t('validation.fixErrors')}
+                </AlertDescription>
+              </Alert>
+            ) : null}
+
             <div className="grid gap-2">
               <Label htmlFor="forgot-password-email">{t('auth.email')}</Label>
               <Input
@@ -68,21 +130,48 @@ export default function ForgotPassword({ canLogin, status }: ForgotPasswordPageP
                 name="email"
                 required
                 value={form.data.email}
-                aria-invalid={form.errors.email ? 'true' : undefined}
-                aria-describedby={form.errors.email ? 'forgot-password-email-error' : undefined}
+                aria-invalid={form.errors.email || emailError ? 'true' : undefined}
+                aria-describedby={emailDescribedBy}
+                onBlur={() => setEmailDirty(true)}
                 onChange={(event) => {
                   form.setData('email', event.target.value);
+                  if (form.errors.email) {
+                    form.clearErrors('email');
+                  }
                 }}
               />
               {form.errors.email ? (
                 <p
+                  id="forgot-password-email-server-error"
+                  role="alert"
+                  className="flex items-center gap-1.5 text-sm font-medium text-destructive"
+                >
+                  <CircleAlert className="size-4 shrink-0" aria-hidden="true" />
+                  <span>{form.errors.email}</span>
+                </p>
+              ) : emailError ? (
+                <p
                   id="forgot-password-email-error"
                   role="alert"
-                  className="text-sm font-medium text-destructive"
+                  className="flex items-center gap-1.5 text-sm font-medium text-destructive"
                 >
-                  {form.errors.email}
+                  <CircleAlert className="size-4 shrink-0" aria-hidden="true" />
+                  <span>{emailError}</span>
                 </p>
-              ) : null}
+              ) : emailDirty && emailValid ? (
+                <p
+                  id="forgot-password-email-valid"
+                  aria-live="polite"
+                  className="flex items-center gap-1.5 text-sm font-medium text-success"
+                >
+                  <CircleCheck className="size-4 shrink-0" aria-hidden="true" />
+                  <span>{t('validation.emailValid')}</span>
+                </p>
+              ) : (
+                <p id="forgot-password-email-hint" className="text-xs text-muted-foreground">
+                  {t('validation.emailFormatHint')}
+                </p>
+              )}
             </div>
 
             <Button type="submit" className="w-full" disabled={form.processing}>

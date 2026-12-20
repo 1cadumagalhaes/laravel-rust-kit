@@ -150,9 +150,7 @@ export default function Accounts(props: AdminAccountsPageProps) {
                   id="accounts-kind"
                   value={kindFilter}
                   onValueChange={setKindFilter}
-                  name="kind"
                   options={kindOptions}
-                  ariaLabel={t('admin.accounts.kind')}
                 />
               </div>
 

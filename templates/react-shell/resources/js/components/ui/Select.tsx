@@ -46,55 +46,66 @@ export function Select({
   className,
 }: SelectProps) {
   return (
-    <SelectPrimitive.Root
-      value={value === undefined ? undefined : toRadixValue(value)}
-      onValueChange={(next) => {
-        onValueChange?.(fromRadixValue(next));
-      }}
-      name={name}
-      disabled={disabled}
-    >
-      <SelectPrimitive.Trigger
-        id={id}
-        aria-label={ariaLabel}
-        aria-invalid={ariaInvalid}
-        aria-describedby={ariaDescribedBy}
-        className={cn(
-          'flex min-h-10 w-full items-center justify-between gap-2 rounded-md border border-input bg-background px-3 py-2 text-sm text-foreground shadow-sm transition-colors data-[placeholder]:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background disabled:cursor-not-allowed disabled:opacity-50 aria-[invalid=true]:border-destructive',
-          className,
-        )}
+    <>
+      {/*
+        `name` is intentionally NOT forwarded to `SelectPrimitive.Root`: Radix
+        then mounts its `BubbleSelect` (`<select aria-hidden="true">` with one
+        `<option>` per item), which leaks every option label into the form DOM.
+        The hidden input below keeps native form submission working without
+        duplicating labels.
+      */}
+      <SelectPrimitive.Root
+        value={value === undefined ? undefined : toRadixValue(value)}
+        onValueChange={(next) => {
+          onValueChange?.(fromRadixValue(next));
+        }}
+        disabled={disabled}
       >
-        <SelectPrimitive.Value placeholder={placeholder} />
-        <SelectPrimitive.Icon className="flex size-4 shrink-0 items-center justify-center text-muted-foreground">
-          <ChevronDown className="size-4" aria-hidden="true" />
-        </SelectPrimitive.Icon>
-      </SelectPrimitive.Trigger>
-      <SelectPrimitive.Portal>
-        <SelectPrimitive.Content
-          position="popper"
-          sideOffset={4}
-          collisionPadding={8}
-          className="z-50 min-w-[var(--radix-select-trigger-width)] overflow-hidden rounded-lg border border-border bg-popover text-popover-foreground shadow-md"
+        <SelectPrimitive.Trigger
+          id={id}
+          aria-label={ariaLabel}
+          aria-invalid={ariaInvalid}
+          aria-describedby={ariaDescribedBy}
+          className={cn(
+            'flex min-h-10 w-full items-center justify-between gap-2 rounded-md border border-input bg-background px-3 py-2 text-sm text-foreground shadow-sm transition-colors data-[placeholder]:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background disabled:cursor-not-allowed disabled:opacity-50 aria-[invalid=true]:border-destructive',
+            className,
+          )}
         >
-          <SelectPrimitive.Viewport className="p-1">
-            {options.map((option) => (
-              <SelectPrimitive.Item
-                key={option.value}
-                value={toRadixValue(option.value)}
-                disabled={option.disabled}
-                className="relative flex min-h-10 w-full cursor-pointer select-none items-center rounded-sm py-1.5 ps-8 pe-2 text-sm outline-none data-[highlighted]:bg-accent data-[highlighted]:text-accent-foreground data-[disabled]:pointer-events-none data-[disabled]:opacity-50"
-              >
-                <span className="absolute start-2 flex size-4 items-center justify-center">
-                  <SelectPrimitive.ItemIndicator>
-                    <Check className="size-4" aria-hidden="true" />
-                  </SelectPrimitive.ItemIndicator>
-                </span>
-                <SelectPrimitive.ItemText>{option.label}</SelectPrimitive.ItemText>
-              </SelectPrimitive.Item>
-            ))}
-          </SelectPrimitive.Viewport>
-        </SelectPrimitive.Content>
-      </SelectPrimitive.Portal>
-    </SelectPrimitive.Root>
+          <SelectPrimitive.Value placeholder={placeholder} />
+          <SelectPrimitive.Icon className="flex size-4 shrink-0 items-center justify-center text-muted-foreground">
+            <ChevronDown className="size-4" aria-hidden="true" />
+          </SelectPrimitive.Icon>
+        </SelectPrimitive.Trigger>
+        <SelectPrimitive.Portal>
+          <SelectPrimitive.Content
+            position="popper"
+            sideOffset={4}
+            collisionPadding={8}
+            className="z-50 min-w-[var(--radix-select-trigger-width)] overflow-hidden rounded-lg border border-border bg-popover text-popover-foreground shadow-md"
+          >
+            <SelectPrimitive.Viewport className="p-1">
+              {options.map((option) => (
+                <SelectPrimitive.Item
+                  key={option.value}
+                  value={toRadixValue(option.value)}
+                  disabled={option.disabled}
+                  className="relative flex min-h-10 w-full cursor-pointer select-none items-center rounded-sm py-1.5 ps-8 pe-2 text-sm outline-none data-[highlighted]:bg-accent data-[highlighted]:text-accent-foreground data-[disabled]:pointer-events-none data-[disabled]:opacity-50"
+                >
+                  <span className="absolute start-2 flex size-4 items-center justify-center">
+                    <SelectPrimitive.ItemIndicator>
+                      <Check className="size-4" aria-hidden="true" />
+                    </SelectPrimitive.ItemIndicator>
+                  </span>
+                  <SelectPrimitive.ItemText>{option.label}</SelectPrimitive.ItemText>
+                </SelectPrimitive.Item>
+              ))}
+            </SelectPrimitive.Viewport>
+          </SelectPrimitive.Content>
+        </SelectPrimitive.Portal>
+      </SelectPrimitive.Root>
+      {name ? (
+        <input type="hidden" name={name} value={value ?? ''} disabled={disabled} />
+      ) : null}
+    </>
   );
 }

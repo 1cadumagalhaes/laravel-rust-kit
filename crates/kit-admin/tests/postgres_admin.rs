@@ -2851,3 +2851,123 @@ async fn test_25_flag_evaluation_matches_the_flags_service() {
     })
     .await;
 }
+
+// ---------------------------------------------------------------------------
+// Test 26: a subject-less evaluation never matches user or account rules
+// ---------------------------------------------------------------------------
+
+#[tokio::test]
+async fn test_26_flag_evaluation_absent_subject_ignores_scoped_rules() {
+    let app = full_app();
+    ensure_full_ready(&app).await;
+
+    app.scope(async || {
+        let service = app.resolve::<AdminService>().await;
+        let actor = platform_actor();
+        let flag_key = format!("admin.absent.{}", Uuid::now_v7().simple());
+
+        service
+            .create_flag(
+                &actor,
+                kit_flags::CreateFlagInput {
+                    flag_key: flag_key.clone(),
+                    name: "Absent subject flag".to_owned(),
+                    description: None,
+                    enabled: false,
+                    rollout_percentage: 0,
+                    salt: None,
+                },
+            )
+            .await
+            .expect("create flag");
+
+        service
+            .upsert_flag_rule(
+                &actor,
+                &flag_key,
+                kit_flags::UpsertFlagRuleInput::new(
+                    kit_flags::FlagScopeType::User,
+                    Some(user_id(ADMIN_SEED).as_uuid()),
+                    true,
+                ),
+            )
+            .await
+            .expect("user rule");
+        service
+            .upsert_flag_rule(
+                &actor,
+                &flag_key,
+                kit_flags::UpsertFlagRuleInput::new(
+                    kit_flags::FlagScopeType::Account,
+                    Some(account_id(ACCOUNT_ONE).as_uuid()),
+                    true,
+                ),
+            )
+            .await
+            .expect("account rule");
+        service
+            .upsert_flag_rule(
+                &actor,
+                &flag_key,
+                kit_flags::UpsertFlagRuleInput::new(kit_flags::FlagScopeType::Global, None, false),
+            )
+            .await
+            .expect("global rule");
+
+        // No subject at all: only the global rule may win. A user or account
+        // rule whose `scope_id` compared equal to a `None` subject would leak a
+        // scoped override to anonymous/tenant-less evaluations.
+        let absent = service
+            .evaluate_flag(&actor, &flag_key, None, None)
+            .await
+            .expect("evaluate without subject");
+        assert_eq!(
+            absent.matched_rule_scope.as_deref(),
+            Some("global"),
+            "a subject-less evaluation must fall through to the global rule: {absent:?}"
+        );
+        assert_eq!(absent.reason, "rule_disabled");
+        assert!(!absent.enabled);
+
+        // Account only, no user: the user rule must stay out of the way.
+        let account_only = service
+            .evaluate_flag(&actor, &flag_key, Some(account_id(ACCOUNT_ONE)), None)
+            .await
+            .expect("evaluate by account");
+        assert_eq!(
+            account_only.matched_rule_scope.as_deref(),
+            Some("account"),
+            "an account-only evaluation must match the account rule, not the user rule: \
+             {account_only:?}"
+        );
+        assert_eq!(account_only.reason, "rule_enabled");
+        assert!(account_only.enabled);
+
+        // User only, no account: the account rule must stay out of the way.
+        let user_only = service
+            .evaluate_flag(&actor, &flag_key, None, Some(user_id(ADMIN_SEED)))
+            .await
+            .expect("evaluate by user");
+        assert_eq!(
+            user_only.matched_rule_scope.as_deref(),
+            Some("user"),
+            "a user-only evaluation must match the user rule, not the account rule: {user_only:?}"
+        );
+        assert_eq!(user_only.reason, "rule_enabled");
+        assert!(user_only.enabled);
+
+        service
+            .delete_flag(&actor, &flag_key)
+            .await
+            .expect("delete flag");
+        let leftover = admin_connection()
+            .query("SELECT count(*) FROM feature_flags WHERE flag_key = $1")
+            .bind(&flag_key)
+            .scalar::<i64>()
+            .await
+            .expect("flag count")
+            .unwrap_or(0);
+        assert_eq!(leftover, 0, "the probe flag must be deleted");
+    })
+    .await;
+}

@@ -10,7 +10,6 @@
   import CardHeader from '@/components/ui/CardHeader.svelte';
   import { useI18n } from '@/lib/i18n.svelte';
   import { useShell } from '@/lib/shell.svelte';
-  import type { AccountMode } from '@/types/generated';
   import type { WelcomePageProps } from '@/types/pages';
 
   let { canLogin, canRegister }: WelcomePageProps = $props();
@@ -20,14 +19,8 @@
   const t = i18n.t;
   const formatNumber = i18n.formatNumber;
 
-  const ACCOUNT_MODE_LABELS: Record<AccountMode, string> = {
-    personal_only: 'Personal accounts only',
-    organizations_only: 'Organization accounts only',
-    both: 'Personal and organization accounts',
-  };
-
   const signedIn = $derived(shell.user !== null);
-  const accountModeLabel = $derived(ACCOUNT_MODE_LABELS[shell.props.accountMode]);
+  const accountModeLabel = $derived(t(`welcome.accountMode.${shell.props.accountMode}`));
   const moduleCount = $derived(formatNumber(shell.props.installedModules.length));
   const brandInitial = $derived.by(() => {
     const letter = shell.props.appName.trim().charAt(0);
@@ -67,11 +60,11 @@
         class="grid gap-3 rounded-lg border border-border bg-muted/40 p-4"
       >
         <h2 id="welcome-status-heading" class="text-sm font-semibold text-foreground">
-          Quick status
+          {t('welcome.quickStatus')}
         </h2>
         <dl class="grid gap-3 text-sm">
           <div class="flex flex-wrap items-center justify-between gap-2">
-            <dt class="text-muted-foreground">Session</dt>
+            <dt class="text-muted-foreground">{t('welcome.session')}</dt>
             <dd>
               <Badge variant={signedIn ? 'success' : 'secondary'}>
                 {#if signedIn}
@@ -79,12 +72,12 @@
                 {:else}
                   <UserRound class="size-3" aria-hidden="true" />
                 {/if}
-                {signedIn ? 'Signed in' : 'Not signed in'}
+                {signedIn ? t('welcome.signedIn') : t('welcome.notSignedIn')}
               </Badge>
             </dd>
           </div>
           <div class="flex flex-wrap items-center justify-between gap-2">
-            <dt class="text-muted-foreground">Account mode</dt>
+            <dt class="text-muted-foreground">{t('welcome.accountMode')}</dt>
             <dd>
               <Badge variant="outline">
                 {#if shell.props.accountMode === 'organizations_only'}
@@ -97,7 +90,7 @@
             </dd>
           </div>
           <div class="flex flex-wrap items-center justify-between gap-2">
-            <dt class="text-muted-foreground">Installed modules</dt>
+            <dt class="text-muted-foreground">{t('welcome.installedModules')}</dt>
             <dd class="font-medium tabular-nums text-foreground">{moduleCount}</dd>
           </div>
         </dl>
@@ -123,7 +116,7 @@
         {/if}
         {#if !canLogin && !canRegister}
           <p class="text-center text-sm text-muted-foreground">
-            Sign-in and registration are currently unavailable.
+            {t('welcome.authUnavailable')}
           </p>
         {/if}
       {/if}

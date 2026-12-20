@@ -65,19 +65,6 @@ const CAPABILITY_FLAGS: CapabilityFlag[] = [
   { flag: 'isMerchantOfRecord', labelKey: 'billing.capability.isMerchantOfRecord', icon: Building2 },
 ];
 
-const PROVIDER_LABELS: Record<BillingProviderId, string> = {
-  stripe: 'Stripe',
-  polar: 'Polar.sh',
-  abacate_pay: 'AbacatePay',
-  woovi: 'Woovi',
-};
-
-const TAX_ID_POLICY_LABELS: Record<TaxIdPolicy, string> = {
-  required: 'Tax ID required',
-  optional: 'Tax ID optional',
-  prohibited: 'Tax ID not accepted',
-};
-
 const ACTIVE_SUBSCRIPTION_STATUSES = new Set<string>([
   'active',
   'trialing',
@@ -86,12 +73,24 @@ const ACTIVE_SUBSCRIPTION_STATUSES = new Set<string>([
   'paused',
 ]);
 
-function providerLabel(id: BillingProviderId): string {
-  return PROVIDER_LABELS[id] ?? id;
-}
-
 export function BillingOverview(props: BillingOverviewPageProps) {
   const { t, formatMoney } = useI18n();
+
+  function providerLabel(id: BillingProviderId): string {
+    const key = `billing.provider.${id}`;
+    const label = t(key);
+    return label === key ? id : label;
+  }
+
+  function taxIdPolicyLabel(policy: TaxIdPolicy): string {
+    return t(`billing.taxIdPolicy.${policy}`);
+  }
+
+  function subscriptionStatusLabel(status: string): string {
+    const key = `billing.subscription.status.${status}`;
+    const label = t(key);
+    return label === key ? status.replace(/_/g, ' ') : label;
+  }
 
   const activePlansCount = props.plans.filter((plan) => plan.active).length;
   const activeEntitlementsCount = props.entitlements.filter(
@@ -127,12 +126,15 @@ export function BillingOverview(props: BillingOverviewPageProps) {
           <Alert variant="warning" role="status">
             <CircleAlert className="mt-0.5 size-5 shrink-0 text-warning" aria-hidden="true" />
             <AlertDescription className="text-foreground/90">
-              No billing provider is configured for this application.
+              {t('billing.overview.noProvider')}
             </AlertDescription>
           </Alert>
         ) : null}
 
-        <section className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4" aria-label="Billing summary">
+        <section
+          className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4"
+          aria-label={t('billing.overview.summaryAria')}
+        >
           <Card>
             <CardHeader>
               <CardDescription>{t('nav.plans')}</CardDescription>
@@ -143,9 +145,9 @@ export function BillingOverview(props: BillingOverviewPageProps) {
             <CardContent>
               <Link
                 href="/billing/plans"
-                className="text-sm font-medium text-primary underline-offset-4 hover:underline"
+                className="inline-flex min-h-10 items-center rounded-sm text-sm font-medium text-primary underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
               >
-                View plans
+                {t('billing.overview.viewPlans')}
               </Link>
             </CardContent>
           </Card>
@@ -154,7 +156,9 @@ export function BillingOverview(props: BillingOverviewPageProps) {
             <CardHeader>
               <CardDescription>{t('nav.subscription')}</CardDescription>
               <CardTitle as="h2" className="text-2xl tabular-nums">
-                {primarySubscription ? primarySubscription.status : 'None'}
+                {primarySubscription
+                  ? subscriptionStatusLabel(primarySubscription.status)
+                  : t('billing.common.none')}
               </CardTitle>
             </CardHeader>
             <CardContent>
@@ -165,16 +169,16 @@ export function BillingOverview(props: BillingOverviewPageProps) {
               ) : null}
               <Link
                 href="/billing/subscription"
-                className="text-sm font-medium text-primary underline-offset-4 hover:underline"
+                className="inline-flex min-h-10 items-center rounded-sm text-sm font-medium text-primary underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
               >
-                Manage subscription
+                {t('billing.overview.manageSubscription')}
               </Link>
             </CardContent>
           </Card>
 
           <Card>
             <CardHeader>
-              <CardDescription>Active entitlements</CardDescription>
+              <CardDescription>{t('billing.overview.activeEntitlements')}</CardDescription>
               <CardTitle as="h2" className="text-2xl tabular-nums">
                 {activeEntitlementsCount}
               </CardTitle>
@@ -182,9 +186,9 @@ export function BillingOverview(props: BillingOverviewPageProps) {
             <CardContent>
               <Link
                 href="/billing/subscription"
-                className="text-sm font-medium text-primary underline-offset-4 hover:underline"
+                className="inline-flex min-h-10 items-center rounded-sm text-sm font-medium text-primary underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
               >
-                Inspect entitlements
+                {t('billing.overview.inspectEntitlements')}
               </Link>
             </CardContent>
           </Card>
@@ -199,9 +203,9 @@ export function BillingOverview(props: BillingOverviewPageProps) {
             <CardContent>
               <Link
                 href="/billing/payments"
-                className="text-sm font-medium text-primary underline-offset-4 hover:underline"
+                className="inline-flex min-h-10 items-center rounded-sm text-sm font-medium text-primary underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
               >
-                View payments
+                {t('billing.overview.viewPayments')}
               </Link>
             </CardContent>
           </Card>
@@ -210,9 +214,9 @@ export function BillingOverview(props: BillingOverviewPageProps) {
         {props.providers.length > 0 ? (
           <Card>
             <CardHeader>
-              <CardTitle as="h2">Configured providers</CardTitle>
+              <CardTitle as="h2">{t('billing.overview.configuredProviders')}</CardTitle>
               <CardDescription>
-                Capabilities reported by active billing adapters in this deployment.
+                {t('billing.overview.configuredProvidersDescription')}
               </CardDescription>
             </CardHeader>
             <CardContent className="grid gap-4">
@@ -234,7 +238,7 @@ export function BillingOverview(props: BillingOverviewPageProps) {
                     ) : null}
                     <Badge variant="outline">
                       <ShieldCheck className="size-3.5 shrink-0" aria-hidden="true" />
-                      {TAX_ID_POLICY_LABELS[entry.pixTaxIdPolicy]}
+                      {taxIdPolicyLabel(entry.pixTaxIdPolicy)}
                     </Badge>
                   </div>
                   {entry.provider === 'polar' && entry.capabilities.isMerchantOfRecord ? (
@@ -272,7 +276,7 @@ export function BillingOverview(props: BillingOverviewPageProps) {
           <Card>
             <CardContent className="flex flex-col items-center gap-2 px-6 py-10 text-center">
               <ReceiptText className="size-6 text-muted-foreground" aria-hidden="true" />
-              <p className="text-sm font-medium">No payment adapters active</p>
+              <p className="text-sm font-medium">{t('billing.overview.noAdaptersActive')}</p>
             </CardContent>
           </Card>
         )}

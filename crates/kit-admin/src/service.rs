@@ -647,10 +647,16 @@ impl AdminService {
         let matched_rule = flag
             .rules
             .iter()
-            .find(|rule| rule.scope_type == FlagScopeType::User && rule.scope_id == user_uuid)
+            .find(|rule| {
+                rule.scope_type == FlagScopeType::User
+                    && user_uuid.is_some()
+                    && rule.scope_id == user_uuid
+            })
             .or_else(|| {
                 flag.rules.iter().find(|rule| {
-                    rule.scope_type == FlagScopeType::Account && rule.scope_id == account_uuid
+                    rule.scope_type == FlagScopeType::Account
+                        && account_uuid.is_some()
+                        && rule.scope_id == account_uuid
                 })
             })
             .or_else(|| {

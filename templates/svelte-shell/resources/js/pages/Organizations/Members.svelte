@@ -131,7 +131,7 @@
       <CardContent class="grid gap-3">
         {#if roleForm.hasErrors}
           <p class="text-sm font-medium text-destructive" role="alert">
-            The member role could not be updated. Try again.
+            {t('org.members.updateError')}
           </p>
         {/if}
 
@@ -140,14 +140,14 @@
             {t('common.empty')}
           </p>
         {:else}
-          <Table caption="Organization members">
+          <Table caption={t('org.members.caption')}>
             <thead>
               <tr>
                 <th scope="col">{t('auth.name')}</th>
                 <th scope="col">{t('auth.email')}</th>
-                <th scope="col">Role</th>
-                <th scope="col">Joined</th>
-                <th scope="col"><span class="sr-only">Actions</span></th>
+                <th scope="col">{t('org.members.colRole')}</th>
+                <th scope="col">{t('org.members.colJoined')}</th>
+                <th scope="col"><span class="sr-only">{t('org.members.colActions')}</span></th>
               </tr>
             </thead>
             <tbody>
@@ -171,7 +171,7 @@
                         id={`member-role-${member.id}`}
                         value={roleDrafts[member.id] ?? member.role}
                         options={roleOptions}
-                        ariaLabel={`Role for ${member.name}`}
+                        ariaLabel={t('org.members.roleAria', { name: member.name })}
                         disabled={roleForm.processing}
                         class="min-w-36"
                         onValueChange={(value) => changeRole(member, value)}
@@ -189,7 +189,7 @@
                     {#if canRemoveMember && !isOwner(member)}
                       <Button variant="ghost" size="sm" onclick={() => askRemove(member)}>
                         <UserX class="size-4" aria-hidden="true" />
-                        Remove
+                        {t('org.members.removeAction')}
                         <span class="sr-only">{member.name}</span>
                       </Button>
                     {/if}
@@ -204,24 +204,27 @@
 
     <Dialog
       bind:open={removeOpen}
-      title="Remove member"
-      description="The member loses access to this organization immediately."
+      title={t('org.members.removeDialogTitle')}
+      description={t('org.members.removeDialogDescription')}
     >
       <p class="text-sm text-muted-foreground">
         {#if removeTarget}
-          Remove {removeTarget.name} ({removeTarget.email}) from
-          {account.name}?
+          {t('org.members.removeDialogBody', {
+            name: removeTarget.name,
+            email: removeTarget.email,
+            org: account.name,
+          })}
         {/if}
       </p>
       {#if removeForm.hasErrors}
         <p class="text-sm font-medium text-destructive" role="alert">
-          The member could not be removed. Try again.
+          {t('org.members.removeError')}
         </p>
       {/if}
       {#snippet footer()}
         <Button variant="outline" onclick={() => (removeOpen = false)}>{t('common.cancel')}</Button>
         <Button variant="destructive" disabled={removeForm.processing} onclick={confirmRemove}>
-          Remove
+          {t('org.members.removeAction')}
         </Button>
       {/snippet}
     </Dialog>
