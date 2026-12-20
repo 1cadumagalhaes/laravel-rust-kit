@@ -597,11 +597,11 @@ const pwywPresets = computed<number[]>(() => {
     return [];
   }
   const suggested = price.amount.minorUnits;
-  const isFallback = price.presetAmountsMinor.length === 0;
   const floor = pwywMinPayableFloor.value;
-  const raw = isFallback
-    ? [0, Math.round(suggested / 2), suggested, suggested * 2]
-    : price.presetAmountsMinor;
+  const raw =
+    price.presetAmountsMinor.length > 0
+      ? price.presetAmountsMinor
+      : [0, Math.round(suggested / 2), suggested, suggested * 2];
   const seen = new Set<number>();
   const filtered: number[] = [];
   for (const candidate of raw) {
@@ -611,7 +611,7 @@ const pwywPresets = computed<number[]>(() => {
     if (price.maxAmountMinor !== null && candidate > price.maxAmountMinor) {
       continue;
     }
-    if (isFallback && candidate >= 1 && candidate < floor) {
+    if (candidate >= 1 && candidate < floor) {
       continue;
     }
     if (seen.has(candidate)) {
@@ -757,9 +757,7 @@ async function submitCheckout(): Promise<void> {
           minorUnits: amountMinorUnits,
           currency: checkoutForm.amount.currency,
         },
-        paymentMethod: zeroPwyw
-          ? checkoutForm.paymentMethod || 'other'
-          : checkoutForm.paymentMethod,
+        paymentMethod: zeroPwyw ? 'other' : checkoutForm.paymentMethod,
         successUrl: checkoutForm.successUrl,
         cancelUrl: checkoutForm.cancelUrl,
         payer: {

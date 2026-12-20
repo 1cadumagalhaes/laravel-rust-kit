@@ -1308,6 +1308,8 @@ impl BillingService {
                         "checkout amount must be greater than zero for a paid plan".to_owned(),
                     ));
                 }
+                req.metadata.remove("pricing_mode");
+                req.metadata.remove("suggested_amount_minor");
                 self.validate_provider_and_policy(provider_id, environment, &req)?
             }
             PricingMode::PayWhatYouWant => {
@@ -3262,9 +3264,7 @@ async fn grant_pwyw_zero_entitlements(
                 {ent_id}, {account_uuid}, {feature_key}, 'one_time_payment', {payment_row_id},
                 now(), NULL, NULL, {meta}
             )
-            ON CONFLICT (account_id, feature_key, source_type, source_id) DO UPDATE SET
-                revoked_at = NULL,
-                metadata = EXCLUDED.metadata"
+            ON CONFLICT (account_id, feature_key, source_type, source_id) DO NOTHING"
         )
         .statement()
         .await?;

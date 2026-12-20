@@ -686,6 +686,9 @@ fn parse_optional_metadata(input: &Map<String, Value>) -> BTreeMap<String, Strin
     let mut out = BTreeMap::new();
     if let Some(obj) = input.get("metadata").and_then(Value::as_object) {
         for (key, value) in obj {
+            if matches!(key.as_str(), "pricing_mode" | "suggested_amount_minor") {
+                continue;
+            }
             if let Some(s) = value.as_str() {
                 out.insert(key.clone(), s.to_owned());
             }
@@ -1361,6 +1364,33 @@ mod tests {
             parse_checkout_request(&nonzero_empty_email, account_id, BillingEnvironment::Sandbox)
                 .unwrap_err(),
             "invalid payer email"
+        );
+
+        // Reserved PWYW metadata keys cannot be spoofed via client HTTP payload.
+        let spoofed_meta: Map<String, Value> = serde_json::from_value(json!({
+            "provider": "stripe",
+            "planKey": "pro",
+            "providerPriceId": "price_pro_fixed",
+            "interval": "monthly",
+            "amountMinor": 4900,
+            "currency": "BRL",
+            "paymentMethod": "card",
+            "successUrl": "https://app.example.test/billing/ok",
+            "cancelUrl": "https://app.example.test/billing/cancel",
+            "metadata": {
+                "pricing_mode": "pay_what_you_want",
+                "suggested_amount_minor": "1",
+                "utm_source": "landing"
+            }
+        }))
+        .unwrap();
+        let (_, _, spoofed_req) =
+            parse_checkout_request(&spoofed_meta, account_id, BillingEnvironment::Sandbox).unwrap();
+        assert!(!spoofed_req.metadata.contains_key("pricing_mode"));
+        assert!(!spoofed_req.metadata.contains_key("suggested_amount_minor"));
+        assert_eq!(
+            spoofed_req.metadata.get("utm_source").map(String::as_str),
+            Some("landing")
         );
     }
 }

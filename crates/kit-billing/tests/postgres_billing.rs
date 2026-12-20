@@ -7669,7 +7669,11 @@ async fn pwyw_zero_instant_free_checkout_rls_idempotency_and_customer_preservati
 
         // 3. Same-account correlation_id idempotency.
         let session_a2 = service
-            .create_checkout(BillingProviderId::Polar, BillingEnvironment::Sandbox, req_a)
+            .create_checkout(
+                BillingProviderId::Polar,
+                BillingEnvironment::Sandbox,
+                req_a.clone(),
+            )
             .await
             .expect("idempotent replay must succeed");
         assert_eq!(session_a2.external_id, session_a1.external_id);
@@ -7687,6 +7691,84 @@ async fn pwyw_zero_instant_free_checkout_rls_idempotency_and_customer_preservati
                 .has_entitlement(account_a, "pwyw_zero_feature")
                 .await
                 .expect("entitlement still active")
+        );
+
+        // 3b. Same-account correlation_id reuse with a different plan fails closed.
+        let other_plan_id = service
+            .upsert_plan(plan_input(
+                "pwyw_zero_plan_other",
+                &["pwyw_zero_other_feature"],
+                false,
+            ))
+            .await
+            .expect("upsert second pwyw zero plan");
+        service
+            .upsert_plan_price(UpsertPlanPriceInput {
+                billing_plan_id: other_plan_id,
+                provider: BillingProviderId::Polar,
+                environment: BillingEnvironment::Sandbox,
+                provider_product_id: "prod_pwyw_zero_other".to_owned(),
+                provider_price_id: "price_pwyw_polar_zero_other".to_owned(),
+                interval: BillingInterval::OneTime,
+                amount: Money::new(2900, CurrencyCode::BRL),
+                pricing_mode: PricingMode::PayWhatYouWant,
+                min_amount_minor: 0,
+                max_amount_minor: None,
+                preset_amounts_minor: vec![0, 2900],
+                active: true,
+                metadata: json!({}),
+            })
+            .await
+            .expect("upsert second pwyw zero price");
+        let mut mismatch_req = checkout_request(
+            account_a,
+            "pwyw_zero_plan_other",
+            BillingInterval::OneTime,
+            0,
+            PaymentMethodKind::Other,
+            None,
+        );
+        mismatch_req.provider_price_id = "price_pwyw_polar_zero_other".to_owned();
+        mismatch_req.correlation_id = Some(cid.clone());
+        let mismatch_err = service
+            .create_checkout(
+                BillingProviderId::Polar,
+                BillingEnvironment::Sandbox,
+                mismatch_req,
+            )
+            .await
+            .expect_err("same-account correlation_id reuse with different plan must fail closed");
+        assert!(
+            matches!(mismatch_err, BillingServiceError::InvalidRequest(_)),
+            "expected InvalidRequest, got {mismatch_err:?}"
+        );
+
+        // 3c. Replaying a correlation_id after explicit revocation never resurrects the entitlement.
+        db::query!(
+            admin,
+            "UPDATE account_entitlements
+             SET revoked_at = now()
+             WHERE account_id = {a_uuid} AND feature_key = 'pwyw_zero_feature'"
+        )
+        .statement()
+        .await
+        .expect("revoke entitlement");
+        assert!(
+            !checker
+                .has_entitlement(account_a, "pwyw_zero_feature")
+                .await
+                .expect("entitlement revoked")
+        );
+        let replay_after_revoke = service
+            .create_checkout(BillingProviderId::Polar, BillingEnvironment::Sandbox, req_a)
+            .await
+            .expect("idempotent replay after revoke still returns payment");
+        assert_eq!(replay_after_revoke.external_id, session_a1.external_id);
+        assert!(
+            !checker
+                .has_entitlement(account_a, "pwyw_zero_feature")
+                .await
+                .expect("replay must not un-revoke entitlement")
         );
 
         // 4. Cross-account correlation_id collision fails closed and leaves 0 rows for Account B.
@@ -8135,6 +8217,65 @@ async fn pwyw_fixed_plan_regression_rejects_zero_and_wrong_amount() {
 
         assert_eq!(count_entitlements_for_account(account).await, 0);
         assert!(mock.request_paths().is_empty());
+
+        // Fixed-plan checkout strips spoofed PWYW metadata keys before dispatching to Stripe.
+        mock.set(
+            "POST",
+            "/v1/checkout/sessions",
+            json!({
+                "id": "cs_fixed_no_spoof",
+                "url": "https://stripe.test/cs_fixed_no_spoof",
+                "amount_total": 4900,
+                "currency": "BRL",
+                "status": "open",
+                "expires_at": now_sec() + 3600,
+            }),
+        );
+        let mut spoofed_req = checkout_request(
+            account,
+            "fixed_reg_plan",
+            BillingInterval::OneTime,
+            4900,
+            PaymentMethodKind::Card,
+            None,
+        );
+        spoofed_req.provider_price_id = "price_fixed_reg_plan_stripe_one_time_4900".to_owned();
+        spoofed_req
+            .metadata
+            .insert("pricing_mode".to_owned(), "pay_what_you_want".to_owned());
+        spoofed_req
+            .metadata
+            .insert("suggested_amount_minor".to_owned(), "1".to_owned());
+        let session = service
+            .create_checkout(
+                BillingProviderId::Stripe,
+                BillingEnvironment::Sandbox,
+                spoofed_req,
+            )
+            .await
+            .expect("fixed checkout strips spoofed PWYW metadata");
+        assert_eq!(session.external_id, "cs_fixed_no_spoof");
+        let recorded = mock.recorded_requests();
+        assert_eq!(recorded.len(), 1);
+        let body = &recorded[0].body;
+        assert!(
+            body.contains("line_items%5B0%5D%5Bprice%5D=")
+                || body.contains("line_items[0][price]="),
+            "fixed checkout must keep catalog price_id: {body}"
+        );
+        assert!(
+            !body.contains("price_data"),
+            "fixed checkout must not use inline price_data: {body}"
+        );
+        assert!(
+            !body.contains("pay_what_you_want"),
+            "fixed checkout must strip spoofed pricing_mode: {body}"
+        );
+        assert!(
+            !body.contains("suggested_amount_minor"),
+            "fixed checkout must strip spoofed suggested_amount_minor: {body}"
+        );
+        assert_eq!(count_entitlements_for_account(account).await, 0);
     })
     .await;
 
