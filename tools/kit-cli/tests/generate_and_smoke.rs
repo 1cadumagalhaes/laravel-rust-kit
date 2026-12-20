@@ -655,6 +655,7 @@ const ALL_PAGE_PATHS: &[&str] = &[
     "Admin/Jobs",
     "Admin/UserDetail",
     "Admin/Users",
+    "Analytics/Index",
     "Auth/ForgotPassword",
     "Auth/Login",
     "Auth/MagicLink",
@@ -671,6 +672,7 @@ const ALL_PAGE_PATHS: &[&str] = &[
     "Error",
     "Notifications/Index",
     "Notifications/Preferences",
+    "Onboarding/Index",
     "Organizations/Invitations",
     "Organizations/Members",
     "Organizations/Settings",
@@ -929,8 +931,9 @@ fn assert_pages_present(app_dir: &Path, frontend: &str) {
         .collect();
     assert_eq!(
         page_files.len(),
-        36,
-        "{frontend}: expected exactly 36 page files, got {page_files:?}"
+        ALL_PAGE_PATHS.len(),
+        "{frontend}: expected exactly {} page files, got {page_files:?}",
+        ALL_PAGE_PATHS.len()
     );
     let suffix = format!(".{ext}");
     for rel in page_files {
