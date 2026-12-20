@@ -650,7 +650,7 @@ header.
 - [ ] `APP_KEY` generated with `key:generate --show` and stored in the secret manager (never in git).
 - [ ] `DATABASE_URL`, `DATABASE_ADMIN_URL`, SMTP/Resend/SES, billing and storage credentials come
       from the secret manager, not from a committed `.env` (`.env*` is git- and docker-ignored).
-- [ ] `BILLING_PII_KEY` + `BILLING_PII_HASH_KEY` set together, or both absent.
+- [ ] `BILLING_PII_KEY` + `BILLING_PII_HASH_KEY` set together when billing is active (leaving both absent omits `BillingService`, so `/billing*` and `/webhooks/billing/*` fail DI resolution).
 - [ ] `OAUTH_ENCRYPTION_KEY` set (32-byte base64) if the `oauth` module is compiled in.
 - [ ] `MCP_ALLOWED_ORIGINS` lists exactly the browser origins that may call `/mcp`.
 
