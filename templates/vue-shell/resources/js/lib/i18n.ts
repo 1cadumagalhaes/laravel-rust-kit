@@ -1,4 +1,5 @@
 import type { LocaleDto, Money } from '@/types/generated';
+import { adminEnMessages, adminPtBrMessages } from './i18n-admin';
 
 /*
  * Tiny message catalog and Intl helpers. The Rust server owns locale
@@ -677,6 +678,7 @@ export const defaultMessages: Readonly<Record<string, string>> = {
   'apiKeys.errors.invalidExpiry': 'Enter a valid expiration date.',
   'apiKeys.errors.create': 'Could not create the API key.',
   'apiKeys.errors.revoke': 'Could not revoke the API key.',
+  ...adminEnMessages,
 };
 
 /**
@@ -1361,6 +1363,7 @@ export const ptBrMessages: Readonly<Record<string, string>> = {
   'apiKeys.errors.invalidExpiry': 'Informe uma data de expiração válida.',
   'apiKeys.errors.create': 'Não foi possível criar a chave de API.',
   'apiKeys.errors.revoke': 'Não foi possível revogar a chave de API.',
+  ...adminPtBrMessages,
 };
 
 const catalogs = new Map<string, Record<string, string>>([

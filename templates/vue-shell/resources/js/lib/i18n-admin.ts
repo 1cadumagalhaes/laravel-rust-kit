@@ -1,10 +1,8 @@
-import { registerMessages } from '@/lib/i18n';
-
 /**
  * English catalog for the Platform Admin pages (`Admin/*`).
  *
- * Kept in its own module so lean applications without the `admin` module can
- * drop it cleanly; importing this file registers the catalog.
+ * Pure data module imported and merged into `lib/i18n.ts` without circular
+ * dependencies.
  */
 export const adminEnMessages: Readonly<Record<string, string>> = {
   // Shared chrome and actions
@@ -755,6 +753,3 @@ export const adminPtBrMessages: Readonly<Record<string, string>> = {
   'admin.jobs.emptyQueued': 'Nenhum job na fila.',
   'admin.jobs.emptyFailed': 'Nenhum job com falha.',
 };
-
-registerMessages('en', { ...adminEnMessages });
-registerMessages('pt-BR', { ...adminPtBrMessages });
