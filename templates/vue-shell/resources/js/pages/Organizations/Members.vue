@@ -1,9 +1,7 @@
 <script setup lang="ts">
 import { ref, watch } from 'vue';
 import { Head, Link, useForm } from '@inertiajs/vue3';
-import { CircleAlert, Crown, UserPlus, UserX } from 'lucide-vue-next';
-import Alert from '@/components/ui/Alert.vue';
-import AlertDescription from '@/components/ui/AlertDescription.vue';
+import { Crown, UserPlus, UserX } from 'lucide-vue-next';
 import Badge from '@/components/ui/Badge.vue';
 import Button from '@/components/ui/Button.vue';
 import Card from '@/components/ui/Card.vue';
@@ -17,10 +15,14 @@ import Table from '@/components/ui/Table.vue';
 import type { SelectOption } from '@/components/ui';
 import AppLayout from '@/layouts/AppLayout.vue';
 import { useI18n } from '@/composables/useI18n';
-import type { AccountRole, OrganizationMemberDto, OrganizationMembersPageProps } from '@/types/pages';
+import type { AccountRole, MemberDto, MembersPageProps } from '@/types/tenancy';
 
-const props = defineProps<OrganizationMembersPageProps>();
+const props = defineProps<MembersPageProps>();
 const { t, formatDate } = useI18n();
+
+function isOwner(member: MemberDto): boolean {
+  return member.userId === props.account.ownerUserId;
+}
 
 const roleDrafts = ref<Record<string, string>>(
   Object.fromEntries(props.members.map((member) => [member.id, member.role])),
@@ -36,7 +38,7 @@ watch(
 const roleForm = useForm({ role: '' });
 const removeForm = useForm({});
 const removeOpen = ref(false);
-const removeTarget = ref<OrganizationMemberDto | null>(null);
+const removeTarget = ref<MemberDto | null>(null);
 
 function roleLabel(role: AccountRole): string {
   const key = `org.role.${role}`;
@@ -48,7 +50,7 @@ function roleOptions(): SelectOption[] {
   return props.availableRoles.map((role) => ({ value: role, label: roleLabel(role) }));
 }
 
-function changeRole(member: OrganizationMemberDto, role: string | undefined): void {
+function changeRole(member: MemberDto, role: string | undefined): void {
   if (role === undefined) {
     return;
   }
@@ -66,7 +68,7 @@ function changeRole(member: OrganizationMemberDto, role: string | undefined): vo
   });
 }
 
-function askRemove(member: OrganizationMemberDto): void {
+function askRemove(member: MemberDto): void {
   removeTarget.value = member;
   removeOpen.value = true;
 }
@@ -107,11 +109,6 @@ function confirmRemove(): void {
         </Link>
       </header>
 
-      <Alert v-if="props.status" variant="info" role="status">
-        <CircleAlert class="mt-0.5 size-5 shrink-0 text-info" aria-hidden="true" />
-        <AlertDescription class="text-foreground/90">{{ props.status }}</AlertDescription>
-      </Alert>
-
       <Card>
         <CardHeader>
           <CardTitle as="h2">{{ props.account.name }}</CardTitle>
@@ -145,7 +142,7 @@ function confirmRemove(): void {
                 <td class="font-medium">
                   <span class="flex flex-wrap items-center gap-2">
                     {{ member.name }}
-                    <Badge v-if="member.isOwner" variant="secondary">
+                    <Badge v-if="isOwner(member)" variant="secondary">
                       <Crown class="size-3.5 shrink-0" aria-hidden="true" />
                       {{ roleLabel('owner') }}
                     </Badge>
@@ -154,7 +151,7 @@ function confirmRemove(): void {
                 <td class="text-muted-foreground">{{ member.email }}</td>
                 <td>
                   <Select
-                    v-if="props.canUpdateRole && !member.isOwner"
+                    v-if="props.canUpdateRole && !isOwner(member)"
                     :id="`member-role-${member.id}`"
                     :model-value="roleDrafts[member.id] ?? member.role"
                     :options="roleOptions()"
@@ -172,7 +169,7 @@ function confirmRemove(): void {
                 </td>
                 <td class="text-end">
                   <Button
-                    v-if="props.canRemoveMember && !member.isOwner"
+                    v-if="props.canRemoveMember && !isOwner(member)"
                     variant="ghost"
                     size="sm"
                     @click="askRemove(member)"

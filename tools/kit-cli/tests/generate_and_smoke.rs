@@ -62,93 +62,6 @@ fn cargo_check_all_targets(manifest_path: &Path, target_dir: &Path, label: &str)
     );
 }
 
-#[cfg(unix)]
-fn symlink_dir(src: &Path, dst: &Path) {
-    std::os::unix::fs::symlink(src, dst).expect("symlink directory");
-}
-
-#[cfg(not(unix))]
-fn symlink_dir(src: &Path, dst: &Path) {
-    panic!(
-        "mock-kit symlink helper requires unix (src={}, dst={})",
-        src.display(),
-        dst.display()
-    );
-}
-
-fn create_stub_crate(crates_dir: &Path, name: &str, provider: &str) {
-    let crate_dir = crates_dir.join(name);
-    fs::create_dir_all(crate_dir.join("src")).expect("create stub src dir");
-    fs::write(
-        crate_dir.join("Cargo.toml"),
-        format!(
-            "[package]\n\
-             name = \"{name}\"\n\
-             version = \"0.1.0\"\n\
-             edition = \"2024\"\n\
-             \n\
-             [dependencies]\n\
-             laravel-rust = {{ version = \"=0.4.0\", default-features = false }}\n"
-        ),
-    )
-    .expect("write stub Cargo.toml");
-    fs::write(
-        crate_dir.join("src/lib.rs"),
-        format!(
-            "use laravel::foundation::ServiceProvider;\n\
-             \n\
-             #[derive(Debug, Default, Clone, Copy)]\n\
-             pub struct {provider};\n\
-             \n\
-             impl ServiceProvider for {provider} {{}}\n"
-        ),
-    )
-    .expect("write stub src/lib.rs");
-}
-
-fn build_mock_kit(root: &Path, mock_kit: &Path) {
-    let crates_dir = mock_kit.join("crates");
-    fs::create_dir_all(&crates_dir).expect("create mock-kit crates dir");
-
-    symlink_dir(&root.join("crates/kit-core"), &crates_dir.join("kit-core"));
-    symlink_dir(
-        &root.join("crates/kit-mail-smtp"),
-        &crates_dir.join("kit-mail-smtp"),
-    );
-
-    create_stub_crate(&crates_dir, "kit-auth", "AuthServiceProvider");
-    create_stub_crate(&crates_dir, "kit-tenancy", "TenancyServiceProvider");
-    create_stub_crate(&crates_dir, "kit-billing", "BillingServiceProvider");
-
-    let root_cargo = fs::read_to_string(root.join("Cargo.toml")).expect("read root Cargo.toml");
-    // Reuse workspace metadata/dependencies/lints verbatim, swapping members to the
-    // mock-kit crates and clearing excludes so symlinked kit-core/kit-mail-smtp resolve.
-    let mut out = String::new();
-    let mut skip_exclude = false;
-    for line in root_cargo.lines() {
-        if skip_exclude {
-            if line.trim() == "]" {
-                skip_exclude = false;
-            }
-            continue;
-        }
-        if line.starts_with("members = ") {
-            out.push_str(
-                "members = [\"crates/kit-core\", \"crates/kit-mail-smtp\", \"crates/kit-auth\", \"crates/kit-tenancy\", \"crates/kit-billing\"]\n",
-            );
-            continue;
-        }
-        if line.starts_with("exclude = [") {
-            out.push_str("exclude = []\n");
-            skip_exclude = !line.contains(']');
-            continue;
-        }
-        out.push_str(line);
-        out.push('\n');
-    }
-    fs::write(mock_kit.join("Cargo.toml"), out).expect("write mock-kit Cargo.toml");
-}
-
 #[test]
 fn smoke_1_lean_internal_tool_personal_only_log_mail() {
     let root = workspace_root();
@@ -209,8 +122,6 @@ fn smoke_2_full_saas_both_smtp_stripe_abacatepay() {
     let root = workspace_root();
     let target_dir = shared_target_dir(&root);
     let tmp = tempfile::tempdir().expect("tempdir");
-    let mock_kit = tmp.path().join("mock-kit");
-    build_mock_kit(&root, &mock_kit);
     let app_dir = tmp.path().join("saas-app");
 
     let out = run_cli(&[
@@ -227,7 +138,7 @@ fn smoke_2_full_saas_both_smtp_stripe_abacatepay() {
         "--mail-driver",
         "smtp",
         "--kit-path",
-        mock_kit.to_str().unwrap(),
+        root.to_str().unwrap(),
         "--json",
     ]);
     let json = stdout_json(&out);
@@ -242,23 +153,43 @@ fn smoke_2_full_saas_both_smtp_stripe_abacatepay() {
     assert!(kit_cfg.contains("BillingProviderId::Stripe"), "{kit_cfg}");
 
     let app_rs = fs::read_to_string(app_dir.join("src/app.rs")).expect("read src/app.rs");
-    assert!(app_rs.contains("KitMailSmtpServiceProvider"), "{app_rs}");
-    assert!(app_rs.contains("SMTP_TLS"), "{app_rs}");
     assert!(
-        app_rs.contains("Some(\"none\") => kit_mail_smtp::SmtpTlsMode::None"),
+        app_rs.contains("crate::modules::registered::configure_app"),
         "{app_rs}"
     );
     assert!(
-        app_rs.contains("Some(\"implicit_tls\") => kit_mail_smtp::SmtpTlsMode::ImplicitTls"),
-        "{app_rs}"
-    );
-    assert!(
-        app_rs.contains("_ => kit_mail_smtp::SmtpTlsMode::StartTls"),
-        "{app_rs}"
+        !app_rs.contains("KitMailSmtpServiceProvider"),
+        "module providers belong in registered.rs: {app_rs}"
     );
 
     let modules_reg =
         fs::read_to_string(app_dir.join(MODULES_REGISTERED_RS)).expect("read modules/registered");
+    assert!(
+        modules_reg.contains("kit_mail_smtp::KitMailSmtpServiceProvider"),
+        "{modules_reg}"
+    );
+    assert!(modules_reg.contains("SMTP_TLS"), "{modules_reg}");
+    assert!(
+        modules_reg.contains("Some(\"none\") => kit_mail_smtp::SmtpTlsMode::None"),
+        "{modules_reg}"
+    );
+    assert!(
+        modules_reg.contains("Some(\"implicit_tls\") => kit_mail_smtp::SmtpTlsMode::ImplicitTls"),
+        "{modules_reg}"
+    );
+    assert!(
+        modules_reg.contains("None | Some(\"starttls\") => kit_mail_smtp::SmtpTlsMode::StartTls")
+            && modules_reg.contains("invalid SMTP_TLS"),
+        "{modules_reg}"
+    );
+    assert!(
+        modules_reg.contains("kit_billing_stripe::StripeConfig::new"),
+        "{modules_reg}"
+    );
+    assert!(
+        modules_reg.contains("kit_billing_abacatepay::AbacatePayConfig::new"),
+        "{modules_reg}"
+    );
     let auth_pos = modules_reg.find("kit_auth::AuthServiceProvider").unwrap();
     let billing_pos = modules_reg
         .find("kit_billing::BillingServiceProvider")
@@ -303,8 +234,6 @@ fn smoke_3_customized_app_add_preserves_files_byte_identical() {
     let root = workspace_root();
     let target_dir = shared_target_dir(&root);
     let tmp = tempfile::tempdir().expect("tempdir");
-    let mock_kit = tmp.path().join("mock-kit");
-    build_mock_kit(&root, &mock_kit);
     let app_dir = tmp.path().join("custom-app");
 
     let new_json = stdout_json(&run_cli(&[
@@ -319,7 +248,7 @@ fn smoke_3_customized_app_add_preserves_files_byte_identical() {
         "--mail-driver",
         "log",
         "--kit-path",
-        mock_kit.to_str().unwrap(),
+        root.to_str().unwrap(),
         "--json",
     ]));
     assert_eq!(new_json["ok"], true);

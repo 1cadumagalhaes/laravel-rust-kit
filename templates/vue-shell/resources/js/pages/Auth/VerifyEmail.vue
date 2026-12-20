@@ -13,7 +13,7 @@ import CardFooter from '@/components/ui/CardFooter.vue';
 import CardHeader from '@/components/ui/CardHeader.vue';
 import CardTitle from '@/components/ui/CardTitle.vue';
 import { useI18n } from '@/composables/useI18n';
-import type { VerifyEmailPageProps } from '@/types/pages';
+import type { VerifyEmailPageProps } from '@/types/auth';
 
 const props = defineProps<VerifyEmailPageProps>();
 
@@ -26,11 +26,11 @@ const inlineLinkClass =
   'inline-flex min-h-10 items-center justify-center gap-2 whitespace-nowrap rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground transition-colors hover:bg-primary/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background';
 
 function resendVerification(): void {
-  resendForm.post('/verify-email/resend', { preserveScroll: true });
+  resendForm.post('/email/verification-notification', { preserveScroll: true });
 }
 
 function logout(): void {
-  logoutForm.post('/auth/logout');
+  logoutForm.post('/logout');
 }
 </script>
 

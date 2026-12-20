@@ -2,7 +2,7 @@
 //! page contracts, privacy hook, and audit hook into a `laravel-rust`
 //! application.
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 
 use kit_core::extensions::{AuditRegistry, AuditRegistryExt, PrivacyRegistryExt};
 use kit_core::inertia::InertiaPage;
@@ -13,6 +13,7 @@ use kit_core::registries::{
     PageContractRegistryExt, PermissionDef, PermissionRegistryExt,
 };
 use kit_core::tenancy::AccountMode;
+use laravel::config::{Config, Env};
 use laravel::container::{Container, Registrar};
 use laravel::foundation::{Providers, ServiceProvider};
 
@@ -32,21 +33,42 @@ pub const NAV_MEMBERS: &str = "tenancy.members";
 #[derive(Debug, Clone, Default)]
 pub struct TenancyServiceProvider {
     config: TenancyConfig,
+    ignore_migrations: bool,
+    resolved_config: Arc<Mutex<Option<TenancyConfig>>>,
+    config_error: Arc<Mutex<Option<String>>>,
 }
 
 impl TenancyServiceProvider {
     /// Build a provider from the full tenancy configuration.
     #[must_use]
     pub fn new(config: TenancyConfig) -> Self {
-        Self { config }
+        Self {
+            config,
+            ignore_migrations: false,
+            resolved_config: Arc::new(Mutex::new(None)),
+            config_error: Arc::new(Mutex::new(None)),
+        }
     }
 
     /// Build a provider whose account mode is set to `mode`.
     #[must_use]
     pub fn with_mode(mode: AccountMode) -> Self {
-        Self {
-            config: TenancyConfig::default().with_account_mode(mode),
-        }
+        Self::new(TenancyConfig::default().with_account_mode(mode))
+    }
+
+    /// Do not register the tenancy migrations with the application.
+    #[must_use]
+    pub const fn ignore_migrations(mut self) -> Self {
+        self.ignore_migrations = true;
+        self
+    }
+
+    fn resolved_config(&self) -> TenancyConfig {
+        self.resolved_config
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+            .unwrap_or_else(|| self.config.clone())
     }
 }
 
@@ -55,10 +77,45 @@ impl ServiceProvider for TenancyServiceProvider {
         providers.add(KitCoreServiceProvider);
     }
 
+    fn config(&self, config: &mut Config, env: &Env) {
+        let is_production = env
+            .get::<String>("APP_ENV")
+            .is_some_and(|value| value.trim().eq_ignore_ascii_case("production"));
+        let resolved = if self.config.accept_invitation_base_url == "http://localhost" {
+            match env.get::<String>("APP_URL") {
+                Some(url) if !url.trim().is_empty() => self
+                    .config
+                    .clone()
+                    .with_accept_invitation_base_url(url.trim()),
+                _ => self.config.clone(),
+            }
+        } else {
+            self.config.clone()
+        };
+        let error = validate_provider_base_url(&resolved.accept_invitation_base_url, is_production)
+            .err();
+        *self
+            .config_error
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = error;
+        config.set(resolved.clone());
+        *self
+            .resolved_config
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = Some(resolved);
+    }
+
     fn register(&self, app: &mut Registrar) {
-        let config = self.config.clone();
-        let guard = self.config.permission_guard.clone();
-        let account_mode = self.config.account_mode;
+        let resolved = self.resolved_config();
+        let config = resolved.clone();
+        let guard = resolved.permission_guard.clone();
+        let privacy_guard = resolved.permission_guard.clone();
+        let account_mode = resolved.account_mode;
+
+        #[cfg(feature = "postgres")]
+        if !self.ignore_migrations {
+            app.migrations().add(crate::migrations());
+        }
 
         app.singleton(move |_app| {
             let config = config.clone();
@@ -126,18 +183,52 @@ impl ServiceProvider for TenancyServiceProvider {
             ));
         }
 
-        app.privacy().register(Arc::new(TenancyPrivacyHook::with_guard(
-            self.config.permission_guard.clone(),
-        )));
+        app.privacy().register(Arc::new(TenancyPrivacyHook::with_guard(privacy_guard)));
         app.audit().register(Arc::new(TenancyAuditHook));
     }
 
     async fn boot(&self, app: &Container) -> laravel::Result<()> {
+        if let Some(message) = self
+            .config_error
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+        {
+            return Err(laravel::Error::msg(message));
+        }
         let _config = app.resolve::<TenancyConfig>().await?;
         let _rbac = app.resolve::<RbacService>().await?;
         let _service = app.resolve::<TenancyService>().await?;
         Ok(())
     }
+}
+
+fn validate_provider_base_url(base_url: &str, is_production: bool) -> Result<(), String> {
+    let has_supported_prefix = (base_url.starts_with('/') && !base_url.starts_with("//"))
+        || base_url.starts_with("http://")
+        || base_url.starts_with("https://");
+    let has_unsafe_characters = base_url.chars().any(|ch| {
+        ch.is_whitespace() || ch.is_control() || matches!(ch, '?' | '#')
+    });
+    if base_url.is_empty() || !has_supported_prefix || has_unsafe_characters {
+        return Err(
+            "accept_invitation_base_url must be a non-empty path or http(s) URL without whitespace, control characters, `?` or `#`"
+                .to_owned(),
+        );
+    }
+    if is_production {
+        let lower = base_url.to_ascii_lowercase();
+        if lower == "http://localhost"
+            || lower.starts_with("http://localhost:")
+            || lower.starts_with("http://localhost/")
+        {
+            return Err(
+                "APP_URL must be configured to a non-localhost URL when APP_ENV=production"
+                    .to_owned(),
+            );
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -275,6 +366,63 @@ mod tests {
         assert!(
             message.contains("guard"),
             "expected guard error, got: {message}"
+        );
+    }
+
+    fn app_with_env(provider: TenancyServiceProvider, pairs: &[(&str, &str)]) -> Application {
+        let env: Env = pairs.iter().copied().collect();
+        Application::configure()
+            .replace_env(env)
+            .with_providers(move |providers| {
+                providers.add(provider);
+                providers.add(OtherModuleProvider);
+            })
+            .create()
+    }
+
+    #[tokio::test]
+    async fn production_without_app_url_fails_boot() {
+        let app = app_with_env(
+            TenancyServiceProvider::default(),
+            &[("APP_ENV", "production")],
+        );
+        let error = app
+            .boot()
+            .await
+            .expect_err("production without APP_URL must fail boot");
+        assert!(
+            error.to_string().contains("non-localhost"),
+            "unexpected error: {error}"
+        );
+    }
+
+    #[tokio::test]
+    async fn production_with_valid_app_url_boots() {
+        let app = app_with_env(
+            TenancyServiceProvider::default(),
+            &[
+                ("APP_ENV", "production"),
+                ("APP_URL", "https://app.example.test"),
+            ],
+        );
+        app.boot().await.expect("production with valid APP_URL boots");
+        let config = app.resolve::<TenancyConfig>().await;
+        assert_eq!(config.accept_invitation_base_url, "https://app.example.test");
+    }
+
+    #[tokio::test]
+    async fn invalid_app_url_fails_boot() {
+        let app = app_with_env(
+            TenancyServiceProvider::default(),
+            &[("APP_URL", "javascript:alert(1)")],
+        );
+        let error = app
+            .boot()
+            .await
+            .expect_err("invalid APP_URL must fail boot");
+        assert!(
+            error.to_string().contains("accept_invitation_base_url"),
+            "unexpected error: {error}"
         );
     }
 }

@@ -25,6 +25,7 @@ pub fn configure() -> ApplicationBuilder {
     Application::configure()
         .with_env("APP_BASE_PATH", base_path)
         .with_migrations(migrations())
+        .with_auth(crate::modules::registered::configure_auth)
         .with_config(|config, env| {
             // The kit-managed product name wins over the framework default.
             if config.app.name.is_empty() {
@@ -33,18 +34,23 @@ pub fn configure() -> ApplicationBuilder {
                     .unwrap_or_else(|| crate::config::kit::APP_NAME.to_owned());
             }
 
-            // {{KIT_SMTP_CONFIG}}
+            crate::modules::registered::configure_app(config, env);
         })
         .with_providers(|providers| {
             // The generated module list: the application names the bundle, never
             // the individual modules.
             providers.add(AppModulesServiceProvider);
-
-            // {{KIT_SMTP_PROVIDER}}
         })
         .with_routing(|routing, _| {
+            // Raw-body billing webhook routes are mounted outside the `web`
+            // group so they run without session or CSRF middleware.
+            routing.routes(crate::modules::registered::register_public_routes);
+
             routing
-                .web(routes::web::routes)
+                .web(|route| {
+                    crate::modules::registered::register_web_routes(route);
+                    routes::web::routes(route);
+                })
                 .api(routes::api::routes)
                 .health("/up");
 
@@ -60,6 +66,7 @@ pub fn configure() -> ApplicationBuilder {
             // them, so the session and the tenant context are available.
             middleware.web(|web| {
                 web.append(security_headers)
+                    .append(crate::modules::registered::bridge_auth_middleware)
                     .append(tenant_span)
                     .append(inertia::middleware(HandleInertiaRequests));
             });

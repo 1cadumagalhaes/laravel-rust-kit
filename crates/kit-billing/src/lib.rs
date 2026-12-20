@@ -19,6 +19,8 @@ pub mod dto;
 pub mod entitlements;
 pub mod exports;
 pub mod hooks;
+#[cfg(feature = "postgres")]
+pub mod http;
 pub mod provider;
 pub mod registry;
 pub mod service;

@@ -14,7 +14,10 @@ impl inertia::Middleware for HandleInertiaRequests {
         // The actor comes from server-side state only. `x-actor-*` request
         // headers are never trusted: the authentication slice populates this
         // context from the session.
-        let actor = ActorContext::default();
+        let actor = request
+            .extension::<ActorContext>()
+            .cloned()
+            .unwrap_or_default();
 
         // `navigation` is filtered per actor, so a module contributes one entry
         // and the shell decides whether this actor sees it.
@@ -28,6 +31,17 @@ impl inertia::Middleware for HandleInertiaRequests {
             Err(_) => Vec::new(),
         };
 
+        let accounts = crate::modules::registered::list_actor_accounts(&actor).await;
+        let active_account = actor
+            .active_account_id
+            .and_then(|account_id| {
+                accounts
+                    .iter()
+                    .find(|account| account.id == account_id)
+                    .cloned()
+            })
+            .or_else(|| accounts.first().cloned());
+
         let flash = request
             .session()
             .ok()
@@ -37,14 +51,14 @@ impl inertia::Middleware for HandleInertiaRequests {
             app_name: laravel::config().app.name.clone(),
             account_mode: kit::ACCOUNT_MODE,
             auth: actor.to_auth_user_dto(),
-            active_account: None,
-            accounts: Vec::new(),
+            active_account,
+            accounts,
             navigation,
             flash,
             locale: LocaleDto {
-                locale: kit::DEFAULT_LOCALE.to_owned(),
-                fallback_locale: kit::DEFAULT_LOCALE.to_owned(),
-                timezone: kit::DEFAULT_TIMEZONE.to_owned(),
+                locale: actor.locale.locale.clone(),
+                fallback_locale: actor.locale.fallback_locale.clone(),
+                timezone: actor.locale.timezone.clone(),
                 available_locales: vec![kit::DEFAULT_LOCALE.to_owned()],
             },
             installed_modules,

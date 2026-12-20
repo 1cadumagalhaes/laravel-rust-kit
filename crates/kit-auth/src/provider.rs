@@ -9,7 +9,7 @@ use kit_core::{
     ModuleRegistryExt, NavItemDto, NavigationRegistryExt, PageContractDef,
     PageContractRegistryExt, PermissionRegistryExt, PrivacyRegistryExt, render_page,
 };
-use kit_mail_smtp::KitMailSmtpServiceProvider;
+use kit_mail_smtp::{KitMailSmtpServiceProvider, SmtpConfig, SmtpTlsMode};
 use laravel::auth::{Authenticate, Authenticated};
 use laravel::config::{Config, Env};
 use laravel::container::{Container, Inject, Registrar};
@@ -18,7 +18,7 @@ use laravel::http::middleware::ValidateSignature;
 use laravel::inertia::Page;
 use laravel::session::Session;
 
-use crate::config::AuthConfig;
+use crate::config::{AuthConfig, PasskeyConfig, TotpConfig};
 use crate::dto::{
     LoginPageProps, MagicLinkPageProps, MfaChallengePageProps, RegisterPageProps,
     SecuritySettingsPageProps,
@@ -39,6 +39,7 @@ use crate::totp::TotpService;
 use crate::user::{AuthUser, AuthUserProvider};
 
 const DEFAULT_MAIL_FROM: &str = "auth@example.test";
+const DEFAULT_APP_NAME: &str = "Laravel Rust Kit";
 
 /// Service provider for `kit-auth`.
 ///
@@ -55,6 +56,10 @@ const DEFAULT_MAIL_FROM: &str = "auth@example.test";
 pub struct AuthServiceProvider {
     config: AuthConfig,
     mail_settings: Option<AuthMailSettings>,
+    resolved_config: Arc<Mutex<Option<AuthConfig>>>,
+    resolved_mail_settings: Arc<Mutex<Option<AuthMailSettings>>>,
+    from_env: bool,
+    env_config_error: Arc<Mutex<Option<AuthError>>>,
     mail_config_error: Arc<Mutex<Option<AuthError>>>,
     mailer: Option<Arc<dyn AuthMailer>>,
     social_client_resolver: Option<Arc<dyn SocialClientResolver>>,
@@ -67,6 +72,16 @@ impl fmt::Debug for AuthServiceProvider {
         f.debug_struct("AuthServiceProvider")
             .field("config", &self.config)
             .field("mail_settings", &self.mail_settings)
+            .field("from_env", &self.from_env)
+            .field(
+                "env_config_error",
+                &self
+                    .env_config_error
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .as_ref()
+                    .map(ToString::to_string),
+            )
             .field(
                 "mail_config_error",
                 &self
@@ -92,6 +107,10 @@ impl Clone for AuthServiceProvider {
         Self {
             config: self.config.clone(),
             mail_settings: self.mail_settings.clone(),
+            resolved_config: Arc::clone(&self.resolved_config),
+            resolved_mail_settings: Arc::clone(&self.resolved_mail_settings),
+            from_env: self.from_env,
+            env_config_error: Arc::clone(&self.env_config_error),
             mail_config_error: Arc::clone(&self.mail_config_error),
             mailer: self.mailer.clone(),
             social_client_resolver: self.social_client_resolver.clone(),
@@ -114,11 +133,30 @@ impl AuthServiceProvider {
         Self {
             config: AuthConfig::default(),
             mail_settings: None,
+            resolved_config: Arc::new(Mutex::new(None)),
+            resolved_mail_settings: Arc::new(Mutex::new(None)),
+            from_env: false,
+            env_config_error: Arc::new(Mutex::new(None)),
             mail_config_error: Arc::new(Mutex::new(None)),
             mailer: None,
             social_client_resolver: None,
             ignore_migrations: false,
             ignore_routes: false,
+        }
+    }
+
+    /// Create a provider that resolves auth configuration and mail settings from
+    /// the environment during [`ServiceProvider::config`].
+    ///
+    /// Unset variables fall back to safe defaults: passkeys stay disabled unless
+    /// both `PASSKEY_RP_ID` and `PASSKEY_ALLOWED_ORIGINS` are set (or
+    /// `AUTH_PASSKEYS_ENABLED` overrides the decision), and mail uses the `log`
+    /// driver.
+    #[must_use]
+    pub fn from_env() -> Self {
+        Self {
+            from_env: true,
+            ..Self::new()
         }
     }
 
@@ -166,6 +204,148 @@ impl AuthServiceProvider {
         self.ignore_routes = true;
         self
     }
+
+    fn active_config(&self) -> AuthConfig {
+        if self.from_env
+            && let Some(config) = lock(&self.resolved_config).clone()
+        {
+            return config;
+        }
+        self.config.clone()
+    }
+
+    fn active_mail_settings(&self) -> Option<AuthMailSettings> {
+        if self.from_env
+            && let Some(settings) = lock(&self.resolved_mail_settings).clone()
+        {
+            return Some(settings);
+        }
+        self.mail_settings.clone()
+    }
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+fn env_string(env: &Env, key: &str) -> Option<String> {
+    env.get::<String>(key)
+        .map(|value| value.trim().to_owned())
+        .filter(|value| !value.is_empty())
+}
+
+fn parse_optional_env_bool(env: &Env, key: &str) -> Result<Option<bool>, AuthError> {
+    if env_string(env, key).is_none() {
+        return Ok(None);
+    }
+    env.get::<bool>(key)
+        .map(Some)
+        .ok_or_else(|| AuthError::InvalidConfig(format!("invalid boolean value for {key}")))
+}
+
+fn resolve_env_auth_config(env: &Env) -> Result<AuthConfig, AuthError> {
+    let app_name = env_string(env, "APP_NAME").unwrap_or_else(|| DEFAULT_APP_NAME.to_owned());
+    let rp_id = env_string(env, "PASSKEY_RP_ID").unwrap_or_default();
+    let allowed_origins: Vec<String> = env
+        .get::<String>("PASSKEY_ALLOWED_ORIGINS")
+        .map(|origins| {
+            origins
+                .split(',')
+                .map(str::trim)
+                .filter(|origin| !origin.is_empty())
+                .map(str::to_owned)
+                .collect()
+        })
+        .unwrap_or_default();
+    let passkeys_configured = !rp_id.is_empty() && !allowed_origins.is_empty();
+    let passkeys = parse_optional_env_bool(env, "AUTH_PASSKEYS_ENABLED")?
+        .unwrap_or(passkeys_configured);
+    let rp_name =
+        env_string(env, "PASSKEY_RP_NAME").unwrap_or_else(|| app_name.clone());
+    let passkey = PasskeyConfig {
+        rp_id,
+        rp_name,
+        allowed_origins,
+        allow_insecure_localhost: parse_optional_env_bool(env, "PASSKEY_ALLOW_INSECURE_LOCALHOST")?
+            .unwrap_or(false),
+        ..PasskeyConfig::default()
+    };
+    let totp = TotpConfig {
+        issuer: env_string(env, "AUTH_TOTP_ISSUER").unwrap_or(app_name),
+        ..TotpConfig::default()
+    };
+    Ok(AuthConfig {
+        passkeys,
+        email_verification: parse_optional_env_bool(env, "AUTH_EMAIL_VERIFICATION")?
+            .unwrap_or(true),
+        route_prefix: env_string(env, "AUTH_ROUTE_PREFIX").unwrap_or_default(),
+        home_redirect: env_string(env, "AUTH_HOME_REDIRECT")
+            .unwrap_or_else(|| "/dashboard".to_owned()),
+        passkey,
+        totp,
+        ..AuthConfig::default()
+    })
+}
+
+fn resolve_env_mail_settings(env: &Env) -> Result<AuthMailSettings, AuthError> {
+    let app_name = env_string(env, "APP_NAME").unwrap_or_else(|| DEFAULT_APP_NAME.to_owned());
+    let from_address =
+        env_string(env, "MAIL_FROM_ADDRESS").unwrap_or_else(|| DEFAULT_MAIL_FROM.to_owned());
+    let from_name = env_string(env, "MAIL_FROM_NAME");
+    let mailer = env_string(env, "MAIL_MAILER")
+        .map(|value| value.to_ascii_lowercase())
+        .unwrap_or_else(|| "log".to_owned());
+
+    let settings = match mailer.as_str() {
+        "log" => AuthMailSettings::log(from_address),
+        "smtp" => {
+            let host = env_string(env, "SMTP_HOST").unwrap_or_else(|| "127.0.0.1".to_owned());
+            let port = env.get::<u16>("SMTP_PORT").unwrap_or(587);
+            let tls = match env_string(env, "SMTP_TLS")
+                .map(|value| value.to_ascii_lowercase())
+                .as_deref()
+            {
+                None | Some("starttls") => SmtpTlsMode::StartTls,
+                Some("none") => SmtpTlsMode::None,
+                Some("implicit_tls") => SmtpTlsMode::ImplicitTls,
+                Some(other) => {
+                    return Err(AuthError::InvalidConfig(format!(
+                        "unsupported SMTP_TLS `{other}` (expected starttls, implicit_tls, or none)"
+                    )));
+                }
+            };
+            let sender_name = from_name.as_deref().unwrap_or(app_name.as_str());
+            let mut smtp = SmtpConfig::new(host, port)
+                .tls(tls)
+                .from(from_address.clone(), sender_name);
+            if let Some(username) = env_string(env, "SMTP_USERNAME") {
+                let password = env.get::<String>("SMTP_PASSWORD").unwrap_or_default();
+                smtp = smtp.credentials(username, password);
+            }
+            if let Some(ehlo_name) = env_string(env, "SMTP_EHLO_NAME") {
+                smtp = smtp.ehlo_name(ehlo_name);
+            }
+            AuthMailSettings::smtp(from_address, smtp)
+        }
+        "resend" => AuthMailSettings::resend(
+            from_address,
+            env.get::<String>("RESEND_API_KEY").unwrap_or_default(),
+        ),
+        "ses" => AuthMailSettings::ses(
+            from_address,
+            env_string(env, "AWS_REGION").unwrap_or_else(|| "us-east-1".to_owned()),
+        ),
+        other => {
+            return Err(AuthError::InvalidConfig(format!(
+                "unsupported MAIL_MAILER `{other}` (expected log, smtp, resend, or ses)"
+            )));
+        }
+    };
+
+    Ok(match from_name {
+        Some(name) => settings.with_from_name(name),
+        None => settings,
+    })
 }
 
 fn normalize_prefix(prefix: &str) -> String {
@@ -186,18 +366,39 @@ impl ServiceProvider for AuthServiceProvider {
         providers.add(KitMailSmtpServiceProvider);
     }
 
-    fn config(&self, config: &mut Config, _env: &Env) {
-        config.set(self.config.clone());
-        let result = match &self.mail_settings {
-            Some(settings) => configure_auth_mail(config, settings),
-            None => configure_auth_mail(config, &AuthMailSettings::log(DEFAULT_MAIL_FROM)),
+    fn config(&self, config: &mut Config, env: &Env) {
+        let auth_config = if self.from_env {
+            match resolve_env_auth_config(env) {
+                Ok(resolved) => {
+                    *lock(&self.env_config_error) = None;
+                    *lock(&self.resolved_config) = Some(resolved.clone());
+                    resolved
+                }
+                Err(error) => {
+                    *lock(&self.env_config_error) = Some(error);
+                    self.config.clone()
+                }
+            }
+        } else {
+            self.config.clone()
         };
-        if let Err(error) = result {
-            *self
-                .mail_config_error
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(error);
-        }
+        config.set(auth_config);
+
+        let mail_error = if self.from_env {
+            match resolve_env_mail_settings(env) {
+                Ok(resolved) => {
+                    *lock(&self.resolved_mail_settings) = Some(resolved.clone());
+                    configure_auth_mail(config, &resolved).err()
+                }
+                Err(error) => Some(error),
+            }
+        } else {
+            match &self.mail_settings {
+                Some(settings) => configure_auth_mail(config, settings).err(),
+                None => configure_auth_mail(config, &AuthMailSettings::log(DEFAULT_MAIL_FROM)).err(),
+            }
+        };
+        *lock(&self.mail_config_error) = mail_error;
     }
 
     fn register(&self, app: &mut Registrar) {
@@ -211,7 +412,8 @@ impl ServiceProvider for AuthServiceProvider {
             app.permissions().register(permission);
         }
 
-        let prefix = normalize_prefix(&self.config.route_prefix);
+        let config = self.active_config();
+        let prefix = normalize_prefix(&config.route_prefix);
         app.navigation().register(NavItemDto::new(
             "auth.security",
             AUTH_MODULE_ID,
@@ -235,16 +437,15 @@ impl ServiceProvider for AuthServiceProvider {
 
         app.privacy().register(Arc::new(AuthPrivacyHook));
 
-        app.instance(self.config.clone());
+        app.instance(config.clone());
         app.instance(AuthUserProvider::new());
 
         let mail_service = match &self.mailer {
             Some(mailer) => AuthMailService::new(mailer.clone()),
             None => {
                 let mail_config = self
-                    .mail_settings
-                    .as_ref()
-                    .map(|settings| settings.mail.clone())
+                    .active_mail_settings()
+                    .map(|settings| settings.mail)
                     .unwrap_or_else(|| {
                         AuthMailConfig::new(AuthMailDriver::Log, DEFAULT_MAIL_FROM)
                     });
@@ -255,15 +456,15 @@ impl ServiceProvider for AuthServiceProvider {
             }
         };
         app.instance(mail_service);
-        app.instance(TotpService::new(self.config.totp.clone()));
+        app.instance(TotpService::new(config.totp.clone()));
         app.instance(SessionService::new());
-        app.instance(PasswordAuthService::new(self.config.clone()));
-        app.instance(PasskeyService::new(self.config.passkey.clone()));
-        app.instance(MagicLinkService::new(self.config.clone()));
+        app.instance(PasswordAuthService::new(config.clone()));
+        app.instance(PasskeyService::new(config.passkey.clone()));
+        app.instance(MagicLinkService::new(config.clone()));
         let social = match &self.social_client_resolver {
-            Some(resolver) => SocialAuthService::new(self.config.clone())
+            Some(resolver) => SocialAuthService::new(config.clone())
                 .with_client_resolver(resolver.clone()),
-            None => SocialAuthService::new(self.config.clone()),
+            None => SocialAuthService::new(config.clone()),
         };
         app.instance(social);
 
@@ -271,7 +472,7 @@ impl ServiceProvider for AuthServiceProvider {
             return;
         }
 
-        let flags = self.config.clone();
+        let flags = config;
         app.routing().web(move |route| {
             if flags.email_password {
                 route.get(&route_path(&prefix, "/login"), crate::password::show_login);
@@ -431,16 +632,15 @@ impl ServiceProvider for AuthServiceProvider {
     }
 
     async fn boot(&self, app: &Container) -> laravel::Result<()> {
-        self.config.validate().map_err(AuthError::into_laravel)?;
-        if let Some(error) = self
-            .mail_config_error
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .clone()
-        {
+        if let Some(error) = lock(&self.env_config_error).clone() {
             return Err(error.into());
         }
-        if let Some(settings) = &self.mail_settings {
+        let config = self.active_config();
+        config.validate().map_err(AuthError::into_laravel)?;
+        if let Some(error) = lock(&self.mail_config_error).clone() {
+            return Err(error.into());
+        }
+        if let Some(settings) = self.active_mail_settings() {
             settings.validate().map_err(AuthError::into_laravel)?;
             if let AuthMailDriver::Custom(name) = &settings.mail.driver
                 && !app.config().mail.mailers.contains_key(name.as_str())
@@ -560,3 +760,209 @@ impl AuthMailer for FallbackLogMailer {
 // Keep the unused audit action import path tied to the module for compile-time
 // verification that the permissions module exposes it.
 const _: &str = audit_actions::LOGIN;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn env_from(pairs: &[(&str, &str)]) -> Env {
+        pairs.iter().copied().collect()
+    }
+
+    #[test]
+    fn from_env_defaults_disable_passkeys_and_use_log_mail() {
+        let env = Env::default();
+        let provider = AuthServiceProvider::from_env();
+        let mut config = Config::from_env(&env);
+        provider.config(&mut config, &env);
+
+        let resolved = config.get::<AuthConfig>().expect("auth config section");
+        assert!(!resolved.passkeys);
+        assert!(resolved.email_verification);
+        assert_eq!(resolved.route_prefix, "");
+        assert_eq!(resolved.home_redirect, "/dashboard");
+        assert_eq!(resolved.totp.issuer, DEFAULT_APP_NAME);
+        assert_eq!(resolved.passkey.rp_id, "");
+        assert!(resolved.passkey.allowed_origins.is_empty());
+        resolved.validate().expect("default env config validates");
+        assert_eq!(provider.active_config(), *resolved);
+
+        assert_eq!(config.mail.default, "log");
+        assert!(config.mail.mailers.contains_key("log"));
+        assert_eq!(config.mail.from.email(), DEFAULT_MAIL_FROM);
+        assert!(lock(&provider.mail_config_error).is_none());
+        let settings = provider.active_mail_settings().expect("resolved mail");
+        settings.validate().expect("log settings validate");
+        assert_eq!(settings.mail.from_address, DEFAULT_MAIL_FROM);
+    }
+
+    #[test]
+    fn from_env_reads_passkey_and_smtp_settings() {
+        let env = env_from(&[
+            ("APP_NAME", "Kit App"),
+            ("PASSKEY_RP_ID", "example.test"),
+            (
+                "PASSKEY_ALLOWED_ORIGINS",
+                "https://example.test, https://app.example.test ,",
+            ),
+            ("PASSKEY_RP_NAME", "Kit Passkeys"),
+            ("PASSKEY_ALLOW_INSECURE_LOCALHOST", "true"),
+            ("AUTH_ROUTE_PREFIX", "/auth"),
+            ("AUTH_HOME_REDIRECT", "/home"),
+            ("AUTH_EMAIL_VERIFICATION", "false"),
+            ("AUTH_TOTP_ISSUER", "Kit TOTP"),
+            ("MAIL_MAILER", " SMTP "),
+            ("MAIL_FROM_ADDRESS", "noreply@example.test"),
+            ("MAIL_FROM_NAME", "Kit Mail"),
+            ("SMTP_HOST", "smtp.example.test"),
+            ("SMTP_PORT", "2525"),
+            ("SMTP_TLS", "implicit_tls"),
+            ("SMTP_USERNAME", "mailer"),
+            ("SMTP_PASSWORD", "smtp-secret"),
+            ("SMTP_EHLO_NAME", "kit.local"),
+        ]);
+        let provider = AuthServiceProvider::from_env();
+        let mut config = Config::from_env(&env);
+        provider.config(&mut config, &env);
+
+        let resolved = config.get::<AuthConfig>().expect("auth config section");
+        assert!(resolved.passkeys);
+        assert_eq!(resolved.passkey.rp_id, "example.test");
+        assert_eq!(resolved.passkey.rp_name, "Kit Passkeys");
+        assert_eq!(
+            resolved.passkey.allowed_origins,
+            vec![
+                "https://example.test".to_owned(),
+                "https://app.example.test".to_owned(),
+            ]
+        );
+        assert!(resolved.passkey.allow_insecure_localhost);
+        assert_eq!(resolved.route_prefix, "/auth");
+        assert_eq!(resolved.home_redirect, "/home");
+        assert!(!resolved.email_verification);
+        assert_eq!(resolved.totp.issuer, "Kit TOTP");
+        resolved.validate().expect("env config validates");
+        assert_eq!(provider.active_config(), *resolved);
+
+        assert_eq!(config.mail.default, "smtp");
+        assert_eq!(config.mail.from.email(), "noreply@example.test");
+        assert_eq!(config.mail.from.name(), Some("Kit Mail"));
+        assert!(lock(&provider.mail_config_error).is_none());
+
+        let settings = provider.active_mail_settings().expect("resolved mail");
+        let smtp = settings.smtp.as_ref().expect("smtp transport");
+        assert_eq!(smtp.host, "smtp.example.test");
+        assert_eq!(smtp.port, 2525);
+        assert_eq!(smtp.tls, SmtpTlsMode::ImplicitTls);
+        assert_eq!(smtp.ehlo_name.as_deref(), Some("kit.local"));
+        let credentials = smtp.credentials.as_ref().expect("smtp credentials");
+        assert_eq!(credentials.username, "mailer");
+        assert_eq!(credentials.password, "smtp-secret");
+        assert_eq!(smtp.from_address.as_deref(), Some("noreply@example.test"));
+        assert_eq!(smtp.from_name.as_deref(), Some("Kit Mail"));
+        settings.validate().expect("smtp settings validate");
+    }
+
+    #[test]
+    fn from_env_honors_explicit_passkey_toggle_and_resend_driver() {
+        let env = env_from(&[
+            ("PASSKEY_RP_ID", "example.test"),
+            ("PASSKEY_ALLOWED_ORIGINS", "https://example.test"),
+            ("AUTH_PASSKEYS_ENABLED", "false"),
+            ("MAIL_MAILER", "resend"),
+            ("RESEND_API_KEY", "re_test_key"),
+            ("MAIL_FROM_NAME", "Kit Auth"),
+        ]);
+        let provider = AuthServiceProvider::from_env();
+        let mut config = Config::from_env(&env);
+        provider.config(&mut config, &env);
+
+        let resolved = config.get::<AuthConfig>().expect("auth config section");
+        assert!(!resolved.passkeys);
+        assert_eq!(config.mail.default, "resend");
+        assert_eq!(config.mail.from.email(), DEFAULT_MAIL_FROM);
+        assert_eq!(config.mail.from.name(), Some("Kit Auth"));
+        assert!(lock(&provider.mail_config_error).is_none());
+        let settings = provider.active_mail_settings().expect("resolved mail");
+        assert_eq!(settings.resend_api_key.as_deref(), Some("re_test_key"));
+    }
+
+    #[test]
+    fn from_env_captures_invalid_mail_config_for_boot() {
+        let env = env_from(&[("MAIL_MAILER", "smtp"), ("SMTP_PORT", "0")]);
+        let provider = AuthServiceProvider::from_env();
+        let mut config = Config::from_env(&env);
+        provider.config(&mut config, &env);
+
+        assert!(lock(&provider.mail_config_error).is_some());
+        let settings = provider.active_mail_settings().expect("resolved mail");
+        assert!(settings.validate().is_err());
+    }
+
+    #[test]
+    fn new_ignores_environment_and_keeps_explicit_config() {
+        let env = env_from(&[
+            ("PASSKEY_RP_ID", "example.test"),
+            ("PASSKEY_ALLOWED_ORIGINS", "https://example.test"),
+            ("MAIL_MAILER", "smtp"),
+        ]);
+        let explicit = AuthConfig::default()
+            .with_passkeys(false)
+            .with_route_prefix("/custom");
+        let provider = AuthServiceProvider::new().with_config(explicit.clone());
+        let mut config = Config::from_env(&Env::default());
+        provider.config(&mut config, &env);
+
+        assert_eq!(config.get::<AuthConfig>(), Some(&explicit));
+        assert_eq!(config.mail.default, "log");
+        assert!(provider.active_mail_settings().is_none());
+    }
+
+    #[test]
+    fn from_env_rejects_unknown_mail_mailer() {
+        let env = env_from(&[("MAIL_MAILER", "postmark")]);
+        let provider = AuthServiceProvider::from_env();
+        let mut config = Config::from_env(&env);
+        provider.config(&mut config, &env);
+
+        let error = lock(&provider.mail_config_error)
+            .clone()
+            .expect("unknown MAIL_MAILER must be captured for boot");
+        assert!(
+            error.to_string().contains("MAIL_MAILER"),
+            "unexpected error: {error}"
+        );
+    }
+
+    #[test]
+    fn from_env_rejects_unknown_smtp_tls() {
+        let env = env_from(&[("MAIL_MAILER", "smtp"), ("SMTP_TLS", "ssl")]);
+        let provider = AuthServiceProvider::from_env();
+        let mut config = Config::from_env(&env);
+        provider.config(&mut config, &env);
+
+        let error = lock(&provider.mail_config_error)
+            .clone()
+            .expect("unknown SMTP_TLS must be captured for boot");
+        assert!(
+            error.to_string().contains("SMTP_TLS"),
+            "unexpected error: {error}"
+        );
+    }
+
+    #[test]
+    fn from_env_rejects_invalid_passkeys_enabled_bool() {
+        let env = env_from(&[("AUTH_PASSKEYS_ENABLED", "maybe")]);
+        let provider = AuthServiceProvider::from_env();
+        let mut config = Config::from_env(&env);
+        provider.config(&mut config, &env);
+
+        let error = lock(&provider.env_config_error)
+            .clone()
+            .expect("invalid AUTH_PASSKEYS_ENABLED must be captured for boot");
+        assert!(
+            error.to_string().contains("AUTH_PASSKEYS_ENABLED"),
+            "unexpected error: {error}"
+        );
+    }
+}

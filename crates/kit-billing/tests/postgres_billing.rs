@@ -48,10 +48,30 @@ use tokio::net::TcpListener;
 use tokio::sync::{Mutex as AsyncMutex, OnceCell, mpsc};
 use uuid::Uuid;
 
-const SUPER_DB_URL: &str = "postgres://postgres:postgres@127.0.0.1:55443/kit_billing_test";
-const ADMIN_DB_URL: &str =
-    "postgres://migrator_admin:migrator_pass@127.0.0.1:55443/kit_billing_test";
-const APP_DB_URL: &str = "postgres://app_user:app_pass@127.0.0.1:55443/kit_billing_test";
+fn pg_port() -> String {
+    std::env::var("KIT_PG_PORT").unwrap_or_else(|_| "55443".to_owned())
+}
+
+fn super_db_url() -> String {
+    format!(
+        "postgres://postgres:postgres@127.0.0.1:{}/kit_billing_test",
+        pg_port()
+    )
+}
+
+fn admin_db_url() -> String {
+    format!(
+        "postgres://migrator_admin:migrator_pass@127.0.0.1:{}/kit_billing_test",
+        pg_port()
+    )
+}
+
+fn app_db_url() -> String {
+    format!(
+        "postgres://app_user:app_pass@127.0.0.1:{}/kit_billing_test",
+        pg_port()
+    )
+}
 
 const STRIPE_API_KEY: &str = "sk_test_kit_billing_integration";
 const STRIPE_WEBHOOK_SECRET: &str = "whsec_kit_billing_stripe_test";
@@ -223,13 +243,13 @@ fn test_app() -> Application {
             config.database.default = "app".into();
             config
                 .database
-                .add_connection("app", ConnectionConfig::new(APP_DB_URL).max_connections(4));
+                .add_connection("app", ConnectionConfig::new(app_db_url()).max_connections(4));
             config
                 .database
-                .add_connection("admin", ConnectionConfig::new(ADMIN_DB_URL));
+                .add_connection("admin", ConnectionConfig::new(admin_db_url()));
             config
                 .database
-                .add_connection("superuser", ConnectionConfig::new(SUPER_DB_URL));
+                .add_connection("superuser", ConnectionConfig::new(super_db_url()));
         })
         .with_providers(|providers| {
             providers.add(BillingServiceProvider);

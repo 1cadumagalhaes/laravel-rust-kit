@@ -1693,6 +1693,7 @@ impl BillingService {
                       AND provider = {provider_s}
                       AND environment = {env_s}
                       AND provider_customer_id = {cus_id}
+                      AND provider_customer_id NOT LIKE 'pending_customer:%'
                 )"
             )
             .scalar::<bool>()

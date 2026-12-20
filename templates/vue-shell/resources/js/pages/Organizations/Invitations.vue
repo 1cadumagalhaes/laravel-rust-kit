@@ -3,15 +3,12 @@ import { computed, ref, type Component } from 'vue';
 import { Head, useForm } from '@inertiajs/vue3';
 import {
   Ban,
-  CircleAlert,
   CircleCheck,
   Clock,
   Mail,
   ShieldQuestion,
   XCircle,
 } from 'lucide-vue-next';
-import Alert from '@/components/ui/Alert.vue';
-import AlertDescription from '@/components/ui/AlertDescription.vue';
 import Badge from '@/components/ui/Badge.vue';
 import Button from '@/components/ui/Button.vue';
 import Card from '@/components/ui/Card.vue';
@@ -28,14 +25,10 @@ import Table from '@/components/ui/Table.vue';
 import type { SelectOption } from '@/components/ui';
 import AppLayout from '@/layouts/AppLayout.vue';
 import { useI18n } from '@/composables/useI18n';
-import type {
-  AccountRole,
-  InvitationStatus,
-  OrganizationInvitationDto,
-  OrganizationInvitationsPageProps,
-} from '@/types/pages';
+import type { AccountRole, InvitationDto, MembersPageProps } from '@/types/tenancy';
 
 type BadgeVariant = 'default' | 'secondary' | 'destructive' | 'outline' | 'success' | 'warning' | 'info';
+type InvitationStatus = 'pending' | 'accepted' | 'revoked' | 'expired';
 
 interface StatusAppearance {
   icon: Component;
@@ -53,23 +46,41 @@ const STATUS_APPEARANCE: Record<InvitationStatus, StatusAppearance> = {
 /* Owner is never offered: an invitation cannot grant ownership. */
 const INVITABLE_ROLES: AccountRole[] = ['admin', 'member'];
 
-const props = defineProps<OrganizationInvitationsPageProps>();
+const props = defineProps<MembersPageProps>();
 const { t, formatDate } = useI18n();
 
 const inviteForm = useForm({ email: '', role: INVITABLE_ROLES[1] ?? 'member' });
 const revokeForm = useForm({});
 const revokeOpen = ref(false);
-const revokeTarget = ref<OrganizationInvitationDto | null>(null);
+const revokeTarget = ref<InvitationDto | null>(null);
+
+function invitationStatus(invitation: InvitationDto): InvitationStatus {
+  if (invitation.acceptedAt !== null) {
+    return 'accepted';
+  }
+  if (invitation.revokedAt !== null) {
+    return 'revoked';
+  }
+  const expiresAt = Date.parse(invitation.expiresAt);
+  if (Number.isFinite(expiresAt) && expiresAt <= Date.now()) {
+    return 'expired';
+  }
+  return 'pending';
+}
 
 const roleOptions = computed<SelectOption[]>(() =>
   INVITABLE_ROLES.map((role) => ({ value: role, label: roleLabel(role) })),
 );
 
 const pendingCount = computed(
-  () => props.invitations.filter((invitation) => invitation.status === 'pending').length,
+  () =>
+    props.pendingInvitations.filter((invitation) => invitationStatus(invitation) === 'pending')
+      .length,
 );
 
-const revocableTargets = computed(() => props.invitations.filter((invitation) => invitation.status === 'pending'));
+const revocableTargets = computed(() =>
+  props.pendingInvitations.filter((invitation) => invitationStatus(invitation) === 'pending'),
+);
 
 function roleLabel(role: AccountRole): string {
   const key = `org.role.${role}`;
@@ -86,7 +97,7 @@ function submitInvite(): void {
   });
 }
 
-function askRevoke(invitation: OrganizationInvitationDto): void {
+function askRevoke(invitation: InvitationDto): void {
   revokeTarget.value = invitation;
   revokeOpen.value = true;
 }
@@ -115,11 +126,6 @@ function confirmRevoke(): void {
         <h1 class="text-2xl font-semibold tracking-tight">{{ t('org.invitations.title') }}</h1>
         <p class="text-sm text-muted-foreground">{{ t('org.invitations.description') }}</p>
       </header>
-
-      <Alert v-if="props.status" variant="info" role="status">
-        <CircleAlert class="mt-0.5 size-5 shrink-0 text-info" aria-hidden="true" />
-        <AlertDescription class="text-foreground/90">{{ props.status }}</AlertDescription>
-      </Alert>
 
       <Card v-if="props.canInvite">
         <CardHeader>
@@ -192,13 +198,13 @@ function confirmRevoke(): void {
           <CardTitle as="h2">Pending and past invitations</CardTitle>
           <CardDescription>
             <span class="tabular-nums">{{ pendingCount }}</span> pending of
-            <span class="tabular-nums">{{ props.invitations.length }}</span> total.
+            <span class="tabular-nums">{{ props.pendingInvitations.length }}</span> total.
           </CardDescription>
         </CardHeader>
 
         <CardContent class="grid gap-3">
           <div
-            v-if="props.invitations.length === 0"
+            v-if="props.pendingInvitations.length === 0"
             class="flex flex-col items-center gap-2 rounded-lg border border-dashed border-border px-6 py-10 text-center"
           >
             <ShieldQuestion class="size-6 text-muted-foreground" aria-hidden="true" />
@@ -222,17 +228,17 @@ function confirmRevoke(): void {
               </tr>
             </thead>
             <tbody>
-              <tr v-for="invitation in props.invitations" :key="invitation.id">
+              <tr v-for="invitation in props.pendingInvitations" :key="invitation.id">
                 <td class="font-medium break-all">{{ invitation.email }}</td>
                 <td>{{ roleLabel(invitation.role) }}</td>
                 <td>
-                  <Badge :variant="STATUS_APPEARANCE[invitation.status].variant">
+                  <Badge :variant="STATUS_APPEARANCE[invitationStatus(invitation)].variant">
                     <component
-                      :is="STATUS_APPEARANCE[invitation.status].icon"
+                      :is="STATUS_APPEARANCE[invitationStatus(invitation)].icon"
                       class="size-3.5 shrink-0"
                       aria-hidden="true"
                     />
-                    {{ STATUS_APPEARANCE[invitation.status].label }}
+                    {{ STATUS_APPEARANCE[invitationStatus(invitation)].label }}
                   </Badge>
                 </td>
                 <td class="whitespace-nowrap tabular-nums">
@@ -240,7 +246,7 @@ function confirmRevoke(): void {
                 </td>
                 <td class="text-end">
                   <Button
-                    v-if="props.canRevoke && invitation.status === 'pending'"
+                    v-if="props.canRevokeInvitation && invitationStatus(invitation) === 'pending'"
                     variant="ghost"
                     size="sm"
                     @click="askRevoke(invitation)"

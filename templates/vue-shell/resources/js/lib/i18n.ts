@@ -126,6 +126,7 @@ export const defaultMessages: Readonly<Record<string, string>> = {
   'auth.emailMagicLink': 'E-mail me a sign-in link',
   'auth.magicLinkTitle': 'Confirm sign-in',
   'auth.magicLinkDescription': 'Click the button below to finish signing in as {email}.',
+  'auth.magicLinkConfirmDescription': 'Click the button below to finish signing in to your account.',
   'auth.magicLinkConfirm': 'Confirm sign-in',
   'auth.magicLinkExpires': 'This link expires at {date}.',
   'auth.mfaTitle': 'Two-factor authentication',
@@ -163,6 +164,8 @@ export const defaultMessages: Readonly<Record<string, string>> = {
   'org.role.member': 'Member',
 
   // Billing
+  'billing.overview.title': 'Billing',
+  'billing.overview.description': 'Plans, subscription status, entitlements, and payment history.',
   'billing.plans.title': 'Plans',
   'billing.plans.description': 'Choose a plan for this account.',
   'billing.subscription.title': 'Subscription',

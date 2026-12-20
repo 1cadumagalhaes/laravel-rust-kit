@@ -1,4 +1,8 @@
+use kit_core::{ActorContext, ModuleRegistry, tenancy::AccountMode};
+use laravel::http::Request;
 use laravel::inertia::{self, Page, props};
+
+use crate::config::kit;
 
 /// The public landing page.
 pub async fn show() -> Page {
@@ -15,6 +19,26 @@ pub async fn show() -> Page {
 ///
 /// The page itself reads the shell props that
 /// `http::middleware::HandleInertiaRequests` shares on every response.
-pub async fn dashboard() -> Page {
-    inertia::render("Dashboard", ())
+pub async fn dashboard(request: Request) -> Page {
+    let actor = request
+        .extension::<ActorContext>()
+        .cloned()
+        .unwrap_or_default();
+    let (has_billing, has_tenancy) = match laravel::resolve::<ModuleRegistry>().await {
+        Ok(modules) => (modules.contains("billing"), modules.contains("tenancy")),
+        Err(_) => (false, false),
+    };
+
+    let can_access_billing = has_billing && actor.has_permission("billing.read");
+    let can_access_organization_settings = kit::ACCOUNT_MODE != AccountMode::PersonalOnly
+        && has_tenancy
+        && actor.has_permission("account.read");
+
+    inertia::render(
+        "Dashboard",
+        props! {
+            canAccessBilling => can_access_billing,
+            canAccessOrganizationSettings => can_access_organization_settings,
+        },
+    )
 }

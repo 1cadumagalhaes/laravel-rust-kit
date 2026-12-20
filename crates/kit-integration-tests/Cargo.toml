@@ -1,0 +1,32 @@
+[package]
+name = "kit-integration-tests"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Full-stack E2E integration tests against live PostgreSQL 17, HTTP server, SMTP stub, and mock billing APIs."
+
+[lints]
+workspace = true
+
+[dependencies]
+axum = "0.8"
+base64 = "0.23"
+hex = { workspace = true }
+hmac = "0.13"
+jiff = { workspace = true }
+kit-tenancy = { workspace = true }
+laravel-rust = { workspace = true, features = ["database-postgres"] }
+p256 = { version = "0.14", features = ["ecdsa"] }
+reqwest = { version = "0.13", default-features = false, features = ["rustls", "json"] }
+serde = { workspace = true }
+serde_json = { workspace = true }
+sha2 = { workspace = true }
+tempfile = { workspace = true }
+tokio = { workspace = true, features = ["process"] }
+url = "2"
+uuid = { workspace = true }
+
+[dev-dependencies]
+totp-rs = { version = "6", default-features = false, features = ["alloc"] }

@@ -9,13 +9,16 @@
 -- `app_user` and the canonical schema `public`.
 
 -- @statement
-CREATE TABLE users (
+CREATE TABLE IF NOT EXISTS users (
     id UUID PRIMARY KEY,
     email TEXT UNIQUE NOT NULL,
     name TEXT NOT NULL,
     created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
+
+-- @statement
+ALTER TABLE users ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ NOT NULL DEFAULT now();
 
 -- @statement
 CREATE TABLE accounts (
@@ -106,22 +109,42 @@ $$;
 REVOKE ALL ON FUNCTION app_account_role(uuid, uuid) FROM PUBLIC;
 
 -- @statement
-GRANT EXECUTE ON FUNCTION app_account_role(uuid, uuid) TO app_user;
+DO $$
+BEGIN
+    IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'app_user') THEN
+        GRANT EXECUTE ON FUNCTION app_account_role(uuid, uuid) TO app_user;
+    END IF;
+END $$;
 
 -- @statement
 REVOKE ALL ON FUNCTION app_user_memberships(uuid) FROM PUBLIC;
 
 -- @statement
-GRANT EXECUTE ON FUNCTION app_user_memberships(uuid) TO app_user;
+DO $$
+BEGIN
+    IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'app_user') THEN
+        GRANT EXECUTE ON FUNCTION app_user_memberships(uuid) TO app_user;
+    END IF;
+END $$;
 
 -- @statement
 REVOKE ALL ON SCHEMA public FROM PUBLIC;
 
 -- @statement
-GRANT USAGE ON SCHEMA public TO app_user;
+DO $$
+BEGIN
+    IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'app_user') THEN
+        GRANT USAGE ON SCHEMA public TO app_user;
+    END IF;
+END $$;
 
 -- @statement
-GRANT USAGE, CREATE ON SCHEMA public TO migrator_admin;
+DO $$
+BEGIN
+    IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'migrator_admin') THEN
+        GRANT USAGE, CREATE ON SCHEMA public TO migrator_admin;
+    END IF;
+END $$;
 
 -- Explicit table-list grants keep the migration ledger inaccessible to
 -- `app_user`.
@@ -129,9 +152,12 @@ GRANT USAGE, CREATE ON SCHEMA public TO migrator_admin;
 REVOKE ALL ON users, accounts, account_memberships, account_invitations FROM PUBLIC;
 
 -- @statement
-GRANT SELECT, INSERT, UPDATE, DELETE
-    ON users, accounts, account_memberships, account_invitations
-    TO app_user;
+DO $$
+BEGIN
+    IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'app_user') THEN
+        GRANT SELECT, INSERT, UPDATE, DELETE ON users, accounts, account_memberships, account_invitations TO app_user;
+    END IF;
+END $$;
 
 -- @statement
 ALTER TABLE account_memberships ENABLE ROW LEVEL SECURITY;

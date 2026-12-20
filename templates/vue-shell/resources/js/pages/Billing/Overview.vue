@@ -1,0 +1,238 @@
+<script setup lang="ts">
+import { computed, type Component } from 'vue';
+import { Head, Link } from '@inertiajs/vue3';
+import {
+  Building2,
+  CalendarClock,
+  CheckCircle2,
+  CircleAlert,
+  CreditCard,
+  ExternalLink,
+  Gift,
+  MinusCircle,
+  QrCode,
+  ReceiptText,
+  Repeat,
+  ShieldCheck,
+} from 'lucide-vue-next';
+import Alert from '@/components/ui/Alert.vue';
+import AlertDescription from '@/components/ui/AlertDescription.vue';
+import Badge from '@/components/ui/Badge.vue';
+import Card from '@/components/ui/Card.vue';
+import CardContent from '@/components/ui/CardContent.vue';
+import CardDescription from '@/components/ui/CardDescription.vue';
+import CardHeader from '@/components/ui/CardHeader.vue';
+import CardTitle from '@/components/ui/CardTitle.vue';
+import AppLayout from '@/layouts/AppLayout.vue';
+import { useI18n } from '@/composables/useI18n';
+import type {
+  BillingOverviewPageProps,
+  ProviderCapabilities,
+  SubscriptionDto,
+  TaxIdPolicy,
+} from '@/types/billing';
+
+interface CapabilityFlag {
+  flag: keyof Pick<
+    ProviderCapabilities,
+    | 'recurringCard'
+    | 'pixOneTime'
+    | 'pixAutomatico'
+    | 'freeTrials'
+    | 'customerPortal'
+    | 'cancelAtPeriodEnd'
+    | 'isMerchantOfRecord'
+  >;
+  label: string;
+  icon: Component;
+}
+
+const CAPABILITY_FLAGS: CapabilityFlag[] = [
+  { flag: 'recurringCard', label: 'Recurring card', icon: Repeat },
+  { flag: 'pixOneTime', label: 'One-time Pix', icon: QrCode },
+  { flag: 'pixAutomatico', label: 'Pix Automático', icon: CreditCard },
+  { flag: 'freeTrials', label: 'Free trials', icon: Gift },
+  { flag: 'customerPortal', label: 'Customer portal', icon: ExternalLink },
+  { flag: 'cancelAtPeriodEnd', label: 'Cancel at period end', icon: CalendarClock },
+  { flag: 'isMerchantOfRecord', label: 'Merchant of record', icon: Building2 },
+];
+
+const TAX_ID_POLICY_LABELS: Record<TaxIdPolicy, string> = {
+  required: 'Tax ID required',
+  optional: 'Tax ID optional',
+  prohibited: 'Tax ID not accepted',
+};
+
+const ACTIVE_SUBSCRIPTION_STATUSES = new Set([
+  'active',
+  'trialing',
+  'past_due',
+  'awaiting_mandate',
+  'paused',
+]);
+
+const props = defineProps<BillingOverviewPageProps>();
+const { t, formatMoney } = useI18n();
+
+function providerLabel(id: string): string {
+  return id
+    .split('_')
+    .filter((part) => part.length > 0)
+    .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
+    .join(' ');
+}
+
+const activePlansCount = computed(() => props.plans.filter((plan) => plan.active).length);
+const activeEntitlementsCount = computed(
+  () => props.entitlements.filter((entitlement) => entitlement.active).length,
+);
+const primarySubscription = computed<SubscriptionDto | null>(() => {
+  const preferred = props.subscriptions.find((sub) =>
+    ACTIVE_SUBSCRIPTION_STATUSES.has(sub.status),
+  );
+  return preferred ?? props.subscriptions[0] ?? null;
+});
+</script>
+
+<template>
+  <AppLayout>
+    <Head :title="t('billing.overview.title')" />
+
+    <div class="flex flex-col gap-6">
+      <header class="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+        <div class="grid gap-1">
+          <h1 class="text-2xl font-semibold tracking-tight">{{ t('billing.overview.title') }}</h1>
+          <p class="text-sm text-muted-foreground">{{ t('billing.overview.description') }}</p>
+        </div>
+        <div class="flex flex-wrap items-center gap-2">
+          <Badge variant="outline">
+            <Building2 class="size-3.5 shrink-0" aria-hidden="true" />
+            {{ props.merchantCountry }}
+          </Badge>
+          <Badge variant="secondary">{{ props.defaultEnvironment }}</Badge>
+        </div>
+      </header>
+
+      <Alert v-if="props.providers.length === 0" variant="warning" role="status">
+        <CircleAlert class="mt-0.5 size-5 shrink-0 text-warning" aria-hidden="true" />
+        <AlertDescription class="text-foreground/90">
+          No billing provider is configured for this application.
+        </AlertDescription>
+      </Alert>
+
+      <section class="grid gap-4 sm:grid-cols-2 lg:grid-cols-4" aria-label="Billing summary">
+        <Card>
+          <CardHeader>
+            <CardDescription>{{ t('nav.plans') }}</CardDescription>
+            <CardTitle as="h2" class="text-2xl tabular-nums">{{ activePlansCount }}</CardTitle>
+          </CardHeader>
+          <CardContent>
+            <Link
+              href="/billing/plans"
+              class="text-sm font-medium text-primary underline-offset-4 hover:underline"
+            >
+              View plans
+            </Link>
+          </CardContent>
+        </Card>
+
+        <Card>
+          <CardHeader>
+            <CardDescription>{{ t('nav.subscription') }}</CardDescription>
+            <CardTitle as="h2" class="text-2xl tabular-nums">
+              {{ primarySubscription ? primarySubscription.status : 'None' }}
+            </CardTitle>
+          </CardHeader>
+          <CardContent>
+            <p v-if="primarySubscription" class="mb-1 text-sm text-muted-foreground tabular-nums">
+              {{ formatMoney(primarySubscription.amount) }}
+            </p>
+            <Link
+              href="/billing/subscription"
+              class="text-sm font-medium text-primary underline-offset-4 hover:underline"
+            >
+              Manage subscription
+            </Link>
+          </CardContent>
+        </Card>
+
+        <Card>
+          <CardHeader>
+            <CardDescription>Active entitlements</CardDescription>
+            <CardTitle as="h2" class="text-2xl tabular-nums">
+              {{ activeEntitlementsCount }}
+            </CardTitle>
+          </CardHeader>
+          <CardContent>
+            <Link
+              href="/billing/subscription"
+              class="text-sm font-medium text-primary underline-offset-4 hover:underline"
+            >
+              Inspect entitlements
+            </Link>
+          </CardContent>
+        </Card>
+
+        <Card>
+          <CardHeader>
+            <CardDescription>{{ t('nav.payments') }}</CardDescription>
+            <CardTitle as="h2" class="text-2xl tabular-nums">{{ props.payments.length }}</CardTitle>
+          </CardHeader>
+          <CardContent>
+            <Link
+              href="/billing/payments"
+              class="text-sm font-medium text-primary underline-offset-4 hover:underline"
+            >
+              View payments
+            </Link>
+          </CardContent>
+        </Card>
+      </section>
+
+      <Card v-if="props.providers.length > 0">
+        <CardHeader>
+          <CardTitle as="h2">Configured providers</CardTitle>
+          <CardDescription>
+            Capabilities reported by active billing adapters in this deployment.
+          </CardDescription>
+        </CardHeader>
+        <CardContent class="grid gap-4">
+          <div
+            v-for="entry in props.providers"
+            :key="`${entry.provider}:${entry.environment}`"
+            class="grid gap-3 rounded-lg border border-border p-4"
+          >
+            <div class="flex flex-wrap items-center gap-2">
+              <h3 class="font-semibold text-foreground">{{ providerLabel(entry.provider) }}</h3>
+              <Badge variant="secondary">{{ entry.environment }}</Badge>
+              <Badge variant="outline">
+                <ShieldCheck class="size-3.5 shrink-0" aria-hidden="true" />
+                {{ TAX_ID_POLICY_LABELS[entry.pixTaxIdPolicy] }}
+              </Badge>
+            </div>
+            <ul class="flex flex-wrap gap-2">
+              <li v-for="flag in CAPABILITY_FLAGS" :key="flag.flag">
+                <Badge :variant="entry.capabilities[flag.flag] ? 'success' : 'outline'">
+                  <component
+                    :is="entry.capabilities[flag.flag] ? CheckCircle2 : MinusCircle"
+                    class="size-3.5 shrink-0"
+                    aria-hidden="true"
+                  />
+                  <component :is="flag.icon" class="size-3.5 shrink-0" aria-hidden="true" />
+                  <span>{{ entry.capabilities[flag.flag] ? '' : 'No ' }}{{ flag.label }}</span>
+                </Badge>
+              </li>
+            </ul>
+          </div>
+        </CardContent>
+      </Card>
+
+      <Card v-else>
+        <CardContent class="flex flex-col items-center gap-2 px-6 py-10 text-center">
+          <ReceiptText class="size-6 text-muted-foreground" aria-hidden="true" />
+          <p class="text-sm font-medium">No payment adapters active</p>
+        </CardContent>
+      </Card>
+    </div>
+  </AppLayout>
+</template>
