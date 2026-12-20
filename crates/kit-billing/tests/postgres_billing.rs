@@ -8022,19 +8022,25 @@ async fn pwyw_paid_checkout_forwards_amount_and_metadata_and_enforces_bounds_and
 
         // Reconcile verified Stripe webhook -> grants entitlement.
         let ts = now_sec();
+        let paid_payload = stripe_checkout_paid_payload(
+            session_id,
+            &format!("pending_customer:{}:stripe:sandbox", account.as_uuid()),
+            account,
+            2500,
+            0,
+            ts,
+        );
+        mock.set(
+            "GET",
+            &format!("/v1/checkout/sessions/{session_id}"),
+            paid_payload.clone(),
+        );
         let body = stripe_event(
             "evt_pwyw_paid_2500",
             "checkout.session.completed",
             false,
             ts,
-            stripe_checkout_paid_payload(
-                session_id,
-                &format!("pending_customer:{}:stripe:sandbox", account.as_uuid()),
-                account,
-                2500,
-                0,
-                ts,
-            ),
+            paid_payload,
         );
         let headers = stripe_headers(STRIPE_WEBHOOK_SECRET, ts, &body);
         service
