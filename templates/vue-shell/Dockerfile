@@ -49,12 +49,12 @@ RUN cargo chef prepare --recipe-path recipe.json
 FROM chef AS builder
 
 COPY --from=planner /app/recipe.json recipe.json
+COPY vendor ./vendor
 RUN cargo chef cook --release --locked --recipe-path recipe.json
 
 COPY Cargo.toml Cargo.lock build.rs ./
 COPY src ./src
 COPY database ./database
-COPY vendor ./vendor
 
 RUN cargo build --release --locked --bin kit-app
 
