@@ -1122,9 +1122,11 @@ fn billing_dependency_chain_and_sorted_providers_and_policies() {
     assert_eq!(
         plan["filesToCreate"],
         json!([
+            "resources/js/pages/Billing/Overview.vue",
             "resources/js/pages/Billing/Payments.vue",
             "resources/js/pages/Billing/Plans.vue",
             "resources/js/pages/Billing/Subscription.vue",
+            "resources/js/types/billing.ts",
             "resources/js/types/generated/BillingIntervalDto.ts",
             "resources/js/types/generated/BillingOverviewPageProps.ts",
             "resources/js/types/generated/EntitlementDto.ts",
