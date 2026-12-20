@@ -95,6 +95,31 @@ pub struct IngestWebhookOutcome {
     pub event: BillingWebhookEvent,
 }
 
+/// Routing decision for a verified webhook event type.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum WebhookRoute {
+    Subscription,
+    Payment,
+    Ignored,
+}
+
+fn classify_webhook_event(event_type: &str) -> WebhookRoute {
+    let event_lower = event_type.to_ascii_lowercase();
+    if event_lower.contains("subscription") || event_lower.contains("pix_automatic") {
+        WebhookRoute::Subscription
+    } else if event_lower.contains("payment")
+        || event_lower.contains("charge")
+        || event_lower.contains("checkout")
+        || event_lower.contains("invoice")
+        || event_lower.contains("refund")
+        || event_lower.contains("order")
+    {
+        WebhookRoute::Payment
+    } else {
+        WebhookRoute::Ignored
+    }
+}
+
 /// Whether a subscription status is terminal (never resurrects).
 #[must_use]
 pub const fn is_terminal_subscription_status(status: SubscriptionStatus) -> bool {
@@ -1811,25 +1836,20 @@ impl BillingService {
             return Ok(());
         };
 
-        let event_lower = row.event_type.to_ascii_lowercase();
-        let outcome = if event_lower.contains("subscription") {
-            self.reconcile_subscription_by_id(provider_id, environment, &entity_id)
+        let outcome = match classify_webhook_event(&row.event_type) {
+            WebhookRoute::Subscription => self
+                .reconcile_subscription_by_id(provider_id, environment, &entity_id)
                 .await
-                .map(|(account_id, _)| Some(account_id))
-        } else if event_lower.contains("payment")
-            || event_lower.contains("charge")
-            || event_lower.contains("checkout")
-            || event_lower.contains("invoice")
-            || event_lower.contains("refund")
-            || event_lower.contains("order")
-        {
-            self.reconcile_payment_by_id(provider_id, environment, &entity_id)
+                .map(|(account_id, _)| Some(account_id)),
+            WebhookRoute::Payment => self
+                .reconcile_payment_by_id(provider_id, environment, &entity_id)
                 .await
-                .map(|(account_id, _)| Some(account_id))
-        } else {
-            self.mark_webhook_status(event_id, None, "ignored", None)
-                .await?;
-            return Ok(());
+                .map(|(account_id, _)| Some(account_id)),
+            WebhookRoute::Ignored => {
+                self.mark_webhook_status(event_id, None, "ignored", None)
+                    .await?;
+                return Ok(());
+            }
         };
 
         match outcome {
@@ -2792,6 +2812,54 @@ mod tests {
 
     fn ts(s: &str) -> IsoDateTime {
         IsoDateTime::parse_rfc3339(s).unwrap()
+    }
+
+    #[test]
+    fn classify_webhook_event_routes_pix_automatic_to_subscription() {
+        for event in [
+            "PIX_AUTOMATIC_APPROVED",
+            "PIX_AUTOMATIC_REJECTED",
+            "PIX_AUTOMATIC_COBR_TRY_REJECTED",
+            "PIX_AUTOMATIC_COBR_REJECTED",
+            "pix_automatic_approved",
+        ] {
+            assert_eq!(
+                classify_webhook_event(event),
+                WebhookRoute::Subscription,
+                "{event}"
+            );
+        }
+        for event in [
+            "subscription.created",
+            "customer.subscription.updated",
+            "SUBSCRIPTION_CANCELED",
+        ] {
+            assert_eq!(
+                classify_webhook_event(event),
+                WebhookRoute::Subscription,
+                "{event}"
+            );
+        }
+        for event in [
+            "checkout.paid",
+            "payment.succeeded",
+            "charge.refunded",
+            "invoice.paid",
+            "order.created",
+        ] {
+            assert_eq!(
+                classify_webhook_event(event),
+                WebhookRoute::Payment,
+                "{event}"
+            );
+        }
+        for event in ["customer.created", "", "ping"] {
+            assert_eq!(
+                classify_webhook_event(event),
+                WebhookRoute::Ignored,
+                "{event}"
+            );
+        }
     }
 
     #[test]

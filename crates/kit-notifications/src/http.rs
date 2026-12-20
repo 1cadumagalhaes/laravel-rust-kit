@@ -59,9 +59,7 @@ fn require_context(request: &Request, permission: &str) -> Result<RouteContext, 
     if tenant.user_id != user_id {
         return Err(error_json(StatusCode::FORBIDDEN, "forbidden"));
     }
-    if let Some(active_account) = actor.active_account_id
-        && active_account != tenant.account_id
-    {
+    if actor.active_account_id != Some(tenant.account_id) {
         return Err(error_json(StatusCode::FORBIDDEN, "forbidden"));
     }
     if !actor.has_permission(permission) {

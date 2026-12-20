@@ -167,6 +167,9 @@ pub struct ShellProps {
     pub accounts: Vec<ActiveAccountDto>,
     /// Navigation entries visible to the actor, already filtered and sorted.
     pub navigation: Vec<NavItemDto>,
+    /// Platform admin navigation entries, strictly separate from `navigation`.
+    #[serde(default)]
+    pub admin_navigation: Vec<NavItemDto>,
     /// One-request flash message.
     pub flash: Option<FlashMessageDto>,
     /// Resolved locale and timezone.
