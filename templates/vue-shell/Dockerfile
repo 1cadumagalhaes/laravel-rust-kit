@@ -35,6 +35,7 @@ FROM chef AS planner
 COPY Cargo.toml Cargo.lock build.rs ./
 COPY src ./src
 COPY database ./database
+COPY vendor ./vendor
 
 RUN cargo chef prepare --recipe-path recipe.json
 
@@ -53,8 +54,9 @@ RUN cargo chef cook --release --locked --recipe-path recipe.json
 COPY Cargo.toml Cargo.lock build.rs ./
 COPY src ./src
 COPY database ./database
+COPY vendor ./vendor
 
-RUN cargo build --release --locked
+RUN cargo build --release --locked --bin kit-app
 
 # Record dynamic linkage and pre/post-strip binary sizes for the build log.
 # `kit-app` is the placeholder binary name; `kit-cli new` replaces it with the

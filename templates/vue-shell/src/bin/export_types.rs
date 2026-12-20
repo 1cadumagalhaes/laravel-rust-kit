@@ -12,7 +12,7 @@ use std::path::Path;
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let out_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("resources/js/types/generated");
 
-    let written = kit_core::export_core_types(&out_dir)?;
+    let written = app::modules::registered::export_module_types(&out_dir)?;
 
     println!("wrote {} files to {}", written.len(), out_dir.display());
     Ok(())

@@ -2656,7 +2656,10 @@ version = "0.1.0"
 dependencies = [
  "clap",
  "hex",
+ "kit-auth",
+ "kit-billing",
  "kit-core",
+ "kit-tenancy",
  "serde",
  "serde_json",
  "sha2",

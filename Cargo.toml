@@ -26,8 +26,11 @@ license = "MIT"
 publish = false
 
 [workspace.dependencies]
+kit-auth = { path = "crates/kit-auth" }
+kit-billing = { path = "crates/kit-billing" }
 kit-core = { path = "crates/kit-core" }
 kit-mail-smtp = { path = "crates/kit-mail-smtp" }
+kit-tenancy = { path = "crates/kit-tenancy" }
 
 # `laravel-rust` re-exports the `laravel` runtime. Do not enable `database`
 # here: the workspace dependency must build without a DB driver for crates such

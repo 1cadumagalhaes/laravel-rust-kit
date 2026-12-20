@@ -10,7 +10,7 @@ use crate::policies::{Decision, Policy};
 pub struct InviteMember;
 
 impl Policy for InviteMember {
-    const ACTION: &'static str = "tenancy.members.invite";
+    const ACTION: &'static str = "members.invite";
 
     fn decide(actor: &ActorContext, owner_id: Option<&str>) -> Decision {
         if actor.has_permission("tenancy.manage") {

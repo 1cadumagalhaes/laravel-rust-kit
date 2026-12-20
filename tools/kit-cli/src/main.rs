@@ -53,6 +53,9 @@ enum Commands {
         /// Path to the generated application directory.
         #[arg(long)]
         app: PathBuf,
+        /// Comma-separated billing providers (`stripe`, `abacate_pay`) when adding `billing`.
+        #[arg(long, value_delimiter = ',')]
+        billing_providers: Option<Vec<String>>,
         /// Compute and print the plan without writing anything.
         #[arg(long)]
         dry_run: bool,
@@ -119,11 +122,18 @@ fn main() {
         Commands::Add {
             module,
             app,
+            billing_providers,
             dry_run,
             json,
         } => (
             *json,
-            ops::add(app, module, *dry_run).map(|plan| {
+            ops::add_with_billing_providers(
+                app,
+                module,
+                *dry_run,
+                billing_providers.as_deref(),
+            )
+            .map(|plan| {
                 if *json {
                     render_json(&plan)
                 } else {
