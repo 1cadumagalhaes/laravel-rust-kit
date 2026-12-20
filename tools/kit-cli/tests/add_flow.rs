@@ -57,6 +57,12 @@ pub async fn list_actor_accounts(
     Vec::new()
 }
 
+pub fn admin_navigation(
+    _actor: &kit_core::ActorContext,
+) -> Vec<kit_core::NavItemDto> {
+    Vec::new()
+}
+
 pub fn register_web_routes(
     _route: &mut laravel::routing::Router,
 ) {
@@ -181,6 +187,12 @@ pub async fn list_actor_accounts(
     }
 }
 
+pub fn admin_navigation(
+    _actor: &kit_core::ActorContext,
+) -> Vec<kit_core::NavItemDto> {
+    Vec::new()
+}
+
 pub fn register_web_routes(
     route: &mut laravel::routing::Router,
 ) {
@@ -216,9 +228,9 @@ pub struct RegisteredModulesProvider;
 impl ServiceProvider for RegisteredModulesProvider {
     fn providers(&self, providers: &mut Providers) {
         providers.add(kit_auth::AuthServiceProvider::from_env());
+        providers.add(kit_tenancy::TenancyServiceProvider::new(tenancy_config()));
         providers.add(kit_billing::BillingServiceProvider);
         providers.add(AppBillingAdaptersProvider::default());
-        providers.add(kit_tenancy::TenancyServiceProvider::new(tenancy_config()));
     }
 }
 
@@ -493,6 +505,12 @@ pub async fn list_actor_accounts(
     }
 }
 
+pub fn admin_navigation(
+    _actor: &kit_core::ActorContext,
+) -> Vec<kit_core::NavItemDto> {
+    Vec::new()
+}
+
 pub fn register_web_routes(
     route: &mut laravel::routing::Router,
 ) {
@@ -680,6 +698,16 @@ fn expected_manifest_after_tenancy() -> String {
       "src/policies/auth.rs"
     ],
     "tenancy": [
+      "resources/js/pages/Organizations/Invitations.vue",
+      "resources/js/pages/Organizations/Members.vue",
+      "resources/js/pages/Organizations/Settings.vue",
+      "resources/js/types/generated/AccountSettingsPageProps.ts",
+      "resources/js/types/generated/AccountSummaryDto.ts",
+      "resources/js/types/generated/InvitationDto.ts",
+      "resources/js/types/generated/MemberDto.ts",
+      "resources/js/types/generated/MembersPageProps.ts",
+      "resources/js/types/generated/tenancy.ts",
+      "resources/js/types/tenancy.ts",
       "src/policies/tenancy.rs"
     ]
   }}
@@ -809,7 +837,22 @@ fn add_tenancy_happy_path_preserves_customizations() {
             "cratePath": "../crates/kit-tenancy"
         })
     );
-    assert_eq!(plan["filesToCreate"], json!(["src/policies/tenancy.rs"]));
+    assert_eq!(
+        plan["filesToCreate"],
+        json!([
+            "resources/js/pages/Organizations/Invitations.vue",
+            "resources/js/pages/Organizations/Members.vue",
+            "resources/js/pages/Organizations/Settings.vue",
+            "resources/js/types/generated/AccountSettingsPageProps.ts",
+            "resources/js/types/generated/AccountSummaryDto.ts",
+            "resources/js/types/generated/InvitationDto.ts",
+            "resources/js/types/generated/MemberDto.ts",
+            "resources/js/types/generated/MembersPageProps.ts",
+            "resources/js/types/generated/tenancy.ts",
+            "resources/js/types/tenancy.ts",
+            "src/policies/tenancy.rs"
+        ])
+    );
     assert_eq!(
         plan["filesToUpdate"],
         json!([
@@ -1021,6 +1064,30 @@ fn missing_dependency_blocks_all_mutations() {
 }
 
 #[test]
+fn transitive_dependency_validation_rejects_incomplete_chains() {
+    let err = ops::parse_modules("api,mcp").unwrap_err();
+    assert_eq!(err.code(), "MissingDependencies");
+    assert!(err.to_string().contains("tenancy"), "{err}");
+
+    let err = ops::parse_modules("flags,admin").unwrap_err();
+    assert_eq!(err.code(), "MissingDependencies");
+    assert!(err.to_string().contains("auth"), "{err}");
+
+    let err = ops::parse_modules("storage,privacy").unwrap_err();
+    assert_eq!(err.code(), "MissingDependencies");
+    assert!(err.to_string().contains("auth"), "{err}");
+
+    assert_eq!(
+        ops::parse_modules("auth,tenancy,api,mcp").unwrap(),
+        vec!["api", "auth", "mcp", "tenancy"]
+    );
+    assert_eq!(
+        ops::parse_modules("auth,flags,admin").unwrap(),
+        vec!["admin", "auth", "flags"]
+    );
+}
+
+#[test]
 fn already_installed_blocks_all_mutations() {
     let fixture = auth_fixture();
     let app = fixture.path();
@@ -1103,7 +1170,19 @@ fn unknown_module_lists_available_modules() {
     assert_eq!(error["error"]["module"], "nonexistent");
     assert_eq!(
         error["error"]["available"],
-        json!(["auth", "billing", "tenancy"])
+        json!([
+            "admin",
+            "api",
+            "auth",
+            "billing",
+            "flags",
+            "mcp",
+            "notifications",
+            "oauth",
+            "privacy",
+            "storage",
+            "tenancy"
+        ])
     );
 }
 
@@ -1455,6 +1534,7 @@ fn new_with_templates_filtering_markers_and_validation() {
     assert!(modules_reg.contains("SMTP_PASSWORD"));
     assert!(modules_reg.contains("SMTP_EHLO_NAME"));
     assert!(modules_reg.contains("providers.add(kit_mail_smtp::KitMailSmtpServiceProvider);"));
+    assert!(modules_reg.contains("providers.add(AppSmtpConfigProvider::default());"));
     assert!(modules_reg.contains("kit_billing_stripe::StripeConfig::new"));
     assert!(modules_reg.contains("kit_billing_abacatepay::AbacatePayConfig::new"));
     let kit_cfg = fs::read_to_string(full_target.join("src/config/kit.rs")).unwrap();
@@ -1464,18 +1544,13 @@ fn new_with_templates_filtering_markers_and_validation() {
         "pub const BILLING_PROVIDERS: &[BillingProviderId] = &[BillingProviderId::AbacatePay, BillingProviderId::Stripe];"
     ));
 
-    // 3. Rejections: polar (Brazil payout note), woovi, react, svelte, billing_providers without billing.
+    // 3. Rejections: unknown provider, react, svelte, billing_providers without billing.
     let mut bad = opts;
     bad.modules = vec!["auth".to_owned(), "tenancy".to_owned(), "billing".to_owned()];
-    bad.billing_providers = vec!["polar".to_owned()];
+    bad.billing_providers = vec!["paypal".to_owned()];
     let err = ops::new_with_templates(&full_dir.path().join("p"), &bad, sample_templates).unwrap_err();
     assert_eq!(err.code(), "InvalidOption");
-    assert!(err.to_string().contains("Brazil"), "expected Brazil note: {err}");
-
-    bad.billing_providers = vec!["woovi".to_owned()];
-    let err = ops::new_with_templates(&full_dir.path().join("w"), &bad, sample_templates).unwrap_err();
-    assert_eq!(err.code(), "InvalidOption");
-    assert!(err.to_string().contains("Phase 2"));
+    assert!(err.to_string().contains("paypal"), "{err}");
 
     bad.billing_providers = vec!["stripe".to_owned()];
     bad.modules = vec!["auth".to_owned()];
@@ -1502,15 +1577,15 @@ fn new_with_templates_filtering_markers_and_validation() {
     // 4. Verify CLI `new` flags surface validation errors cleanly.
     let err_json = run_json_failure(&[
         "new",
-        &app_arg(&full_dir.path().join("cli-polar")),
+        &app_arg(&full_dir.path().join("cli-paypal")),
         "--modules",
         "auth,tenancy,billing",
         "--billing-providers",
-        "polar",
+        "paypal",
         "--json",
     ]);
     assert_eq!(err_json["error"]["code"], "InvalidOption");
-    assert!(err_json["error"]["message"].as_str().unwrap().contains("Brazil"));
+    assert!(err_json["error"]["message"].as_str().unwrap().contains("paypal"));
 
     let err_json = run_json_failure(&[
         "new",
@@ -1524,7 +1599,102 @@ fn new_with_templates_filtering_markers_and_validation() {
 }
 
 #[test]
-fn export_types_cli_writes_all_16_deterministic_files() {
+fn polar_and_woovi_providers_are_accepted_and_individually_selectable() {
+    let templates: &[(&str, &[u8])] = &[
+        (
+            "Cargo.toml.tmpl",
+            b"[package]\nname = \"{{APP_SLUG}}\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n[dependencies]\nkit-core = {{KIT_CORE_DEP}}\n{{EXTRA_DEPS}}\n\n[features]\n{{EXTRA_FEATURES}}\n",
+        ),
+        ("src/config/kit.rs", b""),
+        ("src/modules/registered.rs", b""),
+        ("src/policies/registered.rs", b""),
+    ];
+
+    let cases: &[(&str, &str, &str, &str)] = &[
+        (
+            "polar",
+            "kit-billing-polar",
+            "kit_billing_polar::PolarConfig::new",
+            "POLAR_ACCESS_TOKEN",
+        ),
+        (
+            "woovi",
+            "kit-billing-woovi",
+            "kit_billing_woovi::WooviConfig::new",
+            "WOOVI_APP_ID",
+        ),
+    ];
+    for (provider, crate_name, ctor, env_key) in cases {
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join(format!("{provider}-app"));
+        let opts = NewOptions {
+            name: None,
+            account_mode: "both".to_owned(),
+            modules: vec![
+                "auth".to_owned(),
+                "tenancy".to_owned(),
+                "billing".to_owned(),
+            ],
+            billing_providers: vec![(*provider).to_owned()],
+            mail_driver: "log".to_owned(),
+            frontend: "vue".to_owned(),
+            kit_path: None,
+            dry_run: false,
+        };
+        let plan = ops::new_with_templates(&target, &opts, templates)
+            .unwrap_or_else(|err| panic!("{provider}: {err}"));
+        assert_eq!(plan.billing_providers, vec![*provider]);
+
+        let cargo = fs::read_to_string(target.join("Cargo.toml")).unwrap();
+        assert!(
+            cargo.contains(&format!("{crate_name} = {{ version = \"0.1.0\" }}")),
+            "{provider}: {cargo}"
+        );
+        for other in [
+            "kit-billing-stripe",
+            "kit-billing-abacatepay",
+            "kit-billing-polar",
+            "kit-billing-woovi",
+        ] {
+            if other != *crate_name {
+                assert!(!cargo.contains(other), "{provider} Cargo leaked {other}");
+            }
+        }
+        let registered = fs::read_to_string(target.join(MODULES_REGISTERED_RS)).unwrap();
+        assert!(registered.contains(ctor), "{provider}: {registered}");
+        assert!(registered.contains(env_key), "{provider}: {registered}");
+        let kit_cfg = fs::read_to_string(target.join("src/config/kit.rs")).unwrap();
+        let expected_id = match *provider {
+            "polar" => "BillingProviderId::Polar",
+            _ => "BillingProviderId::Woovi",
+        };
+        assert!(kit_cfg.contains(expected_id), "{provider}: {kit_cfg}");
+        assert!(ops::status(&target).unwrap().managed_files_clean);
+    }
+
+    // `woovi` rendering includes `||` PEM concatenation and `\n` unescaping.
+    let dir = tempfile::tempdir().unwrap();
+    let target = dir.path().join("woovi-app");
+    let opts = NewOptions {
+        name: None,
+        account_mode: "both".to_owned(),
+        modules: vec![
+            "auth".to_owned(),
+            "tenancy".to_owned(),
+            "billing".to_owned(),
+        ],
+        billing_providers: vec!["woovi".to_owned()],
+        mail_driver: "log".to_owned(),
+        frontend: "vue".to_owned(),
+        kit_path: None,
+        dry_run: true,
+    };
+    ops::new_with_templates(&target, &opts, templates).expect("woovi dry run");
+    assert!(!target.exists());
+}
+
+#[test]
+fn export_types_cli_writes_all_11_crates_deterministically() {
     let dir1 = tempfile::tempdir().unwrap();
     let dir2 = tempfile::tempdir().unwrap();
 
@@ -1537,22 +1707,55 @@ fn export_types_cli_writes_all_16_deterministic_files() {
     let report1 = stdout_json(&out1);
     assert_eq!(report1["ok"], true);
     let files1 = report1["files"].as_array().unwrap();
-    assert_eq!(files1.len(), 47);
-    for barrel in ["index.ts", "auth.ts", "tenancy.ts", "billing.ts"] {
+    assert_eq!(files1.len(), 124);
+    let mut sorted: Vec<&str> = files1.iter().map(|v| v.as_str().unwrap()).collect();
+    let listed = sorted.clone();
+    sorted.sort_unstable();
+    sorted.dedup();
+    assert_eq!(sorted, listed, "exported files must be sorted and unique");
+    for barrel in [
+        "index.ts",
+        "auth.ts",
+        "tenancy.ts",
+        "billing.ts",
+        "storage.ts",
+        "privacy.ts",
+        "notifications.ts",
+        "oauth.ts",
+        "api.ts",
+        "flags.ts",
+        "admin.ts",
+    ] {
         assert!(files1.iter().any(|v| v == barrel), "missing {barrel}");
     }
-    for expected in kit_core::CORE_TYPE_FILES {
+    let all_expected = [
+        kit_core::CORE_TYPE_FILES.as_slice(),
+        kit_auth::AUTH_TYPE_FILES.as_slice(),
+        kit_tenancy::TENANCY_TYPE_FILES.as_slice(),
+        kit_billing::BILLING_TYPE_FILES.as_slice(),
+        kit_storage::STORAGE_TYPE_FILES.as_slice(),
+        kit_privacy::PRIVACY_TYPE_FILES.as_slice(),
+        kit_notifications::NOTIFICATIONS_TYPE_FILES.as_slice(),
+        kit_oauth::OAUTH_TYPE_FILES.as_slice(),
+        kit_api::API_TYPE_FILES.as_slice(),
+        kit_flags::FLAGS_TYPE_FILES.as_slice(),
+        kit_admin::ADMIN_TYPE_FILES.as_slice(),
+    ];
+    for expected in all_expected.into_iter().flatten() {
         assert!(files1.iter().any(|v| v == expected), "missing {expected}");
     }
-    for expected in kit_auth::AUTH_TYPE_FILES {
-        assert!(files1.iter().any(|v| v == expected), "missing {expected}");
+    let mut exported_contents = Vec::new();
+    for entry in fs::read_dir(dir1.path()).unwrap() {
+        let path = entry.unwrap().path();
+        let content = fs::read_to_string(&path).unwrap();
+        assert!(
+            !content.contains("bigint"),
+            "generated file {} contains bigint",
+            path.display()
+        );
+        exported_contents.push((path.file_name().unwrap().to_owned(), content));
     }
-    for expected in kit_tenancy::TENANCY_TYPE_FILES {
-        assert!(files1.iter().any(|v| v == expected), "missing {expected}");
-    }
-    for expected in kit_billing::BILLING_TYPE_FILES {
-        assert!(files1.iter().any(|v| v == expected), "missing {expected}");
-    }
+    assert_eq!(exported_contents.len(), 124);
 
     let out2 = run_cli(&["export-types", "--out", &app_arg(dir2.path()), "--json"]);
     assert!(out2.status.success());
@@ -1745,4 +1948,26 @@ fn new_dry_run_rejects_non_empty_target_dir() {
     ];
     let err = ops::new_with_templates(dir.path(), &opts, sample_templates).unwrap_err();
     assert_eq!(err.code(), "TargetNotEmpty");
+}
+
+#[test]
+fn smtp_without_auth_emits_fail_closed_smtp_config_provider() {
+    let rendered = ops::render_modules_registered(&[], &[], "smtp").unwrap();
+    assert!(
+        rendered.contains("providers.add(kit_mail_smtp::KitMailSmtpServiceProvider);"),
+        "{rendered}"
+    );
+    assert!(
+        rendered.contains("providers.add(AppSmtpConfigProvider::default());"),
+        "{rendered}"
+    );
+    assert!(rendered.contains("impl ServiceProvider for AppSmtpConfigProvider"), "{rendered}");
+    assert!(rendered.contains("invalid SMTP_TLS"), "{rendered}");
+    assert!(rendered.contains("laravel::Error::msg"), "{rendered}");
+    assert!(rendered.contains("async fn boot(&self, _app:"), "{rendered}");
+    assert!(rendered.contains("SMTP_TLS"), "{rendered}");
+
+    let log = ops::render_modules_registered(&[], &[], "log").unwrap();
+    assert!(!log.contains("AppSmtpConfigProvider"));
+    assert!(!log.contains("env_string"));
 }

@@ -9,9 +9,16 @@ publish.workspace = true
 [dependencies]
 clap = { version = "4", features = ["derive"] }
 hex = { workspace = true }
+kit-admin = { workspace = true }
+kit-api = { workspace = true }
 kit-auth = { workspace = true }
 kit-billing = { workspace = true }
 kit-core = { workspace = true }
+kit-flags = { workspace = true }
+kit-notifications = { workspace = true }
+kit-oauth = { workspace = true }
+kit-privacy = { workspace = true }
+kit-storage = { workspace = true }
 kit-tenancy = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }

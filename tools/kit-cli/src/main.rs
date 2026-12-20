@@ -24,10 +24,10 @@ enum Commands {
         /// Account mode (`personal`, `organizations`, or `both`).
         #[arg(long, default_value = "both")]
         account_mode: String,
-        /// Comma-separated module ids to pre-install (e.g. `auth,tenancy,billing`).
+        /// Comma-separated module ids to pre-install (admin, api, auth, billing, flags, mcp, notifications, oauth, privacy, storage, tenancy).
         #[arg(long, value_delimiter = ',')]
         modules: Vec<String>,
-        /// Comma-separated billing providers (`stripe`, `abacate_pay`).
+        /// Comma-separated billing providers (`stripe`, `abacate_pay`, `polar`, `woovi`).
         #[arg(long, value_delimiter = ',')]
         billing_providers: Vec<String>,
         /// Default transactional mail driver (`log`, `smtp`, `resend`, or `ses`).
@@ -53,7 +53,7 @@ enum Commands {
         /// Path to the generated application directory.
         #[arg(long)]
         app: PathBuf,
-        /// Comma-separated billing providers (`stripe`, `abacate_pay`) when adding `billing`.
+        /// Comma-separated billing providers (`stripe`, `abacate_pay`, `polar`, `woovi`) when adding `billing`.
         #[arg(long, value_delimiter = ',')]
         billing_providers: Option<Vec<String>>,
         /// Compute and print the plan without writing anything.
@@ -72,7 +72,7 @@ enum Commands {
         #[arg(long)]
         json: bool,
     },
-    /// Export shared `kit-core` TypeScript DTOs into a directory.
+    /// Export TypeScript DTOs from `kit-core` and all first-party modules into a directory.
     ExportTypes {
         /// Output directory for generated `.ts` files and `index.ts`.
         #[arg(long)]
