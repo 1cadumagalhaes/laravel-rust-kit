@@ -6,7 +6,10 @@ import {
   Check,
   CheckCheck,
   ChevronRight,
+  Clock,
   ExternalLink,
+  Loader2,
+  Send,
   SlidersHorizontal,
 } from 'lucide-vue-next';
 import Alert from '@/components/ui/Alert.vue';
@@ -23,11 +26,61 @@ import Select from '@/components/ui/Select.vue';
 import Tabs from '@/components/ui/Tabs.vue';
 import AppLayout from '@/layouts/AppLayout.vue';
 import { useI18n } from '@/composables/useI18n';
+import {
+  emitNotificationUpdated,
+  scheduleTestNotification,
+  triggerTestNotification,
+  useShell,
+} from '@/composables/useShell';
 import type { SelectOption, TabItem } from '@/components/ui';
 import type { NotificationsIndexPageProps } from '@/types/notifications';
 
 const props = defineProps<NotificationsIndexPageProps>();
 const { t, formatDate } = useI18n();
+const { canSimulateNotifications } = useShell();
+
+const simCategory = ref('system');
+const simKind = ref('info');
+const simSending = ref(false);
+const simScheduled = ref(false);
+const simFeedback = ref<{ type: 'success' | 'error'; message: string } | null>(null);
+
+const simCategoryOptions = computed<SelectOption[]>(() => [
+  { value: 'system', label: t('notifications.simulator.category.system') },
+  { value: 'billing', label: t('notifications.simulator.category.billing') },
+  { value: 'security', label: t('notifications.simulator.category.security') },
+  { value: 'team', label: t('notifications.simulator.category.team') },
+]);
+
+const simKindOptions = computed<SelectOption[]>(() => [
+  { value: 'info', label: t('notifications.simulator.kind.info') },
+  { value: 'success', label: t('notifications.simulator.kind.success') },
+  { value: 'warning', label: t('notifications.simulator.kind.warning') },
+  { value: 'billing', label: t('notifications.simulator.kind.billing') },
+]);
+
+async function sendTestNow(): Promise<void> {
+  if (simSending.value) {
+    return;
+  }
+  simSending.value = true;
+  simFeedback.value = null;
+  try {
+    await triggerTestNotification({ category: simCategory.value, kind: simKind.value });
+    simFeedback.value = { type: 'success', message: t('notifications.simulator.sentSuccess') };
+    applyFilters();
+  } catch {
+    simFeedback.value = { type: 'error', message: t('notifications.simulator.sendError') };
+  } finally {
+    simSending.value = false;
+  }
+}
+
+function sendTestDelayed(): void {
+  simFeedback.value = null;
+  scheduleTestNotification({ category: simCategory.value, kind: simKind.value }, 3000);
+  simScheduled.value = true;
+}
 
 const ALL_CATEGORIES = '__all__';
 
@@ -125,6 +178,7 @@ function markAsRead(id: string): void {
     {
       preserveScroll: true,
       onSuccess: () => {
+        emitNotificationUpdated();
         applyFilters();
       },
       onError: () => {
@@ -150,6 +204,7 @@ function markAllRead(): void {
   router.post('/notifications/read-all', payload, {
     preserveScroll: true,
     onSuccess: () => {
+      emitNotificationUpdated();
       applyFilters();
     },
     onError: () => {
@@ -237,6 +292,63 @@ function isExternalUrl(url: string): boolean {
         <AlertDescription>{{ actionError }}</AlertDescription>
       </Alert>
 
+      <Card v-if="canSimulateNotifications" class="border-primary/30 bg-primary/5">
+        <CardHeader>
+          <CardTitle as="h2">{{ t('notifications.simulator.title') }}</CardTitle>
+          <CardDescription>{{ t('notifications.simulator.description') }}</CardDescription>
+        </CardHeader>
+        <CardContent class="grid gap-4">
+          <div class="grid gap-3 sm:grid-cols-2 lg:max-w-lg">
+            <div class="grid gap-1.5">
+              <Label for="sim-category">{{ t('notifications.simulator.categoryLabel') }}</Label>
+              <Select
+                id="sim-category"
+                v-model="simCategory"
+                :options="simCategoryOptions"
+              />
+            </div>
+            <div class="grid gap-1.5">
+              <Label for="sim-kind">{{ t('notifications.simulator.kindLabel') }}</Label>
+              <Select
+                id="sim-kind"
+                v-model="simKind"
+                :options="simKindOptions"
+              />
+            </div>
+          </div>
+
+          <div class="flex flex-wrap items-center gap-2">
+            <Button type="button" :disabled="simSending" @click="sendTestNow">
+              <Loader2 v-if="simSending" class="size-4 shrink-0 animate-spin" aria-hidden="true" />
+              <Send v-else class="size-4 shrink-0" aria-hidden="true" />
+              {{ simSending ? t('notifications.simulator.sending') : t('notifications.simulator.sendNow') }}
+            </Button>
+            <Button type="button" variant="outline" @click="sendTestDelayed">
+              <Clock class="size-4 shrink-0" aria-hidden="true" />
+              {{ t('notifications.simulator.sendDelayed') }}
+            </Button>
+          </div>
+
+          <p
+            v-if="simScheduled"
+            role="status"
+            aria-live="polite"
+            class="text-xs font-medium text-foreground"
+          >
+            {{ t('notifications.simulator.scheduledHint') }}
+          </p>
+
+          <Alert
+            v-if="simFeedback"
+            :variant="simFeedback.type === 'success' ? 'success' : 'destructive'"
+            role="status"
+            aria-live="polite"
+          >
+            <AlertDescription>{{ simFeedback.message }}</AlertDescription>
+          </Alert>
+        </CardContent>
+      </Card>
+
       <div class="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
         <Tabs
           :model-value="activeTab"
@@ -278,21 +390,29 @@ function isExternalUrl(url: string): boolean {
               v-for="item in props.notifications"
               :key="item.id"
               :class="[
-                'flex flex-col gap-3 rounded-lg border p-4 sm:flex-row sm:items-start sm:justify-between',
+                'flex flex-col gap-3 rounded-lg border p-4 transition-colors sm:flex-row sm:items-start sm:justify-between',
                 item.readAt === null
-                  ? 'border-primary/40 bg-primary/5'
-                  : 'border-border bg-card',
+                  ? 'border-l-4 border-l-primary border-border bg-primary/5'
+                  : 'border-border bg-card/60',
               ]"
             >
               <div class="grid min-w-0 gap-1.5">
                 <div class="flex flex-wrap items-center gap-2">
                   <span
                     v-if="item.readAt === null"
-                    class="size-2 shrink-0 rounded-full bg-primary"
+                    class="size-2 shrink-0 rounded-full bg-primary motion-safe:animate-pulse"
                   >
                     <span class="sr-only">{{ t('notifications.status.unread') }}</span>
                   </span>
-                  <h3 class="text-sm font-semibold text-foreground">{{ item.title }}</h3>
+                  <h3
+                    :class="
+                      item.readAt === null
+                        ? 'text-sm font-semibold text-foreground'
+                        : 'text-sm font-medium text-muted-foreground'
+                    "
+                  >
+                    {{ item.title }}
+                  </h3>
                   <Badge variant="outline">
                     {{ categoryLabelByKey[item.category] ?? item.category }}
                   </Badge>

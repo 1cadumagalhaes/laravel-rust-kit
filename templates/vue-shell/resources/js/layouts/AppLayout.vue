@@ -1,9 +1,54 @@
 <script setup lang="ts">
+import { computed } from 'vue';
+import { Link } from '@inertiajs/vue3';
+import { Bell, ChevronRight, ExternalLink, X } from 'lucide-vue-next';
 import AppSidebar from '@/components/shell/AppSidebar.vue';
 import FlashBanner from '@/components/shell/FlashBanner.vue';
 import { useI18n } from '@/composables/useI18n';
+import { useShell } from '@/composables/useShell';
 
 const { t } = useI18n();
+const { activeToast, dismissToast } = useShell();
+
+function safeToastUrl(raw: string | null | undefined): string {
+  if (!raw) {
+    return '/notifications';
+  }
+  const trimmed = raw.trim();
+  if (
+    trimmed === '' ||
+    trimmed.includes('\\') ||
+    trimmed.startsWith('//') ||
+    (!trimmed.startsWith('/') &&
+      !trimmed.startsWith('http://') &&
+      !trimmed.startsWith('https://'))
+  ) {
+    return '/notifications';
+  }
+  try {
+    const origin = typeof window !== 'undefined' ? window.location.origin : 'http://localhost';
+    const parsed = new URL(trimmed, origin);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+      return '/notifications';
+    }
+    if (trimmed.startsWith('/')) {
+      return parsed.origin === origin
+        ? `${parsed.pathname}${parsed.search}${parsed.hash}`
+        : '/notifications';
+    }
+    if (parsed.origin === origin) {
+      return `${parsed.pathname}${parsed.search}${parsed.hash}`;
+    }
+    return parsed.toString();
+  } catch {
+    return '/notifications';
+  }
+}
+
+const toastHref = computed(() => safeToastUrl(activeToast.value?.actionUrl));
+const isExternalToastHref = computed(
+  () => toastHref.value.startsWith('http://') || toastHref.value.startsWith('https://'),
+);
 </script>
 
 <template>
@@ -29,5 +74,71 @@ const { t } = useI18n();
         </main>
       </div>
     </div>
+
+    <Transition
+      enter-active-class="transition-opacity duration-200 ease-out"
+      enter-from-class="opacity-0"
+      enter-to-class="opacity-100"
+      leave-active-class="transition-opacity duration-150 ease-in"
+      leave-from-class="opacity-100"
+      leave-to-class="opacity-0"
+    >
+      <div
+        v-if="activeToast"
+        role="status"
+        aria-live="polite"
+        :aria-label="t('notifications.toast.regionLabel')"
+        class="fixed end-4 bottom-4 z-50 w-[min(24rem,calc(100vw-2rem))] rounded-xl border border-primary/30 bg-card p-4 text-card-foreground shadow-lg"
+      >
+        <div class="flex items-start gap-3">
+          <span
+            class="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary"
+            aria-hidden="true"
+          >
+            <Bell class="size-4" />
+          </span>
+
+          <div class="grid min-w-0 flex-1 gap-1">
+            <p class="text-sm font-semibold leading-snug text-foreground">
+              {{ activeToast.title || t('notifications.toast.newTitle') }}
+            </p>
+            <p v-if="activeToast.body" class="line-clamp-2 text-xs leading-relaxed text-muted-foreground">
+              {{ activeToast.body }}
+            </p>
+            <div class="pt-1">
+              <a
+                v-if="isExternalToastHref"
+                :href="toastHref"
+                target="_blank"
+                rel="noopener noreferrer"
+                class="inline-flex min-h-8 items-center gap-1 rounded text-xs font-medium text-primary underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                @click="dismissToast()"
+              >
+                {{ t('notifications.toast.open') }}
+                <ExternalLink class="size-3.5" aria-hidden="true" />
+              </a>
+              <Link
+                v-else
+                :href="toastHref"
+                class="inline-flex min-h-8 items-center gap-1 rounded text-xs font-medium text-primary underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                @click="dismissToast()"
+              >
+                {{ t('notifications.toast.open') }}
+                <ChevronRight class="size-3.5" aria-hidden="true" />
+              </Link>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            class="-me-1.5 -mt-1.5 inline-flex min-h-10 min-w-10 shrink-0 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            :aria-label="t('notifications.toast.dismiss')"
+            @click="dismissToast()"
+          >
+            <X class="size-4" aria-hidden="true" />
+          </button>
+        </div>
+      </div>
+    </Transition>
   </div>
 </template>
