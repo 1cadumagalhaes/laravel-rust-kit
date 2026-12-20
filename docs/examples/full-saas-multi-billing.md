@@ -147,7 +147,10 @@ Notes on the values:
   boot; a bare binary started with a missing or malformed `APP_KEY` still serves,
   but `Application::encrypter()` returns `Err` and every encrypted cookie/session
   route fails closed with HTTP `500` and `0` `Set-Cookie` headers (so a login
-  cannot mint a session). `DATABASE_URL` has no fallback either and fails at boot.
+  cannot mint a session). `DATABASE_URL` has no local-socket fallback either:
+  `compose.yaml` enforces `${DATABASE_URL:?DATABASE_URL must be set}` at
+  container boot, while the bare binary serves `/up` (`200`) and fails closed on
+  `/ready` (`503 {"status":"degraded","database":"unavailable"}`).
 - `BILLING_PII_KEY` and `BILLING_PII_HASH_KEY` must be set together: generated
   apps bind `BillingService` only when both keys are provided (leaving both empty
   omits `BillingService` registration instead of running billing without

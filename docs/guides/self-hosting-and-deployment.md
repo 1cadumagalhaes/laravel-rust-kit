@@ -5,7 +5,7 @@ artifact is one OCI image with a statically-known process contract, one PostgreS
 environment variables. It runs on a single VPS, Docker Swarm, Kubernetes, Fly.io or Cloud Run without
 Laravel Cloud, Vercel, Redis, or any managed platform.
 
-Verified against the integrated `v1.0` tree (`main` with all four Phase 4 waves merged):
+Verified against the integrated `v1.0` tree (`main` with all Phase 4 workstreams integrated):
 `laravel-rust = "=0.4.0"`, PostgreSQL 17, Debian trixie runtime,
 `uid=10001(app)`. Numbers quoted here come from
 [`docs/phase-2/06-integration.md`](../phase-2/06-integration.md) and
@@ -204,8 +204,10 @@ DATABASE_URL=postgres://app_user:...@db:5432/kit_app          # [.env.example] r
 DATABASE_ADMIN_URL=postgres://migrator_admin:...@db:5432/kit_app # [.env.example] migrations
 ```
 
-`DATABASE_URL` configures the default `postgres` connection and **has no fallback** — an unset value
-fails at boot rather than pointing at a local socket. `DATABASE_ADMIN_URL` is optional and, when
+`DATABASE_URL` configures the default `postgres` connection with **no local-socket fallback**:
+`compose.yaml` enforces `${DATABASE_URL:?DATABASE_URL must be set}` at container boot, while the
+bare binary serves `/up` (`200`) and fails closed on `/ready`
+(`503 {"status":"degraded","database":"unavailable"}`). `DATABASE_ADMIN_URL` is optional and, when
 non-empty, registers the named `admin` connection (`src/config/database.rs`). Deploy step:
 
 ```shell
@@ -329,9 +331,8 @@ below except the last two aborts with a non-zero exit before the listener binds:
 ### 5.4 `APP_KEY`: lazy, fail-closed encryption
 
 `templates/vue-shell/src/app.rs` resolves the encrypter lazily, and `laravel-rust 0.4.0` has no
-hard-coded or zero-byte fallback. With `APP_KEY` missing or malformed, `serve` still starts, but
-`Application::encrypter()` returns `Err(KeyError::Missing)`,
-`kit_auth::user::decode_app_key` returns `AuthError::InvalidConfig`, and every encrypted
+hard-coded or zero-byte fallback. With `APP_KEY` missing or malformed, `serve` still starts, but `Application::encrypter()` returns
+`Err(...)` (`KeyError::Missing` when unset), and every encrypted
 cookie/session route answers HTTP `500` with **`0` `Set-Cookie` headers** — a login attempt cannot
 even mint a session. `compose.yaml` additionally enforces `${APP_KEY:?APP_KEY must be set}`, so a
 Compose deployment fails at container boot instead. Either way there is no path that ships a

@@ -84,7 +84,7 @@ A misconfigured security surface aborts the process rather than degrading it:
 - `BILLING_PII_KEY` / `BILLING_PII_HASH_KEY` partial or malformed — boot fails with `invalid billing PII configuration`.
 - A provider webhook secret set without that provider's API credential — boot fails naming every offending provider.
 - `APP_ENV=production` with a loopback/unspecified `APP_URL` — boot fails (`non-localhost URL`).
-- `APP_KEY` missing or malformed is the documented exception: `laravel-rust 0.4.0` validates the encrypter lazily, so the process starts but every encrypted cookie/session route fails closed with HTTP `500` and **`0`** `Set-Cookie` headers, `Application::encrypter()` returns `Err`, and `kit_auth::user::decode_app_key` returns `AuthError::InvalidConfig`. `templates/vue-shell/compose.yaml` additionally enforces `${APP_KEY:?APP_KEY must be set}` at container boot. There is no hard-coded or zero-byte fallback in either path.
+- `APP_KEY` missing or malformed is the documented exception: `laravel-rust 0.4.0` validates the encrypter lazily, so the process starts but every encrypted cookie/session route fails closed with HTTP `500` and **`0`** `Set-Cookie` headers, `Application::encrypter()` returns `Err(...)`. `templates/vue-shell/compose.yaml` additionally enforces `${APP_KEY:?APP_KEY must be set}` at container boot. There is no hard-coded or zero-byte fallback in either path.
 
 ### 1.4 Adversarial PostgreSQL 17 verification
 

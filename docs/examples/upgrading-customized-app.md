@@ -210,6 +210,8 @@ managed files clean: false
   ok src/policies/registered.rs
 ```
 
+*(Abridged; generated DTO entries under `resources/js/types/generated/*.ts` follow.)*
+
 The next module install refuses atomically before writing anything:
 
 ```bash
@@ -291,7 +293,7 @@ Two properties are worth internalizing:
 
 Full reference — flags, exit codes, backup layout and the `UpgradePlan`,
 `UpgradeConflict` and `DoctorReport` schemas: [docs/guides/customization-and-upgrades.md §3](../guides/customization-and-upgrades.md).
-The same checks in non-`kit-cli` form: `kit-cli status --app ./my-app --json`,
+The same checks without `upgrade`/`doctor`: `kit-cli status --app ./my-app --json`,
 `cargo check --all-targets`, `npm run check`, and
 `cargo run --bin export_types` for a drift-free type sync.
 

@@ -3,8 +3,8 @@
 How to extend a generated `laravel-rust-kit` application without fighting the generator, and how to
 move a generated application forward across `kit-*` and `laravel-rust` releases.
 
-Everything below is verified against the integrated `v1.0` tree (`main` with all four Phase 4 waves
-merged): `kit-cli` version `0.1.0` (`tools/kit-cli/Cargo.toml`, `version.workspace = true`),
+Everything below is verified against the integrated `v1.0` tree (`main` with all Phase 4 workstreams
+integrated): `kit-cli` version `0.1.0` (`tools/kit-cli/Cargo.toml`, `version.workspace = true`),
 `laravel-rust = "=0.4.0"` (`Cargo.toml`, `templates/vue-shell/Cargo.toml.tmpl`), and PostgreSQL 17.
 
 Related: [self-hosting and deployment](./self-hosting-and-deployment.md),
@@ -24,7 +24,7 @@ other two are conventions the tooling relies on.
 |---|---|
 | `src/modules/registered.rs` | The generated module list: `configure_app`, `configure_auth`, `register_web_routes`, `register_public_routes`, `export_module_types`, navigation and permission wiring for exactly the installed modules. |
 | `src/policies/registered.rs` | The generated policy list, declared as `pub mod registered;` next to your own policy modules. |
-| `resources/js/types/generated/*.ts` | The generated Rust → TypeScript DTOs: `index.ts` plus one file per DTO emitted for `installedModules`, re-emitted by `new`, `add`, `export-types` and `upgrade`. |
+| `resources/js/types/generated/*.ts` | The generated Rust → TypeScript DTOs: `index.ts` plus one file per DTO emitted for `installedModules`, tracked in `manifest.managedFiles` by `new`, `add` and `upgrade` (standalone `export-types` exports all modules without updating any manifest). |
 
 Every path above is recorded in `.kit/manifest.json` under `managedFiles` as `path → sha256 hex`.
 `manifest.rs` models that map as `BTreeMap<String, String>`, so the file order is deterministic in
@@ -64,8 +64,9 @@ are installed.
 | `src/config/kit.rs` | `kit-cli new` | Compile-time product metadata: `APP_NAME`, `ACCOUNT_MODE`, `MAIL_DRIVER`, `BILLING_PROVIDERS`, `DEFAULT_LOCALE` (`"en"`), `DEFAULT_TIMEZONE` (`"UTC"`). These are deliberately **not** runtime env vars, so a deployment cannot silently disagree with the compiled account mode or provider list. One exception: `APP_NAME` is also readable from the environment — `src/app.rs` only falls back to `kit::APP_NAME` when `APP_NAME` is unset. |
 
 `resources/js/types/generated/*.ts` **are** tracked in `manifest.managedFiles`: `index.ts` plus one
-file per DTO emitted for `installedModules`, written by `kit-cli new`, `kit-cli add` and
-`kit-cli export-types`, and re-stamped by `kit-cli upgrade`. A hand edit is therefore visible drift —
+file per DTO emitted for `installedModules`, written and tracked by `kit-cli new`, `kit-cli add` and
+`kit-cli upgrade` (while `kit-cli export-types --out <dir>` writes the all-module DTO set without
+updating any manifest). A hand edit is therefore visible drift —
 `kit-cli doctor` fails `generated_types_sync` and `kit-cli upgrade` reports the file as a `modified`
 conflict (resolved only by restoring the bytes or by `--overwrite-conflicts`). The CI
 `git diff --exit-code` step stays the authoritative check, so treat that directory as read-only in
@@ -194,7 +195,7 @@ branch without parsing prose.
 
 | Code | Meaning | Fix |
 |---|---|---|
-| `CustomizedManagedFile` | `src/modules/registered.rs` or `src/policies/registered.rs` no longer matches its recorded SHA-256 (or is missing). | Move your code out of the managed file, `git checkout` it, retry. |
+| `CustomizedManagedFile` | Any `manifest.managedFiles` entry (`src/modules/registered.rs`, `src/policies/registered.rs`, or `resources/js/types/generated/*.ts`) no longer matches its recorded SHA-256 (or is missing). | Move your code out of the managed file, `git checkout` it, retry. |
 | `UpgradeConflict` | `kit-cli upgrade` found managed files whose on-disk bytes differ from the rendered output (`conflicts[]` with `reason: modified \| missing \| untracked`). Nothing was written. | Re-run with `--overwrite-conflicts` to back the files up under `.kit/backups/` and overwrite them, or reconcile them by hand (§3.2). |
 | `MissingDependencies` | `missing[]` lists the ids that are not installed yet. | `kit-cli add` the dependencies first, in dependency order. |
 | `AlreadyInstalled` | The module id is already in `installedModules`. | Nothing to do; inspect `status`. |
@@ -235,7 +236,7 @@ Locking: a non-dry-run `upgrade` acquires `.kit/.lock` — creating that file wh
 exists — before reading `.kit/manifest.json`, so two concurrent upgrades cannot interleave; the second
 fails with `LockContended`. `--dry-run` and `doctor` never create `.kit/` or `.kit/.lock`.
 
-The kit-managed set is exactly `manifest.managedFiles`:
+The desired kit-managed set written to `manifest.managedFiles` is:
 
 - `src/modules/registered.rs`
 - `src/policies/registered.rs`
@@ -254,8 +255,9 @@ scaffold is reported as an advisory `scaffoldNotices` entry, never recreated.
   (exit `1`).
 - With `--overwrite-conflicts` the on-disk bytes are first copied to
   `.kit/backups/<YYYYMMDDTHHMMSSZ>-v<sanitized-prev-version>[-N]/<relative path>` and then
-  overwritten. The version segment keeps ASCII `A-Za-z0-9._-` (everything else becomes `-`), and
-  `-1`, `-2`, … are appended when the directory already exists. A conflicting file that already equals
+  overwritten. The version segment keeps ASCII `A-Za-z0-9._-` (everything else becomes `-`), trims
+  leading `.`/`-`/`_` (falling back to `"unknown"` if empty), and appends `-1`, `-2`, … when the
+  directory already exists. A conflicting file that already equals
   the rendered bytes only gets its `.kit/manifest.json` hash re-stamped; no redundant backup is made.
 - A tracked managed file that is **missing** on disk is a `missing` conflict and is recreated without
   a backup.
@@ -352,7 +354,7 @@ The six checks always run in this order:
 |---|---|---|---|
 | 1 | `manifest_valid` | `ok` \| `error` | `.kit/manifest.json` parses, has a supported schema version, safe relative paths, a valid `frontend`/`accountMode`/`mailDriver`, known `installedModules`, and canonical unique `billingProviders` |
 | 2 | `module_dependencies` | `ok` \| `error` \| `skipped` | Every installed module's `depends_on` closure |
-| 3 | `managed_files_integrity` | `ok` \| `error` \| `skipped` | Both registration files are listed and unmodified (`modified`/`missing`/`ioError`/`notListed`), and the live rendered `registered.rs` matches what is on disk (`outdated`/`renderError`) |
+| 3 | `managed_files_integrity` | `ok` \| `error` \| `skipped` | Both registration files are listed and every `managedFiles` entry is unmodified (`modified`/`missing`/`ioError`/`notListed`), unlisted missing `registered.rs` files are flagged (`missing`), and the live rendered `registered.rs` matches what is on disk (`outdated`/`renderError`) |
 | 4 | `scaffolds_present` | `ok` \| `error` \| `skipped` | Every expected user-owned module scaffold exists; user edits never fail this check |
 | 5 | `generated_types_sync` | `ok` \| `error` \| `skipped` | Every expected DTO exists on disk and matches its rendered bytes (`missing`/`drifted`/`ioError`) and its `manifest.managedFiles` hash (`untracked`/`manifestDrifted`) |
 | 6 | `env_example_present` | `ok` \| `error` | `.env.example` exists — always runs, even when the manifest is missing or invalid |
@@ -504,8 +506,10 @@ When upstream removes or renames something the kit wraps:
 | `migrator_admin` | `LOGIN NOSUPERUSER BYPASSRLS`, owns the schema and every table | migrations, audited platform-admin reads | `DATABASE_ADMIN_URL` |
 | `app_user` | `LOGIN NOSUPERUSER NOBYPASSRLS NOINHERIT`, DML only, no membership in `migrator_admin` | every request, worker and scheduler | `DATABASE_URL` |
 
-`DATABASE_URL` is the default connection and has **no fallback**: a missing value fails at boot
-instead of pointing at a local database. `DATABASE_ADMIN_URL` is optional and, when set, is
+`DATABASE_URL` is the default connection with **no local-socket fallback**: `compose.yaml` enforces
+`${DATABASE_URL:?DATABASE_URL must be set}` at container boot, while the bare binary serves `/up`
+(`200`) and fails closed on `/ready` (`503 {"status":"degraded","database":"unavailable"}`).
+`DATABASE_ADMIN_URL` is optional and, when set, is
 registered as the named `admin` connection (`templates/vue-shell/src/config/database.rs`).
 
 ```shell
