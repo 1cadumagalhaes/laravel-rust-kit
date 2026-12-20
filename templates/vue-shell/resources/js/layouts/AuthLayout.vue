@@ -1,0 +1,67 @@
+<script setup lang="ts">
+import { computed } from 'vue';
+import { Link } from '@inertiajs/vue3';
+import { Moon, Sun } from 'lucide-vue-next';
+import FlashBanner from '@/components/shell/FlashBanner.vue';
+import Button from '@/components/ui/Button.vue';
+import { useI18n } from '@/composables/useI18n';
+import { useShell } from '@/composables/useShell';
+import { useTheme } from '@/composables/useTheme';
+
+const { shell } = useShell();
+const { t } = useI18n();
+const { resolvedTheme, toggleTheme } = useTheme();
+
+const brandInitial = computed(() => {
+  const letter = shell.value.appName.trim().charAt(0);
+  return letter === '' ? 'K' : letter.toUpperCase();
+});
+
+const themeToggleLabel = computed(() =>
+  resolvedTheme.value === 'dark' ? t('common.theme.light') : t('common.theme.dark'),
+);
+</script>
+
+<template>
+  <div class="flex min-h-dvh flex-col bg-background text-foreground">
+    <a class="skip-link" href="#main-content">{{ t('app.skipToContent') }}</a>
+
+    <header class="flex items-center justify-between gap-3 px-4 py-4 sm:px-6">
+      <Link
+        href="/"
+        class="inline-flex min-h-10 items-center gap-2 rounded-md px-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
+      >
+        <span
+          class="flex size-9 items-center justify-center rounded-lg bg-primary text-base font-semibold text-primary-foreground"
+          aria-hidden="true"
+        >
+          {{ brandInitial }}
+        </span>
+        <span class="text-base font-semibold tracking-tight">{{ shell.appName }}</span>
+      </Link>
+
+      <Button
+        variant="ghost"
+        size="icon"
+        :aria-label="t('common.theme.toggle')"
+        :title="themeToggleLabel"
+        @click="toggleTheme"
+      >
+        <Moon v-if="resolvedTheme === 'dark'" class="size-5" aria-hidden="true" />
+        <Sun v-else class="size-5" aria-hidden="true" />
+      </Button>
+    </header>
+
+    <FlashBanner class="mx-4 mb-2 sm:mx-auto sm:w-full sm:max-w-md" />
+
+    <main
+      id="main-content"
+      tabindex="-1"
+      class="flex flex-1 items-start justify-center px-4 pb-12 pt-2 focus-visible:outline-none sm:items-center sm:px-6 sm:pt-6"
+    >
+      <div class="w-full max-w-md">
+        <slot />
+      </div>
+    </main>
+  </div>
+</template>

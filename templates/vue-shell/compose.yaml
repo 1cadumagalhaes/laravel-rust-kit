@@ -1,0 +1,131 @@
+# Local, isolated deployment for a generated kit application.
+#
+# Every published port binds to 127.0.0.1 and every credential is mandatory:
+# `docker compose config` fails closed when `APP_KEY`, `DATABASE_URL` or
+# `POSTGRES_PASSWORD` is unset. There is deliberately no zero-byte or weak
+# default for any of them.
+#
+#   cp .env.example .env
+#   APP_KEY="base64:$(openssl rand -base64 32)" \
+#   DATABASE_URL="postgres://postgres:secret@postgres:5432/kit_app" \
+#   POSTGRES_PASSWORD=secret \
+#   docker compose up --build
+#
+# Opt into the extra processes with `--profile dev` (mailpit) and
+# `--profile workers` (queue worker + scheduler).
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${POSTGRES_PORT:-55444}:5432"
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set}
+      POSTGRES_DB: kit_app
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d kit_app"]
+      interval: 2s
+      timeout: 3s
+      retries: 15
+      start_period: 5s
+
+  # Local mail catcher. Only started with `--profile dev`.
+  mailpit:
+    image: axllent/mailpit:v1.24
+    profiles: ["dev"]
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${MAILPIT_SMTP_PORT:-1025}:1025"
+      - "127.0.0.1:${MAILPIT_UI_PORT:-8025}:8025"
+
+  app:
+    build:
+      context: .
+      target: runtime
+    image: kit-app:local
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${APP_PORT:-18014}:8000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      APP_ENV: ${APP_ENV:-production}
+      APP_DEBUG: ${APP_DEBUG:-false}
+      APP_KEY: ${APP_KEY:?APP_KEY must be set}
+      APP_URL: ${APP_URL:-http://127.0.0.1:18014}
+      DATABASE_URL: ${DATABASE_URL:?DATABASE_URL must be set}
+      SESSION_DRIVER: ${SESSION_DRIVER:-database}
+      CACHE_STORE: ${CACHE_STORE:-database}
+      QUEUE_CONNECTION: ${QUEUE_CONNECTION:-database}
+      LOG_CHANNEL: stderr
+
+  # Profiled example processes — opt in with `--profile workers`.
+  #
+  # `reverb:start` is deliberately absent: the Reverb server ships behind the
+  # optional `reverb` Cargo feature. When a generated application enables it,
+  # add a service here that mirrors the ones below, with the mandatory
+  # credentials and no HTTP healthcheck:
+  #
+  #   reverb:
+  #     profiles: ["workers"]
+  #     image: kit-app:local
+  #     command: ["reverb:start", "--host", "0.0.0.0", "--port", "8080"]
+  #     healthcheck:
+  #       disable: true
+  #     environment:
+  #       APP_KEY: ${APP_KEY:?APP_KEY must be set}
+  #       DATABASE_URL: ${DATABASE_URL:?DATABASE_URL must be set}
+  #       REVERB_APP_ID: ${REVERB_APP_ID:?REVERB_APP_ID must be set}
+  #       REVERB_APP_KEY: ${REVERB_APP_KEY:?REVERB_APP_KEY must be set}
+  #       REVERB_APP_SECRET: ${REVERB_APP_SECRET:?REVERB_APP_SECRET must be set}
+  #
+  worker:
+    profiles: ["workers"]
+    image: kit-app:local
+    command: ["queue:work"]
+    restart: unless-stopped
+    healthcheck:
+      disable: true
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      APP_ENV: ${APP_ENV:-production}
+      APP_DEBUG: ${APP_DEBUG:-false}
+      APP_KEY: ${APP_KEY:?APP_KEY must be set}
+      APP_URL: ${APP_URL:-http://127.0.0.1:18014}
+      DATABASE_URL: ${DATABASE_URL:?DATABASE_URL must be set}
+      SESSION_DRIVER: ${SESSION_DRIVER:-database}
+      CACHE_STORE: ${CACHE_STORE:-database}
+      QUEUE_CONNECTION: ${QUEUE_CONNECTION:-database}
+      LOG_CHANNEL: stderr
+
+  scheduler:
+    profiles: ["workers"]
+    image: kit-app:local
+    command: ["schedule:work"]
+    restart: unless-stopped
+    healthcheck:
+      disable: true
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      APP_ENV: ${APP_ENV:-production}
+      APP_DEBUG: ${APP_DEBUG:-false}
+      APP_KEY: ${APP_KEY:?APP_KEY must be set}
+      APP_URL: ${APP_URL:-http://127.0.0.1:18014}
+      DATABASE_URL: ${DATABASE_URL:?DATABASE_URL must be set}
+      SESSION_DRIVER: ${SESSION_DRIVER:-database}
+      CACHE_STORE: ${CACHE_STORE:-database}
+      QUEUE_CONNECTION: ${QUEUE_CONNECTION:-database}
+      LOG_CHANNEL: stderr
+
+volumes:
+  postgres-data:
+    name: kit-app-postgres-data
