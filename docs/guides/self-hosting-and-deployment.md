@@ -1,0 +1,697 @@
+# Self-hosting and deployment
+
+Production self-hosting for a `laravel-rust-kit` application with **no mandatory vendor**: the
+artifact is one OCI image with a statically-known process contract, one PostgreSQL 17 database, and
+environment variables. It runs on a single VPS, Docker Swarm, Kubernetes, Fly.io or Cloud Run without
+Laravel Cloud, Vercel, Redis, or any managed platform.
+
+Verified against `main@8c2f1eb`: `laravel-rust = "=0.4.0"`, PostgreSQL 17, Debian trixie runtime,
+`uid=10001(app)`. Numbers quoted here come from
+[`docs/phase-2/06-integration.md`](../phase-2/06-integration.md) and
+[`docs/phase-3/03-matrix-integration.md`](../phase-3/03-matrix-integration.md).
+
+Related: [customization and upgrades](./customization-and-upgrades.md),
+[supported vs deferred capabilities](./supported-vs-deferred.md), [ARCHITECTURE.md](../../ARCHITECTURE.md).
+
+Environment variables are marked **[.env.example]** when `templates/vue-shell/.env.example` lists
+them, **[compose]** when `templates/vue-shell/compose.yaml` consumes them, and **[crate]** when they
+exist only in `crates/**` (or in `tools/kit-cli/src/ops.rs` for a generated provider) and therefore
+must be added to your own secret store.
+
+---
+
+## 1. Deployment model
+
+One image, several process types, chosen by the container command:
+
+| Process | Command | Serves traffic | Healthcheck |
+|---|---|---|---|
+| HTTP | `serve --host 0.0.0.0 --port 8000` | yes, `:8000` | `GET /up` |
+| Queue worker | `queue:work` | no | none (no HTTP listener) |
+| Scheduler | `schedule:work` | no | none |
+| Reverb (optional) | `reverb:start --host 0.0.0.0 --port 8080` | WebSocket `:8080` | none (no HTTP `/up`) |
+
+The image's `ENTRYPOINT` is the application binary and `CMD` is
+`["serve", "--host", "0.0.0.0", "--port", "8000"]`, so the plain container runs the web tier and
+every other tier overrides the command. Migrations are **never** run at container start: they are a
+deliberate deployment step (§4).
+
+Scale horizontally on `serve` and `queue:work`; run exactly **one** `schedule:work`. Overlapping
+schedulers duplicate cron work, and the schedule API is a single-writer surface. Nothing in the
+image depends on the host filesystem except `/app/storage`, which you may mount or leave on the
+container's ephemeral disk when using object storage.
+
+---
+
+## 2. The hardened multi-stage `Dockerfile`
+
+`templates/vue-shell/Dockerfile` (also shipped for React and Svelte) has five stages. Every base
+image is pinned by digest, so a rebuilt tag cannot change the toolchain underneath you.
+
+| Stage | Base (digest-pinned) | Purpose |
+|---|---|---|
+| `frontend` | `node:24-slim@sha256:57701ab7…2c0202` | `npm ci` → `npm run build` |
+| `chef` | `lukemathwalker/cargo-chef:latest-rust-1-slim-trixie@sha256:180306e1…c0fa6` | Rust toolchain carrier |
+| `planner` | `chef` | `cargo chef prepare --recipe-path recipe.json` |
+| `builder` | `chef` | `cargo chef cook --release --locked` then the real release build |
+| `runtime` | `debian:trixie-slim@sha256:353279db…33747` | `ca-certificates` + `curl`, non-root, binary only |
+
+Layer order is the whole point:
+
+1. `.npmrc` (`ignore-scripts=true`, `audit=true`) is copied **first**, then
+   `package.json package-lock.json`, then `npm ci`. Editing a component never re-installs node
+   modules.
+2. `resources`/`public` are copied **after** `npm ci` in `frontend`, and are **absent** from
+   `builder` entirely, so a view or asset edit never invalidates `cargo chef cook`.
+3. `cargo chef cook --release --locked --recipe-path recipe.json` rebuilds only the dependency
+   graph; the real `cargo build --release --locked --bin <app_slug>` runs after `src`, `database`
+   and `Cargo.toml`/`Cargo.lock` are copied.
+4. The builder logs pre/post-strip sizes and `ldd` for both, then `strip`s into `/app/<app_slug>`.
+5. The runtime stage installs only `ca-certificates` and `curl`, creates
+   `groupadd --gid 10001 app` / `useradd --uid 10001 --gid 10001 --create-home --shell
+   /usr/sbin/nologin app`, owns `/app/storage`, copies the binary to
+   `/usr/local/bin/<app_slug>`, and runs as `USER app`.
+
+`kit-cli new` rewrites the `kit-app` placeholder in the `Dockerfile` to your `appSlug` (binary name,
+`COPY`, `strip`, `ENTRYPOINT`, `CMD`), and for `--frontend svelte` additionally patches the frontend
+COPY line to `COPY tsconfig.json vite.config.ts components.json svelte.config.js ./`. `compose.yaml`
+is copied verbatim, so its `image: kit-app:local` tag and `kit-app-postgres-data` volume name stay as
+they are.
+
+### 2.1 Measured results
+
+| Metric | Value |
+|---|---|
+| Runtime image | Vue `209.78 MiB` (`219,969,732 B`) · React `209.82 MiB` (`220,016,722 B`) · Svelte `209.89 MiB` (`220,086,138 B`) |
+| Cold build, `--no-cache` | `149.9 s` (Vue, full Phase 2 app) · `149.17 s` (React) · `163.96 s` (Svelte) |
+| Cached rebuild (1-line view edit) | `11.6 s` → **`-92.3%`**, **`12.9×`** faster; `npm ci`, `npm run build` and `cargo chef cook` all `CACHED`, release link `5.59 s` |
+| Binary | pre-strip `74,560,040 B` (`71.11 MiB`) → post-strip `54,282,992 B` (`51.76 MiB`, `-27.2%`) |
+| `ldd` | `linux-vdso.so.1`, `libgcc_s.so.1`, `libm.so.6`, `libc.so.6`, `ld-linux-x86-64.so.2` — **zero `libssl`, zero `libcrypto`** (pure-Rust `rustls` + `aws-lc-rs`) |
+| Container user | `uid=10001(app) gid=10001(app) groups=10001(app)` |
+| Graceful stop | `docker stop -t 10` → `ExitCode=0`, `OOMKilled=false`, `0` panics |
+
+Build-log notes that are **not** errors:
+
+- `cargo chef cook` may warn about an `unused dependency kit-billing-stripe`. That is expected: the
+  recipe is synthesized from `Cargo.toml` alone, so a dependency the current feature set and module
+  selection do not compile in is reported as unused by the synthetic build.
+- `stat`/`ldd` output for the pre-strip binary appears before `strip`; read the second `stat` line
+  for the shipped size.
+
+---
+
+## 3. Vendoring kit crates for `--kit-path` apps
+
+The template repo ships `vendor/` containing only `.gitkeep`, and the `Dockerfile` copies it into
+`planner` and `builder` (`COPY vendor ./vendor`). That directory is the hook for vendored kit
+sources; it does not build anything by itself, and it is intentionally empty because the embedded
+templates cannot know where your checkout lives.
+
+Two facts make this necessary:
+
+1. Generated apps depend on `kit-core` and `kit-*` as `{ version = "0.1.0" }` unless you pass
+   `--kit-path`, and this workspace is `publish = false`, so those versions do not resolve from
+   crates.io.
+2. With `--kit-path`, dependencies are absolute path deps (`{ path = "/srv/laravel-rust-kit/crates/kit-billing" }`),
+   which exist on your laptop and not inside a Docker build context.
+
+Until the `kit-*` crates are published, an app generated with `--kit-path` must vendor them into the
+build context before `docker build`:
+
+```shell
+# 1. Copy the kit crates next to the app and drop the path references.
+mkdir -p vendor/crates
+cp -R /srv/laravel-rust-kit/crates/kit-* vendor/crates/
+
+# 2. Synthesize a workspace root for the vendored crates. It must contain ONLY crates/kit-*
+#    (exclude tools/kit-cli, which is a binary and pulls the whole workspace in).
+cat > vendor/Cargo.toml <<'TOML'
+[workspace]
+members = ["crates/kit-*"]
+TOML
+
+# 3. Rewrite every path dependency to the vendored copy.
+#    `kit-core`, `kit-auth`, `kit-tenancy`, `kit-billing`, `kit-mail-smtp`, `kit-billing-stripe`,
+#    `kit-billing-abacatepay`, `kit-billing-polar`, `kit-billing-woovi`, and the rest.
+#    Path deps may be absolute (/srv/laravel-rust-kit/crates/kit-x) or relative (../../crates/kit-x).
+sed -i 's#"path *= *"[^"]*/crates/kit-\([a-z-]*\)"#"path = "vendor/crates/kit-\1"#g' Cargo.toml
+
+# 4. Resolve a lockfile that contains no repository paths.
+cargo generate-lockfile
+grep -c '/srv/laravel-rust-kit' Cargo.toml   # must print 0
+```
+
+Then build normally; `COPY vendor ./vendor` in `planner`/`builder` makes the crates part of the
+build context and `cargo build --release --locked` compiles them from source. The Phase 3 smoke did
+exactly this and resolved `513` packages with zero repo-path references remaining in `Cargo.toml`.
+
+Keep `vendor/` out of version control (`.dockerignore` and `.gitignore` already exclude build
+artifacts; add `vendor/crates/` if you vendor in-place) or commit it deliberately as a reproducible
+snapshot — either is fine, but do not mix the two within one repository.
+
+---
+
+## 4. PostgreSQL 17 dual-role setup
+
+The runtime connects as a least-privilege role; migrations run as a separate owner role that exists
+on a connection the request path never uses.
+
+| Role | Attributes | Purpose |
+|---|---|---|
+| `migrator_admin` | `LOGIN NOSUPERUSER BYPASSRLS`; owns schema `public`, every table and the `SECURITY DEFINER` helpers | DDL, and explicit audited platform-admin reads |
+| `app_user` | `LOGIN NOSUPERUSER NOBYPASSRLS NOINHERIT`; `USAGE` on `public`, DML only, no membership in `migrator_admin` | every `serve`/`queue:work`/`schedule:work` connection |
+
+```sql
+-- Step 1 — run as a bootstrap superuser (or the managed provider's admin role) exactly once.
+CREATE ROLE migrator_admin LOGIN PASSWORD 'change-me' NOSUPERUSER BYPASSRLS;
+CREATE ROLE app_user       LOGIN PASSWORD 'change-me' NOSUPERUSER NOBYPASSRLS NOINHERIT;
+REVOKE migrator_admin FROM app_user;
+
+CREATE DATABASE kit_app OWNER migrator_admin;
+\connect kit_app
+GRANT USAGE, CREATE ON SCHEMA public TO migrator_admin;
+```
+
+```shell
+# Step 2 — apply the schema as the owner, so every table and the _migrations ledger exist.
+DATABASE_ADMIN_URL=postgres://migrator_admin:...@db:5432/kit_app \
+  cargo run -- migrate --database admin --force
+```
+
+```sql
+-- Step 3 — run again as the superuser: read/write rows, nothing else.
+\connect kit_app
+GRANT USAGE ON SCHEMA public TO app_user;
+REVOKE ALL ON ALL TABLES IN SCHEMA public FROM PUBLIC;
+GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO app_user;
+
+-- `_migrations` is framework state, not application data.
+REVOKE ALL ON TABLE _migrations FROM app_user;
+
+-- Tables created by later migrations inherit the same grant.
+ALTER DEFAULT PRIVILEGES FOR ROLE migrator_admin IN SCHEMA public
+  GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO app_user;
+```
+
+Re-run step 3 (or rely on the default privileges) after any migration that creates a table outside
+`migrator_admin`'s ownership.
+
+Two DSNs, two purposes:
+
+```shell
+DATABASE_URL=postgres://app_user:...@db:5432/kit_app          # [.env.example] runtime
+DATABASE_ADMIN_URL=postgres://migrator_admin:...@db:5432/kit_app # [.env.example] migrations
+```
+
+`DATABASE_URL` configures the default `postgres` connection and **has no fallback** — an unset value
+fails at boot rather than pointing at a local socket. `DATABASE_ADMIN_URL` is optional and, when
+non-empty, registers the named `admin` connection (`src/config/database.rs`). Deploy step:
+
+```shell
+DATABASE_ADMIN_URL=... cargo run -- migrate --database admin --force
+cargo run -- migrate:status --database admin
+```
+
+Least privilege is testable, and the Phase 3 smoke tested it: as `app_user`,
+`SELECT`/`INSERT` on `_migrations` and `UPDATE`/`DELETE` on the append-only `kit_audit_events` both
+fail with `SQLSTATE 42501`; `SET ROLE migrator_admin` and `CREATE TABLE` fail the same way; unscoped
+reads return `0` rows on every RLS table. See
+[customization and upgrades §6](./customization-and-upgrades.md#6-postgresql-17-dual-role-migration-procedure)
+for the migrate-time workflow and the RLS template for new tables.
+
+### 4.1 `compose.yaml` fail-closed variables
+
+`docker compose config` fails when a mandatory value is missing — there is deliberately no zero-byte
+or weak default:
+
+| Variable | Status | Notes |
+|---|---|---|
+| `APP_KEY` | **mandatory** (`:?`) | `cargo run -- key:generate --show` → `base64:...` (32 bytes) |
+| `DATABASE_URL` | **mandatory** (`:?`) | runtime DSN |
+| `POSTGRES_PASSWORD` | **mandatory** (`:?`) | compose's own Postgres |
+| `APP_ENV` [compose] | default `production` | |
+| `APP_DEBUG` [compose] | default `false` | never `true` in production |
+| `APP_URL` [.env.example] | default `http://127.0.0.1:18014` | must be a real HTTPS origin in production, see §5 |
+| `SESSION_DRIVER` [.env.example, compose] | default `database` | |
+| `CACHE_STORE` [.env.example, compose] | default `database` | |
+| `QUEUE_CONNECTION` [.env.example, compose] | default `database` | |
+| `LOG_CHANNEL` [compose] | hard-wired to `stderr` | container-friendly |
+| `POSTGRES_PORT` [compose] | default `55444` | published on `127.0.0.1` only |
+| `APP_PORT` [compose] | default `18014` | published on `127.0.0.1` only |
+| `MAILPIT_SMTP_PORT` / `MAILPIT_UI_PORT` [compose] | `1025` / `8025` | `--profile dev` only |
+
+Extra services are profiles, not defaults: `--profile dev` adds Mailpit, `--profile workers` adds
+`queue:work` and `schedule:work`. Reverb is deliberately absent and documented as a commented block
+in `compose.yaml` (§8).
+
+---
+
+## 5. Production guards
+
+### 5.1 `APP_URL`
+
+When `APP_ENV=production`, `TenancyServiceProvider` validates the configured `APP_URL` and refuses to
+boot on a loopback or unspecified host:
+
+```text
+APP_URL must be configured to a non-localhost URL when APP_ENV=production
+```
+
+Rejected authorities include `localhost` and any `*.localhost`/trailing-dot form, `127.0.0.1`,
+`127.1` (and any `127.*` with 2–4 numeric octets), `0.0.0.0`, `[::1]` (including the expanded
+`[0:0:0:0:0:0:0:1]` and `[0::1]`), `[::]`, and IPv4-mapped loopback/unspecified forms. Userinfo,
+whitespace, control characters, `?` and `#` are rejected at any `APP_ENV`. The URL must also start
+with `https://`, `http://`, or a single `/` path.
+
+Production containers therefore set a real origin and are probed with a matching `Host` header:
+
+```shell
+APP_URL=https://app.example.com
+curl --resolve app.example.com:8000:127.0.0.1 https://app.example.com:8000/up
+```
+
+### 5.2 `APP_BASE_PATH` and `INERTIA_SSR`
+
+- `APP_BASE_PATH` [crate] resolves views, translations and compiled assets. The template sets it from
+  the environment when present, otherwise from `CARGO_MANIFEST_DIR`. In the image it is left to the
+  compiled default, so `resources/views` and `public/` resolve from `/app`.
+- `INERTIA_SSR` [.env.example] is `false` by default; the release image ships no SSR bundle. Leave it
+  off unless you add a Node SSR sidecar and the `bootstrap/ssr` output to the image.
+
+---
+
+## 6. Health probes
+
+| Probe | Route | Behaviour |
+|---|---|---|
+| Liveness | `GET /up` | Answered by the kernel **before routing**. Never touches the database. Returns `200` while the process is alive. The `Dockerfile` `HEALTHCHECK` (`--interval=10s --timeout=3s --start-period=10s --retries=3`) curls it on `127.0.0.1:8000`. |
+| Readiness | `GET /ready` | `SELECT 1` against the pool. `200 {"status":"ready","database":"ok"}` or `503 {"status":"degraded","database":"unavailable"}`. |
+
+Map liveness to your orchestrator's restart policy and readiness to its load-balancer membership.
+Because `/ready` is the only probe that touches PostgreSQL, a brief database blip removes the pod
+from rotation instead of restarting a perfectly healthy process. Do **not** point an orchestrator's
+restart probe at `/ready`.
+
+---
+
+## 7. Mail drivers
+
+`MAIL_MAILER` [.env.example] selects the transactional auth-mail path. All transports are pure Rust
+(`lettre` + `rustls` + `aws-lc-rs`), so no OpenSSL is linked.
+
+| `MAIL_MAILER` | Needed variables | Notes |
+|---|---|---|
+| `log` (default) | `MAIL_FROM_ADDRESS` | Writes the message to the log; local development and Mailpit-free demos. |
+| `smtp` | `SMTP_HOST`, `SMTP_PORT`, `SMTP_TLS`, `SMTP_USERNAME`, `SMTP_PASSWORD`, `SMTP_EHLO_NAME` | `SMTP_TLS` ∈ `starttls` (default when unset), `implicit_tls`, `none`; any other value fails boot. Credentials are only sent when `SMTP_USERNAME` is set. Port `587` default. Delivered by `kit-mail-smtp`. |
+| `resend` | `RESEND_API_KEY` | Boot fails with `resend driver requires an API key` when the key is empty. |
+| `ses` | `AWS_REGION` (default `us-east-1`) | **Requires the `ses` Cargo feature.** Without it the framework substitutes an explicit "SES unavailable" transport, so boot succeeds and every send fails — see below. |
+
+Shared: `MAIL_FROM_ADDRESS` [.env.example], `MAIL_FROM_NAME` [.env.example]. `MAIL_FROM_NAME` is used
+as the SMTP sender name; when it is unset the SMTP `MAIL FROM` name falls back to `APP_NAME`.
+An unknown `MAIL_MAILER` value fails boot with
+`unsupported MAIL_MAILER '<x>' (expected log, smtp, resend, or ses)`.
+
+If you pick `ses`, add the feature to the dependency line — the generated template enables only
+`database-postgres` and `inertia`:
+
+```toml
+laravel-rust = { version = "=0.4.0", features = ["database-postgres", "inertia", "ses"] }
+```
+
+The SES transport authenticates through the AWS SDK credential chain (role, profile, or environment),
+so there is no `AWS_*` secret to place in `.env` beyond the region. Verify with a real message before
+go-live: the failure mode without the feature is a send-time error, not a boot-time one.
+
+The runtime transport is selected by `MAIL_MAILER`. `MAIL_DRIVER` in `src/config/kit.rs` is the
+compiled record of what the generator was asked for and is not consulted by the mailer, so keep the
+two in sync whenever you change transports — otherwise `src/config/kit.rs` documents a driver the
+deployment does not use.
+
+---
+
+## 8. Storage drivers
+
+`STORAGE_DRIVER` [.env.example, commented] ∈ `local`, `s3`, `gcs`, `custom`. `custom` must be supplied
+programmatically and fails closed if selected via the environment.
+
+The driver is built **only** when at least one of the twenty `STORAGE_*` driver keys is present —
+`STORAGE_DRIVER` plus three `STORAGE_LOCAL_*`, seven `STORAGE_S3_*` and nine `STORAGE_GCS_*`. Setting
+only `STORAGE_SIGNED_URL_TTL_SECS`/`STORAGE_MAX_UPLOAD_BYTES` leaves storage disabled and the
+application boots. Once a driver key is present, any malformed value fails boot instead of falling
+back to a default.
+
+| Variable | Default | Constraint |
+|---|---|---|
+| `STORAGE_DRIVER` | `local` | `local`, `s3`, `gcs`, `custom` |
+| `STORAGE_SIGNED_URL_TTL_SECS` | `900` | `1..=604800` |
+| `STORAGE_MAX_UPLOAD_BYTES` | `10485760` | `> 0` |
+| `STORAGE_ROUTE_PREFIX` | `/storage` | must start with `/`, no whitespace |
+| `STORAGE_LOCAL_ROOT` | `storage/app/private` | |
+| `STORAGE_LOCAL_SIGNING_SECRET` | none | **required** for `local`; **≥ 32 bytes** |
+| `STORAGE_LOCAL_BASE_URL` | `APP_URL`, then `http://localhost` | absolute prefix for signed links |
+| `STORAGE_S3_BUCKET` / `STORAGE_S3_REGION` | — / `us-east-1` | bucket required |
+| `STORAGE_S3_ACCESS_KEY_ID` / `STORAGE_S3_SECRET_ACCESS_KEY` | — | required |
+| `STORAGE_S3_PATH_STYLE` | `false` | `true` for MinIO/R2-style endpoints |
+| `STORAGE_S3_ENDPOINT` | AWS default | |
+| `STORAGE_S3_SESSION_TOKEN` | none | temporary credentials |
+| `STORAGE_GCS_BUCKET` | — | required |
+| `STORAGE_GCS_ENDPOINT` | `https://storage.googleapis.com` | |
+| `STORAGE_GCS_URL_STYLE` | `path_style` | `path_style`, `virtual_hosted_style`, `custom_endpoint` |
+| `STORAGE_GCS_SERVICE_ACCOUNT_JSON` | none | inline JSON **or** a file path; wins over the client-email pair |
+| `STORAGE_GCS_CLIENT_EMAIL` + `STORAGE_GCS_PRIVATE_KEY` (or `STORAGE_GCS_PRIVATE_KEY_PEM`) | none | `\n` escapes are expanded |
+| `STORAGE_GCS_BEARER_TOKEN` / `STORAGE_GCS_ACCESS_TOKEN` | none | either one → `Authorization: Bearer` |
+
+All `STORAGE_*` names above except `STORAGE_SIGNED_URL_TTL_SECS`/`STORAGE_MAX_UPLOAD_BYTES` are
+[.env.example] (most commented out) and [crate]-enforced.
+
+Keyless GCS: instead of a service-account key, `IamSignBlobSigner` signs V4 URLs through
+`https://iamcredentials.googleapis.com` (`:signBlob`) using the workload's own identity — the
+recommended mode on GKE/Cloud Run, where no private key ever exists on disk.
+
+Signed links: `POST /storage/objects/signed-download` and `POST /storage/objects/signed-upload` mint
+URLs on the authenticated surface (they require `storage.read` / `storage.write`). The public
+download/upload endpoints (`GET`/`PUT /storage/signed`) are mounted outside session auth and CSRF
+(§10) because the URL signature **is** the authorization.
+
+---
+
+## 9. Reverb WebSockets (optional)
+
+Reverb ships behind an optional Cargo feature and is **not** in the generated application. Enable it
+deliberately:
+
+```toml
+# Cargo.toml — add the feature to the existing dependency line
+laravel-rust = { version = "=0.4.0", features = ["database-postgres", "inertia", "reverb"] }
+```
+
+```shell
+cargo run -- reverb:start --host 0.0.0.0 --port 8080
+```
+
+`reverb:start` refuses to start without its credentials and exposes `--host`, `--port`, `--path` and
+`--debug` (default listen `0.0.0.0:8080`).
+
+| Variable | Source | Purpose |
+|---|---|---|
+| `BROADCAST_CONNECTION` [.env.example] | default `log` | set to `reverb` to broadcast |
+| `REVERB_APP_ID` [compose] | — | mandatory for `reverb:start` |
+| `REVERB_APP_KEY` [compose] | — | client-side key |
+| `REVERB_APP_SECRET` [compose] | — | server-side signing secret |
+
+`compose.yaml` documents the service shape: a `workers`-profile container with
+`command: ["reverb:start", "--host", "0.0.0.0", "--port", "8080"]`, `healthcheck: { disable: true }`
+(the Reverb listener has no `/up`) and the three `REVERB_*` variables.
+
+Channel authorization is a normal HTTP route, generated into `src/modules/registered.rs` when the
+`notifications` module is installed:
+
+```text
+POST /broadcasting/auth        # web group: session and the CSRF check apply
+private-account.{account_id}.notifications
+```
+
+The pattern `account.{account_id}.notifications` is authorized by
+`kit_notifications::authorize_notifications_channel`, which requires membership of the account and
+the `notifications.read` permission: member `200` with an auth signature, non-member `403`,
+unauthenticated `403`.
+
+If you run Reverb behind a proxy, forward WebSocket upgrades on `/app` and keep the HTTP auth
+endpoint on the same origin as `APP_URL`.
+
+---
+
+## 10. Billing webhooks, public routes, `/mcp`, and edge security
+
+### 10.1 Routes mounted outside CSRF
+
+`register_public_routes` is wired with `routing.routes(...)`, i.e. **before** the `web` group, so
+these handlers run without session, without `PreventRequestForgery` and without the Inertia
+middleware:
+
+| Route | Why it is public |
+|---|---|
+| `POST /webhooks/billing/stripe` | provider signature (`STRIPE_WEBHOOK_SECRET`) |
+| `POST /webhooks/billing/abacate-pay` | provider signature/HMAC |
+| `POST /webhooks/billing/polar` | provider signature (`POLAR_WEBHOOK_SECRET`) |
+| `POST /webhooks/billing/woovi` | RSA public keys and/or HMAC |
+| `GET`/`PUT /storage/signed` | URL signature (`storage/objects/*` stays authenticated) |
+| `GET /api/openapi.json` | public contract (`openapi: 3.1.0`) |
+| `POST /mcp` | bearer API key + origin allowlist |
+
+Each webhook handler verifies the raw bytes and its own signature; a body that reaches the handler
+without a valid signature is rejected before any state change. Because the routes bypass CSRF,
+**the edge must not strip or rewrite** `Stripe-Signature`, `x-openpix-signature`,
+`Authorization`, or `Content-Type`, and the proxy must pass the request body through byte-for-byte
+(no JSON re-encoding).
+
+### 10.2 Billing environment
+
+| Variable | Level | Meaning |
+|---|---|---|
+| `BILLING_ENVIRONMENT` | [.env.example] | `sandbox` or `live`; invalid values fail boot |
+| `BILLING_MERCHANT_COUNTRY` | [.env.example] | ISO-3166-1 alpha-2, uppercased |
+| `STRIPE_API_KEY`, `STRIPE_WEBHOOK_SECRET` | [.env.example] | |
+| `STRIPE_API_BASE_URL` | [crate] | optional override |
+| `ABACATEPAY_API_KEY`, `ABACATEPAY_WEBHOOK_SECRET`, `ABACATEPAY_WEBHOOK_PUBLIC_KEY` | [.env.example] | |
+| `ABACATEPAY_API_BASE_URL` | [crate] | optional override |
+| `POLAR_ACCESS_TOKEN`, `POLAR_WEBHOOK_SECRET` | [.env.example] | |
+| `POLAR_API_BASE_URL` | [.env.example] | optional override; defaults per environment |
+| `POLAR_WEBHOOK_TOLERANCE_SECS` | [.env.example] | default `300` |
+| `POLAR_ALLOW_LEGACY_UTF8_WEBHOOK_SECRET` | [.env.example] | `false`; opt-in for pre-2026-09-08 UTF-8 (non-base64) secrets |
+| `WOOVI_APP_ID`, `WOOVI_WEBHOOK_PUBLIC_KEYS_PEM`, `WOOVI_WEBHOOK_HMAC_SECRET`, `WOOVI_WEBHOOK_AUTH_HEADER` | [.env.example] | |
+| `WOOVI_API_BASE_URL` | [.env.example] | optional override |
+| `WOOVI_PUBLIC_KEY_REFRESH_COOLDOWN_SECS` | [.env.example] | default `30` |
+| `WOOVI_ENSURE_SAME_TAX_ID` | [.env.example] | `false`; `true` flips `pix_tax_id_policy` to Required |
+
+`WOOVI_WEBHOOK_PUBLIC_KEYS_PEM` is a `||`-delimited list of PEM blocks; each entry has its literal
+`\n` sequences expanded, so a one-line secret-store value works. When it is empty the module fetches
+and caches `GET /api/v1/webhook/public-keys` instead.
+
+**Fail-closed partial configuration.** The generated billing provider collects errors and fails boot
+with all of them joined. Setting a webhook secret without the provider's API credential is an error,
+not a warning:
+
+- `STRIPE_WEBHOOK_SECRET is set but STRIPE_API_KEY is missing`
+- `ABACATEPAY webhook configuration is set but ABACATEPAY_API_KEY is missing`
+- `POLAR_WEBHOOK_SECRET is set but POLAR_ACCESS_TOKEN is missing`
+- `Woovi webhook configuration is set but WOOVI_APP_ID is missing`
+- `invalid billing PII configuration: …`
+
+> [!WARNING]
+> **Polar.sh does not pay out sellers registered in Brazil.** For a Brazilian entity use AbacatePay
+> or Woovi. A Stripe/Polar-only deployment for a BR merchant will collect money it cannot withdraw.
+
+### 10.3 Webhook durability and scheduled reconciliation
+
+Provider delivery is best-effort. Pair the webhook endpoints with a periodic reconciliation sweep
+that re-reads pending entities through each provider's `reconcile_payment` /
+`reconcile_subscription` path:
+
+- **Woovi** retries for roughly **42.5 minutes** (8 attempts, `10 * 2^attempt` seconds) and sends
+  **no signed timestamp header**, so replay protection cannot rely on clock skew — dedupe by the
+  provider event id (`billing_webhook_events` has `UNIQUE (provider, environment, dedup_key)`).
+- **Polar** auto-disables a webhook endpoint after **10 consecutive failed deliveries**. A sweep is
+  the only thing that recovers state delivered while the endpoint was disabled.
+
+Run the sweep every 5–15 minutes from `schedule:work` and alert on: endpoints disabled upstream, rows
+stuck pending beyond the provider's retry window, and any `reconcile_*` call failing repeatedly with
+a `BillingError::Provider`.
+
+### 10.4 `/mcp` hardening
+
+Ordering is the security property. `register_mcp_routes` mounts
+`McpOriginMiddleware::from_container()` **outermost**, before `AuthenticateApiKey` and before any
+rate-limit accounting:
+
+1. **Origin check.** Zero `Origin` headers are allowed (server-to-server clients); a duplicate header,
+   non-ASCII value, or an origin outside the allowlist is rejected with `403` and a JSON-RPC error
+   `{"code":-32003,"message":"origin not allowed"}`. There is **no loopback bypass** — a request from
+   `http://localhost` is rejected unless it is listed.
+2. **Bearer authentication** (`AuthenticateApiKey`, realm `mcp`; no bearer → `401` with
+   `WWW-Authenticate: Bearer realm="mcp"`).
+3. **`PostgresRateLimiter`** — quota is consumed only by requests that passed steps 1–2, so a hostile
+   page cannot burn a caller's quota. Over-quota → `429` with `Retry-After`.
+4. **Bounded body** — `MCP_MAX_BODY_BYTES` caps the streamed read (`413` beyond it).
+
+| Variable | Default | Notes |
+|---|---|---|
+| `MCP_ALLOWED_ORIGINS` | empty | comma-separated exact origins (`https://app.example.com`); wildcards, paths, userinfo, backslashes and blank entries are rejected at boot. Empty means "reject every browser origin". |
+| `MCP_MAX_BODY_BYTES` | `1048576` | module default 1 MiB; must be `> 0` |
+
+### 10.5 Privacy variables
+
+| Variable | Default | Notes |
+|---|---|---|
+| `PRIVACY_EXPORT_URL_TTL_SECS` | `900` | `1..=604800` |
+| `PRIVACY_EXPORT_RETENTION_SECS` | `604800` | must be ≥ the URL TTL |
+| `PRIVACY_ALLOW_SELF_DELETION` | `true` | accepts only `true`/`false` |
+
+### 10.6 Content-Security-Policy
+
+`security_headers` sets the policy on every response:
+
+```text
+default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.bunny.net;
+img-src 'self' data: https:; font-src 'self' data: https://fonts.bunny.net; connect-src 'self';
+frame-ancestors 'self'; base-uri 'self'; form-action 'self'; object-src 'none'
+```
+
+Production is `script-src 'self'` with **no nonce and no `'unsafe-inline'`**. Only when
+`APP_DEBUG=true` does the middleware mint a per-request CSPRNG nonce and register it with
+`laravel::view::use_csp_nonce`, so Vite's dev client and React Fast Refresh inline scripts carry
+`nonce="…"` (and `style-src`/`connect-src` additionally allow `http://127.0.0.1:5174` and
+`ws://127.0.0.1:5174`, the Vite dev server). Deploying with `APP_DEBUG=true` therefore both loosens
+the policy and assumes a dev server that production does not run. Keep it `false`, and set HSTS (and
+the redirect from `:80`) at the edge — the application does not terminate TLS.
+
+### 10.7 OpenTelemetry
+
+Traces only, OTLP/HTTP protobuf. The SDK turns itself on when
+`OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` is set.
+
+| Variable | Level | Notes |
+|---|---|---|
+| `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` | [.env.example, commented] | full traces URL; unset keeps the SDK off |
+| `OTEL_EXPORTER_OTLP_TRACES_HEADERS` | [.env.example, commented] | per-key merge, percent-decoded — a literal `%` must be `%25` |
+| `OTEL_SERVICE_NAME` | [.env.example] | falls back to `OTEL_RESOURCE_ATTRIBUTES[service.name]`, then `APP_NAME` |
+
+`OTEL_EXPORTER_OTLP_ENDPOINT`, `OTEL_EXPORTER_OTLP_HEADERS`, `OTEL_SDK_DISABLED` and
+`OTEL_TRACES_EXPORTER` are also honoured by the framework. **Metrics and logs are not exported** by
+this pipeline — collect them separately (structured logs already go to `stderr` via `LOG_CHANNEL`),
+and note that the optional Reverb server is uninstrumented.
+
+---
+
+## 11. Key-rotation procedures
+
+Two independent keyrings exist. Both support a previous-key set so a rotation is a rolling operation
+rather than a flag day.
+
+### 11.1 Billing PII (`crates/kit-billing`)
+
+| Variable | Level | Purpose |
+|---|---|---|
+| `BILLING_PII_KEY` | [.env.example] | standard-base64 **32-byte** AES-256-GCM key for payer PII |
+| `BILLING_PII_HASH_KEY` | [.env.example] | standard-base64 **32-byte** HMAC-SHA256 key for the blind index |
+| `BILLING_PII_KEY_ID` | [crate] | key id, defaults to `k1` |
+| `BILLING_PII_PREVIOUS_KEYS` | [crate] | comma-separated `key_id:base64` entries, decrypt-only |
+
+Both key variables are set **or neither**. One alone fails boot with
+`invalid billing PII configuration` naming the missing half. Absent means PII encryption is off.
+
+Rotation order:
+
+1. Generate a new 32-byte AES key. Keep the existing HMAC key.
+2. Set `BILLING_PII_KEY` to the new value, `BILLING_PII_KEY_ID` to a new id (e.g. `k2`), and
+   `BILLING_PII_PREVIOUS_KEYS=k1:<old-base64>`.
+3. Deploy. New writes use `k2`; existing envelopes are still decryptable through the keyring.
+   There is no automatic re-wrap sweep in this crate: re-encrypt a row by rewriting it through
+   application code, and only then is the old key unused.
+4. After you confirm no stored envelope still carries `k1`, drop `k1` from
+   `BILLING_PII_PREVIOUS_KEYS`.
+
+> [!WARNING]
+> Rotating `BILLING_PII_HASH_KEY` changes every HMAC blind-index value. Lookups by hashed tax id
+> (deduplication and payer search) will miss existing rows and may insert duplicates. Rotate the
+> hash key only with a planned re-index/backfill, never as a routine step.
+
+### 11.2 OAuth connection tokens (`crates/kit-oauth`)
+
+| Variable | Level | Purpose |
+|---|---|---|
+| `OAUTH_ENCRYPTION_KEY` | [.env.example] | standard-base64 32-byte AES-256-GCM active key; **mandatory when `APP_ENV=production`** for apps with the `oauth` module |
+| `OAUTH_ENCRYPTION_KEY_ID` | [.env.example] | defaults to `k1` |
+| `OAUTH_ENCRYPTION_PREVIOUS_KEYS` | [.env.example] | comma-separated `key_id:base64` for pre-rotation envelopes |
+| `OAUTH_ALLOWED_REDIRECT_ORIGINS` | [.env.example] | comma-separated origins allowed as redirect targets |
+
+All three keyring variables empty = OAuth connections disabled. Setting the key id or previous keys
+**without** the active key fails boot; there is no unencrypted fallback.
+
+Rotation order:
+
+1. Generate a new 32-byte key; set `OAUTH_ENCRYPTION_KEY` to it and bump `OAUTH_ENCRYPTION_KEY_ID`
+   (e.g. `k2`), moving the old key into `OAUTH_ENCRYPTION_PREVIOUS_KEYS=k1:<old-base64>`.
+2. Deploy and verify the process boots (a partial keyring fails at boot, not at first use).
+3. Re-encrypt stored connections with the framework API, per account or per connection:
+   ```rust
+   // OAuthConnectionService is registered by `OAuthServiceProvider`.
+   let service = laravel::resolve::<OAuthConnectionService>().await?;
+   // whole account
+   let report = service.rotate_account_keys(account_id).await?;
+   // or one connection
+   let report = service.rotate_connection_key(account_id, connection_id).await?;
+   tracing::info!(
+       scanned = report.connections_scanned,
+       connections = report.connections_rotated,
+       tokens = report.tokens_rotated,
+       "oauth keyring rotation"
+   );
+   ```
+   Each call rewrites every stale envelope (access, refresh, id token) in one transaction per
+   account with `FOR UPDATE`, and emits the audit event `oauth.keyring.rotated`. It is idempotent:
+   envelopes already on the active key return `Ok(None)` and are not rewritten.
+4. Only after `connections_rotated == 0` for the whole tenant set, remove `k1` from
+   `OAUTH_ENCRYPTION_PREVIOUS_KEYS` and redeploy.
+
+Never trust the recorded `key_id` when auditing: a partially-failed rotation can leave a row holding
+envelopes under two different keys, which is exactly why the rotation API checks each column's own
+header.
+
+---
+
+## 12. Production launch checklist
+
+**Secrets and keys**
+
+- [ ] `APP_KEY` generated with `key:generate --show` and stored in the secret manager (never in git).
+- [ ] `DATABASE_URL`, `DATABASE_ADMIN_URL`, SMTP/Resend/SES, billing and storage credentials come
+      from the secret manager, not from a committed `.env` (`.env*` is git- and docker-ignored).
+- [ ] `BILLING_PII_KEY` + `BILLING_PII_HASH_KEY` set together, or both absent.
+- [ ] `OAUTH_ENCRYPTION_KEY` set (32-byte base64) if the `oauth` module is compiled in.
+- [ ] `MCP_ALLOWED_ORIGINS` lists exactly the browser origins that may call `/mcp`.
+
+**Database**
+
+- [ ] PostgreSQL 17 with `migrator_admin` (`BYPASSRLS`, owner) and `app_user`
+      (`NOBYPASSRLS NOINHERIT`, DML only, no `_migrations` access).
+- [ ] Migrations applied as `migrate --database admin --force`; `migrate:status` clean.
+- [ ] Every tenant table has `ENABLE` + `FORCE ROW LEVEL SECURITY` and the fail-closed policy.
+- [ ] Restore-from-backup drill completed once; PITR window documented (RLS does not protect a
+      backup you cannot restore).
+
+**Configuration**
+
+- [ ] `APP_ENV=production`, `APP_DEBUG=false`.
+- [ ] `APP_URL` is a real HTTPS origin (boot refuses loopback/unspecified hosts).
+- [ ] `LOG_CHANNEL=stderr`, `SESSION_DRIVER`/`CACHE_STORE`/`QUEUE_CONNECTION` point at
+      persistent stores.
+- [ ] `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` set if you collect traces (remember: traces only).
+
+**Processes**
+
+- [ ] Web tier scaled, `queue:work` running, exactly one `schedule:work`.
+- [ ] Liveness `/up`, readiness `/ready`, both wired to the right orchestrator action.
+- [ ] Graceful shutdown verified: `docker stop -t 10` exits `0`.
+
+**Edge**
+
+- [ ] TLS terminated in front of the app; HTTP redirects to HTTPS; HSTS enabled.
+- [ ] CSP left at the production default (`script-src 'self'`), no nonce leakage from a debug deploy.
+- [ ] Webhook paths reachable from each provider's egress, body passed through byte-for-byte, and
+      signature headers not stripped.
+- [ ] Replay protection relies on provider event ids, not timestamps (Woovi sends none).
+- [ ] Reconciliation cron scheduled and alerting on disabled endpoints / stuck pending events.
+
+**Mail and storage**
+
+- [ ] `MAIL_MAILER` matches the compiled `MAIL_DRIVER`; a test message delivered from production.
+- [ ] `STORAGE_DRIVER` explicit; signed-URL TTL and upload cap chosen; GCS in keyless
+      `IamSignBlobSigner` mode where the platform allows it.
+
+**Operations**
+
+- [ ] Log and trace collection verified end to end; alerting on `5xx` rate, `ready` failures, queue
+      depth and webhook lag.
+- [ ] Key-rotation drill rehearsed for both keyrings (billing PII and OAuth) in staging.
+- [ ] Rollback artifact retained: previous image tag plus pre-migration database snapshot.
