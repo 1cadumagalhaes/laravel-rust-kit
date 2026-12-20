@@ -3443,12 +3443,16 @@ pub fn upgrade(app_dir: &Path, opts: &UpgradeOptions) -> Result<UpgradePlan, Kit
                             reason: "modified".to_owned(),
                         });
                         conflict_backups.insert(rel.clone(), (disk_bytes.clone(), actual_sha));
-                        files_to_update.push(rel.clone());
-                        managed_updates.push(FileUpdate {
-                            rel: rel.clone(),
-                            old: disk_bytes,
-                            new: new_bytes.clone(),
-                        });
+                        if disk_bytes == *new_bytes {
+                            files_unchanged.push(rel.clone());
+                        } else {
+                            files_to_update.push(rel.clone());
+                            managed_updates.push(FileUpdate {
+                                rel: rel.clone(),
+                                old: disk_bytes,
+                                new: new_bytes.clone(),
+                            });
+                        }
                     }
                     None => {
                         if disk_bytes == *new_bytes {
@@ -3535,7 +3539,7 @@ pub fn upgrade(app_dir: &Path, opts: &UpgradeOptions) -> Result<UpgradePlan, Kit
 
     let mut backup_creates: Vec<FileCreate> = Vec::new();
     let mut backups: Vec<BackupEntry> = Vec::new();
-    if !conflicts.is_empty() && opts.overwrite_conflicts {
+    if !conflict_backups.is_empty() && opts.overwrite_conflicts {
         let backup_root = choose_backup_root(app_dir, &manifest.kit_version)?;
         for (rel, (disk_bytes, actual_sha)) in &conflict_backups {
             let backup_rel = format!("{backup_root}/{rel}");
@@ -3553,9 +3557,10 @@ pub fn upgrade(app_dir: &Path, opts: &UpgradeOptions) -> Result<UpgradePlan, Kit
     }
     backups.sort_by(|a, b| a.original.cmp(&b.original));
 
+    backup_creates.sort_by(|a, b| a.rel.cmp(&b.rel));
+    managed_creates.sort_by(|a, b| a.rel.cmp(&b.rel));
     let mut creates = backup_creates;
     creates.extend(managed_creates);
-    creates.sort_by(|a, b| a.rel.cmp(&b.rel));
     let mut updates = managed_updates;
     updates.sort_by(|a, b| a.rel.cmp(&b.rel));
 
@@ -3637,6 +3642,7 @@ pub enum DoctorStatus {
     Ok,
     Warn,
     Error,
+    Skipped,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -3667,7 +3673,7 @@ pub struct DoctorReport {
 fn doctor_skipped(id: &str, reason: &str) -> DoctorCheck {
     DoctorCheck {
         id: id.to_owned(),
-        status: DoctorStatus::Ok,
+        status: DoctorStatus::Skipped,
         message: format!("skipped: {reason}"),
         details: None,
     }
@@ -3848,7 +3854,15 @@ pub fn doctor(app_dir: &Path) -> DoctorReport {
                                 }));
                             }
                         }
-                        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+                        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+                            if !manifest.managed_files.contains_key(rel_path) {
+                                issues.push(json!({
+                                    "path": rel_path,
+                                    "issue": "missing",
+                                    "actual": "missing"
+                                }));
+                            }
+                        }
                         Err(err) => {
                             issues.push(json!({
                                 "path": rel_path,

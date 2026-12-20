@@ -429,6 +429,7 @@ fn render_doctor_check_line(check: &DoctorCheck) -> String {
         DoctorStatus::Ok => "ok",
         DoctorStatus::Warn => "warn",
         DoctorStatus::Error => "error",
+        DoctorStatus::Skipped => "skipped",
     };
     format!("  [{label}] {}: {}\n", check.id, check.message)
 }
