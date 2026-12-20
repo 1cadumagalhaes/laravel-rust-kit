@@ -1,6 +1,6 @@
 # SaaS Starter — Implementation roadmap
 
-Date: 2026-12-20 | Status: Phase 1 (v0.1) completed on main
+Date: 2026-12-20 | Status: Phase 2 (v0.2) completed on main
 
 See PRODUCT.md and ARCHITECTURE.md. These are dependency-ordered continuous delivery waves (`v0.1` → `v0.2` → `v1.0`) toward a full reusable starter kit, not release dates. Stabilize serial core contracts first so independent modules, billing adapters and frontends can be built in parallel without rework, rather than stopping at a minimal `v0.1`. Sequencing may change based on upstream support and implementation evidence.
 
@@ -33,16 +33,16 @@ Exit: completed and merged to `main` (`docs/phase-1/01-core-contracts.md` throug
 
 ## Phase 2 — SaaS capabilities (v0.2 wave — parallelizable modules)
 
-- [ ] Remaining 2 payment providers (**Polar.sh** and **Woovi**, bringing Stripe, Polar.sh, AbacatePay and Woovi to individually selectable status, with provider-specific payer/tax metadata, webhook verification/deduplication/reconciliation and multi-provider coexistence).
-- [ ] External OAuth account connection infrastructure with key-rotation-safe token encryption and connection adapters (no generic business API clients).
-- [ ] Separate native Inertia Platform Administration area and admin-restricted audit events (`spatie-laravel-activitylog` where audited).
-- [ ] In-app notification center, preferences, real-time Reverb delivery and external channel extension point; no required external delivery adapter.
-- [ ] Storage options: local, S3 compatible and custom GCS driver; validate private access, signed links and deletion.
-- [ ] Privacy foundation with module export/deletion hooks and feasible consent handling.
-- [ ] Release gates and A/B experimentation on native flags: consistent assignment, exposure tracking and product-defined outcomes.
-- [ ] Optional public API and MCP exposure with scoped authentication and rate limits (rechecking upstream PRs vs `laravel-sanctum` / `laravel-mcp`).
+- [x] Remaining 2 payment providers (**Polar.sh** and **Woovi**, bringing Stripe, Polar.sh, AbacatePay and Woovi to individually selectable status, with provider-specific payer/tax metadata, webhook verification/deduplication/reconciliation and multi-provider coexistence).
+- [x] External OAuth account connection infrastructure with key-rotation-safe token encryption and connection adapters (no generic business API clients).
+- [x] Separate native Inertia Platform Administration area and admin-restricted audit events (append-only UUIDv7 `kit_audit_events` after `spatie-laravel-activitylog 0.2.6` audit).
+- [x] In-app notification center, preferences, real-time Reverb delivery and external channel extension point; no required external delivery adapter.
+- [x] Storage options: local, S3 compatible and custom GCS driver; validate private access, signed links and deletion.
+- [x] Privacy foundation with module export/deletion hooks and feasible consent handling.
+- [x] Release gates and A/B experimentation on native flags: consistent assignment, exposure tracking and product-defined outcomes.
+- [x] Optional public API and MCP exposure with scoped authentication and rate limits (in-house `kit-api` / `kit-mcp` after rechecking upstream `laravel-sanctum` / `laravel-mcp`).
 
-Exit: a full-featured generated SaaS with independently selectable billing providers and parallel modules; access gates, isolation and provider integrations pass integration tests.
+Exit: completed and merged to `main` (`docs/phase-2/01-billing-providers.md` through `docs/phase-2/06-integration.md` — 808/808 workspace tests on PG 17 across 19 crates, 0 clippy warnings, 0 unused/forbidden deps, 11 CLI modules + 4 billing providers, 937/937 en/pt-BR i18n, hardened Docker 209.78 MiB).
 
 ## Phase 3 — Additional frontends and matrix verification (v1.0 wave)
 
@@ -67,8 +67,6 @@ Exit: starter has documented, reproducible creation, installation, testing and d
 | Question | When |
 |---|---|
 | Initial billing models and pricing catalog scope | Phase 1–2, before expanding beyond base plans/one-time/recurring |
-| Exact privacy and retention operations | Phase 2, feasibility and product requirements |
-| Upstream API/OpenAPI, MCP and Wayfinder status | Recheck upstream before corresponding module implementation |
 | Template distribution and long-term package versioning details | Phase 4 and real project usage |
 
 Deferred: generic AI SDK, outgoing webhook system, generic metering and quotas, enterprise SSO, tenant-facing role editor, product-specific onboarding and future Laravel Go implementation. These are not outstanding launch blockers.
