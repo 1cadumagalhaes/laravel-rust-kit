@@ -35,6 +35,7 @@ import {
 import type { SelectOption } from '@/components/ui';
 import AppLayout from '@/layouts/AppLayout';
 import { useI18n } from '@/hooks/useI18n';
+import { useShell } from '@/hooks/useShell';
 import { csrfHeaders, extractErrorMessage } from '@/lib/webauthn';
 import type {
   BillingEnvironment,
@@ -117,31 +118,13 @@ const CAPABILITY_FLAGS: CapabilityFlag[] = [
   },
 ];
 
-const PROVIDER_LABELS: Record<BillingProviderId, string> = {
-  stripe: 'Stripe',
-  polar: 'Polar.sh',
-  abacate_pay: 'AbacatePay',
-  woovi: 'Woovi',
+const PAYMENT_METHOD_KEYS: Record<PaymentMethodKindDto, string> = {
+  card: 'billing.common.card',
+  pix_automatico: 'billing.common.pixAutomatico',
+  pix_manual: 'billing.common.pixManual',
+  boleto: 'billing.common.boleto',
+  other: 'billing.common.other',
 };
-
-const PAYMENT_METHOD_LABELS: Record<PaymentMethodKindDto, string> = {
-  card: 'Card',
-  pix_automatico: 'Pix Automático',
-  pix_manual: 'Pix',
-  boleto: 'Boleto',
-  other: 'Other',
-};
-
-const TAX_ID_POLICY_LABELS: Record<TaxIdPolicy, string> = {
-  required: 'Tax ID required',
-  optional: 'Tax ID optional',
-  prohibited: 'Tax ID not accepted',
-};
-
-const TAX_ID_TYPE_OPTIONS: SelectOption[] = [
-  { value: 'cpf', label: 'CPF (individual)' },
-  { value: 'cnpj', label: 'CNPJ (company)' },
-];
 
 const ACTIVE_SUBSCRIPTION_STATUSES = new Set<string>([
   'active',
@@ -150,10 +133,6 @@ const ACTIVE_SUBSCRIPTION_STATUSES = new Set<string>([
   'awaiting_mandate',
   'paused',
 ]);
-
-function providerLabel(id: BillingProviderId): string {
-  return PROVIDER_LABELS[id] ?? id;
-}
 
 function supportedMethods(capabilities: ProviderCapabilities): PaymentMethodKindDto[] {
   const methods: PaymentMethodKindDto[] = [];
@@ -227,6 +206,26 @@ const EMPTY_CHECKOUT_FORM: CheckoutFormState = {
 
 export function BillingPlans(props: BillingOverviewPageProps) {
   const { t, formatMoney } = useI18n();
+  const { activeFlags, activeExperiments } = useShell();
+
+  function providerLabel(id: BillingProviderId): string {
+    const key = `billing.provider.${id}`;
+    const label = t(key);
+    return label === key ? id : label;
+  }
+
+  function paymentMethodLabel(kind: PaymentMethodKindDto): string {
+    return t(PAYMENT_METHOD_KEYS[kind]);
+  }
+
+  function taxIdPolicyLabel(policy: TaxIdPolicy): string {
+    return t(`billing.taxIdPolicy.${policy}`);
+  }
+
+  const taxIdTypeOptions: SelectOption[] = [
+    { value: 'cpf', label: t('billing.taxIdType.cpf') },
+    { value: 'cnpj', label: t('billing.taxIdType.cnpj') },
+  ];
 
   const currentSubscription: SubscriptionDto | null =
     props.subscriptions.find((sub) => ACTIVE_SUBSCRIPTION_STATUSES.has(sub.status)) ??
@@ -278,15 +277,24 @@ export function BillingPlans(props: BillingOverviewPageProps) {
 
   const paymentMethodOptions: SelectOption[] = selectedMethods.map((method) => ({
     value: method,
-    label: PAYMENT_METHOD_LABELS[method],
+    label: paymentMethodLabel(method),
   }));
 
   const canCheckout = selectedProvider !== null && paymentMethodOptions.length > 0;
 
+  const pixAutoEnabled = activeFlags['billing.pix_auto'] === true;
+
+  const pricingVariant: string | null = activeExperiments['pricing_cta_copy'] ?? null;
+
+  /**
+   * Price used for display. Falls back to any active price when no provider is
+   * selected, so the plans grid still renders readable pricing on a deployment
+   * without billing adapters.
+   */
   function priceFor(plan: PlanDto): PlanPriceDto | null {
     const provider = selectedProvider;
     if (!provider) {
-      return null;
+      return plan.prices.find((price) => price.active) ?? plan.prices[0] ?? null;
     }
     return (
       plan.prices.find(
@@ -314,6 +322,52 @@ export function BillingPlans(props: BillingOverviewPageProps) {
     return currentSubscription !== null && currentSubscription.planKey === plan.planKey;
   }
 
+  /** Pro plan (or the first paid plan) that carries the A/B tested CTA copy. */
+  const experimentPlanKey: string | null = (() => {
+    const paid = activePlans.filter((plan) => !plan.isFree);
+    const pro = paid.find((plan) => plan.planKey.toLowerCase().includes('pro'));
+    return (pro ?? paid[0])?.planKey ?? null;
+  })();
+
+  const checkoutEnabled = props.providers.length > 0;
+
+  function ctaLabel(plan: PlanDto): string {
+    if (isCurrentPlan(plan)) {
+      return t('billing.common.currentPlan');
+    }
+    if (pricingVariant !== null && plan.planKey === experimentPlanKey) {
+      if (pricingVariant === 'control') {
+        return t('billing.plans.ctaControl');
+      }
+      if (pricingVariant === 'variant_a') {
+        return t('billing.plans.ctaVariantA');
+      }
+    }
+    return t('billing.plans.choosePlan');
+  }
+
+  function checkoutButtonLabel(plan: PlanDto): string {
+    if (isCurrentPlan(plan)) {
+      return t('billing.common.currentPlan');
+    }
+    if (!checkoutEnabled) {
+      return t('billing.plans.checkoutDisabledNoProvider');
+    }
+    return ctaLabel(plan);
+  }
+
+  function trackCheckoutStarted(): void {
+    if (pricingVariant === null) {
+      return;
+    }
+    void fetch('/experiments/pricing_cta_copy/outcome', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: csrfHeaders(),
+      body: JSON.stringify({ outcomeKey: 'checkout_started' }),
+    }).catch(() => undefined);
+  }
+
   function updateForm(patch: Partial<CheckoutFormState>): void {
     setCheckoutForm((previous) => ({ ...previous, ...patch }));
   }
@@ -336,6 +390,10 @@ export function BillingPlans(props: BillingOverviewPageProps) {
     const price = priceFor(plan);
     if (!provider || !price) {
       return;
+    }
+    /** Only the experiment plan may be attributed to `pricing_cta_copy`. */
+    if (plan.planKey === experimentPlanKey) {
+      trackCheckoutStarted();
     }
     const baseUrl = typeof window !== 'undefined' ? window.location.origin : '';
     setSelectedPlan(plan);
@@ -451,190 +509,205 @@ export function BillingPlans(props: BillingOverviewPageProps) {
           <Alert variant="warning" role="status">
             <CircleAlert className="mt-0.5 size-5 shrink-0 text-warning" aria-hidden="true" />
             <AlertDescription className="text-foreground/90">
-              No billing provider is configured for this application.
+              {t('billing.plans.noProviderNotice')}
             </AlertDescription>
           </Alert>
-        ) : (
-          <>
-            <Card>
-              <CardHeader>
-                <CardTitle as="h2">Provider</CardTitle>
-                <CardDescription>
-                  Prices, payment methods and payer fields below follow the selected provider's
-                  declared capabilities. Merchant country: {props.merchantCountry}.
-                </CardDescription>
-              </CardHeader>
+        ) : null}
 
-              <CardContent className="grid gap-6">
-                <div className="grid gap-2 sm:max-w-sm">
-                  <Label htmlFor="billing-provider">Billing provider</Label>
-                  <Select
-                    id="billing-provider"
-                    value={selectedProviderValue}
-                    onValueChange={setSelectedProviderValue}
-                    name="provider"
-                    options={providerOptions}
-                    placeholder="Select a provider"
-                  />
-                </div>
+        {props.providers.length > 0 ? (
+          <Card>
+            <CardHeader>
+              <CardTitle as="h2">{t('billing.common.provider')}</CardTitle>
+              <CardDescription>
+                {t('billing.plans.providerDescription', { country: props.merchantCountry })}
+              </CardDescription>
+            </CardHeader>
 
-                {selectedProvider && capabilities ? (
-                  <div className="grid gap-3">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <Badge variant="secondary">
+            <CardContent className="grid gap-6">
+              <div className="grid gap-2 sm:max-w-sm">
+                <Label htmlFor="billing-provider">{t('billing.plans.selectProviderLabel')}</Label>
+                <Select
+                  id="billing-provider"
+                  value={selectedProviderValue}
+                  onValueChange={setSelectedProviderValue}
+                  name="provider"
+                  options={providerOptions}
+                  placeholder={t('billing.plans.selectProviderPlaceholder')}
+                />
+              </div>
+
+              {selectedProvider && capabilities ? (
+                <div className="grid gap-3">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Badge variant="secondary">
+                      <Building2 className="size-3.5 shrink-0" aria-hidden="true" />
+                      {selectedProvider.environment}
+                    </Badge>
+                    {capabilities.isMerchantOfRecord ? (
+                      <Badge variant="info">
                         <Building2 className="size-3.5 shrink-0" aria-hidden="true" />
-                        {selectedProvider.environment}
+                        {t('billing.provider.merchantOfRecord')}
                       </Badge>
-                      {capabilities.isMerchantOfRecord ? (
-                        <Badge variant="info">
-                          <Building2 className="size-3.5 shrink-0" aria-hidden="true" />
-                          {t('billing.provider.merchantOfRecord')}
+                    ) : null}
+                    <Badge variant="outline">
+                      <ShieldCheck className="size-3.5 shrink-0" aria-hidden="true" />
+                      {taxIdPolicyLabel(taxIdPolicy)}
+                    </Badge>
+                    <Badge variant={selectedMethods.length > 0 ? 'info' : 'destructive'}>
+                      <CreditCard className="size-3.5 shrink-0" aria-hidden="true" />
+                      {t('billing.plans.paymentMethodsCount', {
+                        count: selectedMethods.length,
+                      })}
+                    </Badge>
+                  </div>
+
+                  {selectedProvider.provider === 'polar' && capabilities.isMerchantOfRecord ? (
+                    <Alert variant="info" role="note">
+                      <Building2 className="mt-0.5 size-4 shrink-0 text-info" aria-hidden="true" />
+                      <AlertDescription>
+                        {t('billing.provider.polarBrazilNote')}
+                      </AlertDescription>
+                    </Alert>
+                  ) : null}
+
+                  <ul className="flex flex-wrap gap-2">
+                    {CAPABILITY_FLAGS.map((entry) => {
+                      const supported = capabilities[entry.flag];
+                      const FlagIcon = entry.icon;
+                      return (
+                        <li key={entry.flag}>
+                          <Badge variant={supported ? 'success' : 'outline'}>
+                            {supported ? (
+                              <CheckCircle2 className="size-3.5 shrink-0" aria-hidden="true" />
+                            ) : (
+                              <MinusCircle className="size-3.5 shrink-0" aria-hidden="true" />
+                            )}
+                            <FlagIcon className="size-3.5 shrink-0" aria-hidden="true" />
+                            <span>
+                              {supported ? '' : `${t('billing.capability.noPrefix')} `}
+                              {t(entry.labelKey)}
+                            </span>
+                          </Badge>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                </div>
+              ) : null}
+            </CardContent>
+          </Card>
+        ) : null}
+
+        <section className="grid gap-4" aria-labelledby="billing-plans-heading">
+          <div className="flex flex-wrap items-center gap-2">
+            <h2 id="billing-plans-heading" className="text-lg font-semibold tracking-tight">
+              {t('nav.plans')}
+            </h2>
+            {pixAutoEnabled ? (
+              <Badge variant="info">{t('billing.plans.pixAutoBadge')}</Badge>
+            ) : null}
+            {pricingVariant !== null ? (
+              <Badge variant="secondary">
+                {t('billing.plans.experimentBadge', { variant: pricingVariant })}
+              </Badge>
+            ) : null}
+          </div>
+
+          {activePlans.length === 0 ? (
+            <p className="text-sm text-muted-foreground">{t('common.empty')}</p>
+          ) : (
+            <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
+              {planCards.map((card) => (
+                <Card key={card.plan.id}>
+                  <CardHeader>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <CardTitle as="h3">{card.plan.name}</CardTitle>
+                      {isCurrentPlan(card.plan) ? (
+                        <Badge variant="success">
+                          <CheckCircle2 className="size-3.5 shrink-0" aria-hidden="true" />
+                          {t('billing.common.currentPlan')}
                         </Badge>
                       ) : null}
-                      <Badge variant="outline">
-                        <ShieldCheck className="size-3.5 shrink-0" aria-hidden="true" />
-                        {TAX_ID_POLICY_LABELS[taxIdPolicy]}
-                      </Badge>
-                      <Badge variant={selectedMethods.length > 0 ? 'info' : 'destructive'}>
-                        <CreditCard className="size-3.5 shrink-0" aria-hidden="true" />
-                        <span className="tabular-nums">{selectedMethods.length}</span>
-                        payment methods
-                      </Badge>
+                    </div>
+                    <CardDescription>{card.plan.description ?? ''}</CardDescription>
+                  </CardHeader>
+
+                  <CardContent className="grid gap-4">
+                    <div className="grid gap-1">
+                      {card.price ? (
+                        <p className="flex flex-wrap items-baseline gap-2">
+                          <span className="text-2xl font-semibold tabular-nums">
+                            {formatMoney(card.price.amount)}
+                          </span>
+                          <span className="text-sm text-muted-foreground">
+                            {intervalLabel(card.price.interval)}
+                          </span>
+                        </p>
+                      ) : card.plan.isFree ? (
+                        <p className="text-2xl font-semibold tabular-nums">
+                          {t('billing.common.free')}
+                        </p>
+                      ) : (
+                        <p className="text-sm text-muted-foreground">
+                          {t('billing.plans.notAvailableFromProvider')}
+                        </p>
+                      )}
                     </div>
 
-                    {selectedProvider.provider === 'polar' && capabilities.isMerchantOfRecord ? (
-                      <Alert variant="info" role="note">
-                        <Building2 className="mt-0.5 size-4 shrink-0 text-info" aria-hidden="true" />
-                        <AlertDescription>
-                          {t('billing.provider.polarBrazilNote')}
-                        </AlertDescription>
-                      </Alert>
-                    ) : null}
-
-                    <ul className="flex flex-wrap gap-2">
-                      {CAPABILITY_FLAGS.map((entry) => {
-                        const supported = capabilities[entry.flag];
-                        const FlagIcon = entry.icon;
-                        return (
-                          <li key={entry.flag}>
-                            <Badge variant={supported ? 'success' : 'outline'}>
-                              {supported ? (
-                                <CheckCircle2
-                                  className="size-3.5 shrink-0"
-                                  aria-hidden="true"
-                                />
-                              ) : (
-                                <MinusCircle className="size-3.5 shrink-0" aria-hidden="true" />
-                              )}
-                              <FlagIcon className="size-3.5 shrink-0" aria-hidden="true" />
-                              <span>
-                                {supported ? '' : `${t('billing.capability.noPrefix')} `}
-                                {t(entry.labelKey)}
-                              </span>
-                            </Badge>
+                    {card.plan.features.length > 0 ? (
+                      <ul className="grid gap-2">
+                        {card.plan.features.map((feature) => (
+                          <li key={feature} className="flex items-start gap-2 text-sm">
+                            <CheckCircle2
+                              className="mt-0.5 size-4 shrink-0 text-success"
+                              aria-hidden="true"
+                            />
+                            <span>{feature}</span>
                           </li>
-                        );
-                      })}
-                    </ul>
-                  </div>
-                ) : null}
-              </CardContent>
-            </Card>
+                        ))}
+                      </ul>
+                    ) : null}
+                  </CardContent>
 
-            <section className="grid gap-4" aria-labelledby="billing-plans-heading">
-              <h2 id="billing-plans-heading" className="text-lg font-semibold tracking-tight">
-                {t('nav.plans')}
-              </h2>
-
-              {activePlans.length === 0 ? (
-                <p className="text-sm text-muted-foreground">{t('common.empty')}</p>
-              ) : (
-                <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
-                  {planCards.map((card) => (
-                    <Card key={card.plan.id}>
-                      <CardHeader>
-                        <div className="flex flex-wrap items-center gap-2">
-                          <CardTitle as="h3">{card.plan.name}</CardTitle>
-                          {isCurrentPlan(card.plan) ? (
-                            <Badge variant="success">
-                              <CheckCircle2
-                                className="size-3.5 shrink-0"
-                                aria-hidden="true"
-                              />
-                              Current plan
-                            </Badge>
-                          ) : null}
-                        </div>
-                        <CardDescription>{card.plan.description ?? ''}</CardDescription>
-                      </CardHeader>
-
-                      <CardContent className="grid gap-4">
-                        <div className="grid gap-1">
-                          {card.price ? (
-                            <p className="flex flex-wrap items-baseline gap-2">
-                              <span className="text-2xl font-semibold tabular-nums">
-                                {formatMoney(card.price.amount)}
-                              </span>
-                              <span className="text-sm text-muted-foreground">
-                                {intervalLabel(card.price.interval)}
-                              </span>
-                            </p>
-                          ) : card.plan.isFree ? (
-                            <p className="text-2xl font-semibold tabular-nums">Free</p>
-                          ) : (
-                            <p className="text-sm text-muted-foreground">
-                              Not available from this provider.
-                            </p>
-                          )}
-                        </div>
-
-                        {card.plan.features.length > 0 ? (
-                          <ul className="grid gap-2">
-                            {card.plan.features.map((feature) => (
-                              <li key={feature} className="flex items-start gap-2 text-sm">
-                                <CheckCircle2
-                                  className="mt-0.5 size-4 shrink-0 text-success"
-                                  aria-hidden="true"
-                                />
-                                <span>{feature}</span>
-                              </li>
-                            ))}
-                          </ul>
-                        ) : null}
-                      </CardContent>
-
-                      <CardFooter>
-                        {card.price && !card.plan.isFree ? (
-                          <Button
-                            disabled={!canCheckout || isCurrentPlan(card.plan)}
-                            onClick={() => openCheckout(card.plan)}
-                          >
-                            {isCurrentPlan(card.plan) ? 'Current plan' : 'Choose plan'}
-                            <span className="sr-only">{card.plan.name}</span>
-                          </Button>
-                        ) : card.plan.isFree ? (
-                          <Button variant="outline" disabled>
-                            Included
-                          </Button>
-                        ) : (
-                          <Button variant="outline" disabled>
-                            Unavailable
-                          </Button>
-                        )}
-                      </CardFooter>
-                    </Card>
-                  ))}
-                </div>
-              )}
-            </section>
-          </>
-        )}
+                  <CardFooter className="flex-col items-stretch gap-2">
+                    {card.price && !card.plan.isFree ? (
+                      <Button
+                        disabled={!canCheckout || isCurrentPlan(card.plan)}
+                        onClick={() => openCheckout(card.plan)}
+                      >
+                        {checkoutButtonLabel(card.plan)}
+                        <span className="sr-only">{card.plan.name}</span>
+                      </Button>
+                    ) : card.plan.isFree ? (
+                      <Button variant="outline" disabled>
+                        {t('billing.common.included')}
+                      </Button>
+                    ) : (
+                      <Button variant="outline" disabled>
+                        {t('billing.common.unavailable')}
+                      </Button>
+                    )}
+                    {!card.plan.isFree && !canCheckout ? (
+                      <p className="text-xs text-muted-foreground">
+                        {t('billing.plans.noProviderCheckoutHint')}
+                      </p>
+                    ) : null}
+                  </CardFooter>
+                </Card>
+              ))}
+            </div>
+          )}
+        </section>
 
         <Dialog
           open={checkoutOpen}
           onOpenChange={setCheckoutOpen}
-          title={selectedPlan ? `Checkout: ${selectedPlan.name}` : 'Checkout'}
-          description="Confirm the payment method and payer details for this plan."
+          title={
+            selectedPlan
+              ? t('billing.plans.checkoutTitle', { plan: selectedPlan.name })
+              : t('billing.plans.checkoutTitleDefault')
+          }
+          description={t('billing.plans.checkoutDescription')}
         >
           <form
             className="grid gap-4"
@@ -664,7 +737,9 @@ export function BillingPlans(props: BillingOverviewPageProps) {
             ) : null}
 
             <div className="grid gap-2">
-              <Label htmlFor="checkout-payment-method">Payment method</Label>
+              <Label htmlFor="checkout-payment-method">
+                {t('billing.plans.paymentMethodLabel')}
+              </Label>
               <Select
                 id="checkout-payment-method"
                 value={checkoutForm.paymentMethod}
@@ -673,7 +748,7 @@ export function BillingPlans(props: BillingOverviewPageProps) {
                 }
                 name="payment_method"
                 options={paymentMethodOptions}
-                placeholder="Select a payment method"
+                placeholder={t('billing.plans.paymentMethodPlaceholder')}
                 disabled={checkoutProcessing || paymentMethodOptions.length === 0}
               />
             </div>
@@ -695,7 +770,7 @@ export function BillingPlans(props: BillingOverviewPageProps) {
             </div>
 
             <div className="grid gap-2">
-              <Label htmlFor="checkout-name">{`${t('auth.name')} (optional)`}</Label>
+              <Label htmlFor="checkout-name">{t('billing.plans.nameOptional')}</Label>
               <Input
                 id="checkout-name"
                 value={checkoutForm.payer.name ?? ''}
@@ -708,30 +783,30 @@ export function BillingPlans(props: BillingOverviewPageProps) {
             {collectsPayerTaxFields ? (
               <fieldset className="grid gap-4 rounded-lg border border-border p-4">
                 <legend className="px-1 text-sm font-medium">
-                  Payer tax details
+                  {t('billing.plans.taxDetailsLegend')}
                   {requiresPayerTaxFields ? <span className="text-destructive">*</span> : null}
                 </legend>
                 <p id="checkout-tax-hint" className="text-sm text-muted-foreground">
                   {requiresPayerTaxFields
-                    ? 'This provider requires a tax identifier and phone number for the selected payment method.'
-                    : 'This provider accepts optional tax details. Leave them blank to skip.'}
+                    ? t('billing.plans.taxDetailsRequiredHint')
+                    : t('billing.plans.taxDetailsOptionalHint')}
                 </p>
 
                 <div className="grid gap-4 sm:grid-cols-2">
                   <div className="grid gap-2">
-                    <Label htmlFor="checkout-tax-id-type">Tax identifier type</Label>
+                    <Label htmlFor="checkout-tax-id-type">{t('billing.plans.taxIdTypeLabel')}</Label>
                     <Select
                       id="checkout-tax-id-type"
                       value={checkoutForm.payer.taxIdType ?? 'cpf'}
                       onValueChange={setTaxIdType}
                       name="tax_id_type"
-                      options={TAX_ID_TYPE_OPTIONS}
+                      options={taxIdTypeOptions}
                       disabled={checkoutProcessing}
                     />
                   </div>
 
                   <div className="grid gap-2">
-                    <Label htmlFor="checkout-tax-id">Tax identifier</Label>
+                    <Label htmlFor="checkout-tax-id">{t('billing.plans.taxIdLabel')}</Label>
                     <Input
                       id="checkout-tax-id"
                       value={checkoutForm.payer.taxId ?? ''}
@@ -746,7 +821,7 @@ export function BillingPlans(props: BillingOverviewPageProps) {
                   </div>
 
                   <div className="grid gap-2">
-                    <Label htmlFor="checkout-phone">Phone</Label>
+                    <Label htmlFor="checkout-phone">{t('billing.plans.phoneLabel')}</Label>
                     <Input
                       id="checkout-phone"
                       value={checkoutForm.payer.phone ?? ''}
@@ -760,7 +835,7 @@ export function BillingPlans(props: BillingOverviewPageProps) {
                   </div>
 
                   <div className="grid gap-2">
-                    <Label htmlFor="checkout-country">Country</Label>
+                    <Label htmlFor="checkout-country">{t('billing.plans.countryLabel')}</Label>
                     <Input
                       id="checkout-country"
                       value={checkoutForm.payer.country ?? ''}
@@ -792,7 +867,7 @@ export function BillingPlans(props: BillingOverviewPageProps) {
                   checkoutProcessing || !canCheckout || checkoutForm.paymentMethod === ''
                 }
               >
-                Continue to payment
+                {t('billing.plans.continueToPayment')}
               </Button>
             </div>
           </form>

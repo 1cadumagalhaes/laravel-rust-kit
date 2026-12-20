@@ -1,7 +1,9 @@
 import { useRef, useState } from 'react';
-import { Head, useForm } from '@inertiajs/react';
+import { Head, Link, router, useForm } from '@inertiajs/react';
 import {
+  CircleAlert,
   CircleCheck,
+  ExternalLink,
   Eye,
   Flag,
   FlaskConical,
@@ -34,6 +36,7 @@ import {
 import AppLayout from '@/layouts/AppLayout';
 import { useI18n } from '@/hooks/useI18n';
 import { useShell } from '@/hooks/useShell';
+import { csrfHeaders } from '@/lib/webauthn';
 import type { AdminFlagsPageProps } from '@/types/admin';
 import type {
   CreateExperimentInput,
@@ -83,6 +86,60 @@ function isExperimentResults(value: unknown): value is ExperimentResultsDto {
   );
 }
 
+function recordOf(value: unknown): Record<string, unknown> | null {
+  return typeof value === 'object' && value !== null ? (value as Record<string, unknown>) : null;
+}
+
+function stringOrNull(value: unknown): string | null {
+  if (typeof value === 'string' && value !== '') {
+    return value;
+  }
+  if (typeof value === 'number' && Number.isFinite(value)) {
+    return String(value);
+  }
+  return null;
+}
+
+function numberOrNull(value: unknown): number | null {
+  if (typeof value === 'number' && Number.isFinite(value)) {
+    return value;
+  }
+  if (typeof value === 'string' && value.trim() !== '' && Number.isFinite(Number(value))) {
+    return Number(value);
+  }
+  return null;
+}
+
+function parseSimulatorResult(payload: unknown): SimulatorResult | null {
+  const root = recordOf(payload);
+  if (!root) {
+    return null;
+  }
+  const body = recordOf(root.result) ?? recordOf(root.data) ?? root;
+  const enabledRaw = body.enabled ?? body.isEnabled ?? body.is_enabled;
+  return {
+    enabled: typeof enabledRaw === 'boolean' ? enabledRaw : null,
+    reason: stringOrNull(body.reason),
+    bucket: stringOrNull(body.bucket ?? body.bucketValue ?? body.bucket_value),
+    rolloutPercentage: numberOrNull(body.rolloutPercentage ?? body.rollout_percentage),
+    matchedRuleScope: stringOrNull(body.matchedRuleScope ?? body.matched_rule_scope),
+  };
+}
+
+interface SimulatorScreen {
+  flagKey: string;
+  href: string;
+  labelKey: string;
+}
+
+interface SimulatorResult {
+  enabled: boolean | null;
+  reason: string | null;
+  bucket: string | null;
+  rolloutPercentage: number | null;
+  matchedRuleScope: string | null;
+}
+
 export default function Flags(props: AdminFlagsPageProps) {
   const { t, formatDate, formatNumber } = useI18n();
   const { hasPermission } = useShell();
@@ -90,6 +147,7 @@ export default function Flags(props: AdminFlagsPageProps) {
   const canManage = hasPermission('admin.flags.manage');
   const [activeTab, setActiveTab] = useState<string>('flags');
   const [notice, setNotice] = useState('');
+  const [noticeVariant, setNoticeVariant] = useState<'success' | 'destructive'>('success');
 
   const tabs: TabItem[] = [
     { value: 'flags', label: t('admin.flags.tabs.flags') },
@@ -131,8 +189,9 @@ export default function Flags(props: AdminFlagsPageProps) {
   const [flagDeleteError, setFlagDeleteError] = useState('');
   const flagDeleteForm = useForm({});
 
-  function showNotice(message: string): void {
+  function showNotice(message: string, variant: 'success' | 'destructive' = 'success'): void {
     setNotice(message);
+    setNoticeVariant(variant);
   }
 
   function openCreateFlag(): void {
@@ -684,6 +743,102 @@ export default function Flags(props: AdminFlagsPageProps) {
       : formatNumber(value, { maximumFractionDigits: 2 });
   }
 
+  // -------------------------------------------------------------------------
+  // Inline toggle
+  // -------------------------------------------------------------------------
+
+  const [togglingFlagKey, setTogglingFlagKey] = useState<string | null>(null);
+
+  function toggleFlag(flag: FeatureFlagDto, nextEnabled: boolean): void {
+    if (!canManage || togglingFlagKey !== null) {
+      return;
+    }
+    setTogglingFlagKey(flag.flagKey);
+    const payload: UpdateFlagInput = {
+      name: flag.name,
+      description: flag.description,
+      enabled: nextEnabled,
+      rolloutPercentage: flag.rolloutPercentage,
+      salt: flag.salt,
+    };
+    router.put(`/admin/flags/${encodeURIComponent(flag.flagKey)}`, payload, {
+      preserveScroll: true,
+      onSuccess: () => {
+        showNotice(t('admin.flags.toggleSuccess'));
+      },
+      onError: () => {
+        showNotice(t('admin.flags.toggleError'), 'destructive');
+      },
+      onFinish: () => {
+        setTogglingFlagKey(null);
+      },
+    });
+  }
+
+  // -------------------------------------------------------------------------
+  // Live simulator
+  // -------------------------------------------------------------------------
+
+  const SIMULATOR_FALLBACK_KEYS = ['dashboard.new_metrics', 'billing.pix_auto'];
+
+  const simulatorScreens: SimulatorScreen[] = [
+    {
+      flagKey: 'dashboard.new_metrics',
+      href: '/dashboard',
+      labelKey: 'admin.flags.simulator.screenDashboard',
+    },
+    {
+      flagKey: 'billing.pix_auto',
+      href: '/billing/plans',
+      labelKey: 'admin.flags.simulator.screenPixAuto',
+    },
+    {
+      flagKey: 'pricing_cta_copy',
+      href: '/billing/plans',
+      labelKey: 'admin.flags.simulator.screenPricingCta',
+    },
+  ];
+
+  const simulatorOptions: SelectOption[] = (() => {
+    const keys = [...props.flags.map((flag) => flag.flagKey), ...SIMULATOR_FALLBACK_KEYS];
+    return [...new Set(keys)].map((key) => ({ value: key, label: key }));
+  })();
+
+  const [selectedSimulatorKey, setSelectedSimulatorKey] = useState<string>('');
+  const [simulatorLoading, setSimulatorLoading] = useState(false);
+  const [simulatorError, setSimulatorError] = useState('');
+  const [simulatorResult, setSimulatorResult] = useState<SimulatorResult | null>(null);
+
+  async function evaluateSimulatorFlag(): Promise<void> {
+    const flagKey = selectedSimulatorKey;
+    if (flagKey === '' || simulatorLoading) {
+      return;
+    }
+    setSimulatorLoading(true);
+    setSimulatorError('');
+    try {
+      const response = await fetch('/admin/flags/evaluate', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: csrfHeaders(),
+        body: JSON.stringify({ flagKey }),
+      });
+      const payload: unknown = await response.json().catch(() => null);
+      const parsed = response.ok ? parseSimulatorResult(payload) : null;
+      if (!parsed) {
+        setSimulatorResult(null);
+        setSimulatorError(t('admin.flags.simulator.evaluateError'));
+        return;
+      }
+      setSimulatorResult(parsed);
+    } catch {
+      setSimulatorResult(null);
+      setSimulatorError(t('admin.flags.simulator.evaluateError'));
+    } finally {
+      setSimulatorLoading(false);
+    }
+  }
+
   const flagsPanel = (
     <Card>
       <CardHeader>
@@ -709,11 +864,17 @@ export default function Flags(props: AdminFlagsPageProps) {
           <Table caption={t('admin.flags.captionFlags')}>
             <thead>
               <tr>
-                <th scope="col">{t('admin.flags.key')}</th>
+                <th scope="col" className="whitespace-nowrap">
+                  {t('admin.flags.key')}
+                </th>
                 <th scope="col">{t('admin.flags.name')}</th>
-                <th scope="col">{t('admin.flags.enabled')}</th>
+                <th scope="col" className="whitespace-nowrap">
+                  {t('admin.flags.enabled')}
+                </th>
                 <th scope="col">
-                  <span className="block text-end">{t('admin.flags.rollout')}</span>
+                  <span className="block whitespace-nowrap text-end">
+                    {t('admin.flags.rollout')}
+                  </span>
                 </th>
                 <th scope="col">
                   <span className="block text-end">{t('admin.flags.rulesCount')}</span>
@@ -727,23 +888,31 @@ export default function Flags(props: AdminFlagsPageProps) {
             <tbody>
               {props.flags.map((flag) => (
                 <tr key={flag.id}>
-                  <td>
-                    <code className="break-all font-mono text-xs">{flag.flagKey}</code>
+                  <td className="whitespace-nowrap">
+                    <code className="whitespace-nowrap font-mono text-xs">{flag.flagKey}</code>
                   </td>
                   <td>
                     <div className="grid gap-0.5">
                       <span className="font-medium">{flag.name}</span>
                       {flag.description ? (
-                        <span className="text-xs text-muted-foreground">
+                        <span className="line-clamp-1 max-w-xs text-xs text-muted-foreground">
                           {flag.description}
                         </span>
                       ) : null}
                     </div>
                   </td>
-                  <td>
-                    <Badge variant={flag.enabled ? 'success' : 'outline'}>
-                      {flag.enabled ? t('admin.flags.enabled') : t('admin.flags.disabled')}
-                    </Badge>
+                  <td className="whitespace-nowrap">
+                    <div className="flex flex-nowrap items-center gap-2">
+                      <Switch
+                        checked={flag.enabled}
+                        onCheckedChange={(value) => toggleFlag(flag, Boolean(value))}
+                        disabled={!canManage || togglingFlagKey === flag.flagKey}
+                        ariaLabel={t('admin.flags.toggleAria', { key: flag.flagKey })}
+                      />
+                      <Badge variant={flag.enabled ? 'success' : 'outline'}>
+                        {flag.enabled ? t('admin.flags.enabled') : t('admin.flags.disabled')}
+                      </Badge>
+                    </div>
                   </td>
                   <td className="text-end tabular-nums">
                     {formatNumber(flag.rolloutPercentage)}%
@@ -753,7 +922,7 @@ export default function Flags(props: AdminFlagsPageProps) {
                     {formatDate(flag.updatedAt) || t('admin.dash')}
                   </td>
                   <td>
-                    <div className="flex flex-wrap items-center justify-end gap-1">
+                    <div className="flex flex-nowrap items-center justify-end gap-1.5 whitespace-nowrap">
                       <Button variant="outline" size="sm" onClick={() => openRules(flag)}>
                         {t('admin.actions.rules')}
                         <span className="sr-only">{flag.flagKey}</span>
@@ -808,9 +977,13 @@ export default function Flags(props: AdminFlagsPageProps) {
           <Table caption={t('admin.flags.captionExperiments')}>
             <thead>
               <tr>
-                <th scope="col">{t('admin.flags.key')}</th>
+                <th scope="col" className="whitespace-nowrap">
+                  {t('admin.flags.key')}
+                </th>
                 <th scope="col">{t('admin.flags.name')}</th>
-                <th scope="col">{t('admin.flags.status')}</th>
+                <th scope="col" className="whitespace-nowrap">
+                  {t('admin.flags.status')}
+                </th>
                 <th scope="col">
                   <span className="block text-end">{t('admin.flags.traffic')}</span>
                 </th>
@@ -824,8 +997,8 @@ export default function Flags(props: AdminFlagsPageProps) {
             <tbody>
               {props.experiments.map((experiment) => (
                 <tr key={experiment.id}>
-                  <td>
-                    <code className="break-all font-mono text-xs">
+                  <td className="whitespace-nowrap">
+                    <code className="whitespace-nowrap font-mono text-xs">
                       {experiment.experimentKey}
                     </code>
                   </td>
@@ -833,7 +1006,7 @@ export default function Flags(props: AdminFlagsPageProps) {
                     <div className="grid gap-0.5">
                       <span className="font-medium">{experiment.name}</span>
                       {experiment.description ? (
-                        <span className="text-xs text-muted-foreground">
+                        <span className="line-clamp-1 max-w-xs text-xs text-muted-foreground">
                           {experiment.description}
                         </span>
                       ) : null}
@@ -856,7 +1029,7 @@ export default function Flags(props: AdminFlagsPageProps) {
                     {formatDate(experiment.updatedAt) || t('admin.dash')}
                   </td>
                   <td>
-                    <div className="flex flex-wrap items-center justify-end gap-1">
+                    <div className="flex flex-nowrap items-center justify-end gap-1.5 whitespace-nowrap">
                       <Button
                         variant="outline"
                         size="sm"
@@ -930,8 +1103,18 @@ export default function Flags(props: AdminFlagsPageProps) {
         ) : null}
 
         {notice ? (
-          <Alert variant="success" role="status">
-            <CircleCheck className="mt-0.5 size-5 shrink-0 text-success" aria-hidden="true" />
+          <Alert
+            variant={noticeVariant}
+            role={noticeVariant === 'destructive' ? 'alert' : 'status'}
+          >
+            {noticeVariant === 'destructive' ? (
+              <CircleAlert
+                className="mt-0.5 size-5 shrink-0 text-destructive"
+                aria-hidden="true"
+              />
+            ) : (
+              <CircleCheck className="mt-0.5 size-5 shrink-0 text-success" aria-hidden="true" />
+            )}
             <AlertDescription className="flex-1 text-foreground/90">{notice}</AlertDescription>
             <Button
               variant="ghost"
@@ -943,6 +1126,153 @@ export default function Flags(props: AdminFlagsPageProps) {
             </Button>
           </Alert>
         ) : null}
+
+        {/* Live demo and simulator */}
+        <Card>
+          <CardHeader>
+            <CardTitle as="h2" className="flex items-center gap-2">
+              <FlaskConical className="size-4 text-muted-foreground" aria-hidden="true" />
+              {t('admin.flags.simulator.title')}
+            </CardTitle>
+            <CardDescription>{t('admin.flags.simulator.description')}</CardDescription>
+          </CardHeader>
+
+          <CardContent className="grid gap-4">
+            <section className="grid gap-2" aria-labelledby="flag-live-screens-heading">
+              <h3
+                id="flag-live-screens-heading"
+                className="text-xs font-semibold uppercase tracking-wide text-muted-foreground"
+              >
+                {t('admin.flags.simulator.liveScreensHeading')}
+              </h3>
+              <ul className="grid gap-2 md:grid-cols-3">
+                {simulatorScreens.map((screen) => (
+                  <li
+                    key={`${screen.flagKey}:${screen.href}`}
+                    className="grid gap-1 rounded-lg border border-border p-3"
+                  >
+                    <code className="whitespace-nowrap font-mono text-xs text-foreground">
+                      {screen.flagKey}
+                    </code>
+                    <p className="text-sm text-muted-foreground">{t(screen.labelKey)}</p>
+                    <Link
+                      href={screen.href}
+                      className="inline-flex min-h-10 items-center gap-1 rounded-sm text-sm font-medium text-primary underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
+                    >
+                      <ExternalLink className="size-3.5 shrink-0" aria-hidden="true" />
+                      {t('admin.flags.simulator.openScreen')}
+                      <span className="sr-only">{t(screen.labelKey)}</span>
+                    </Link>
+                  </li>
+                ))}
+              </ul>
+            </section>
+
+            <section className="grid gap-3 rounded-lg border border-border p-4">
+              <div className="grid gap-2 sm:max-w-sm">
+                <Label htmlFor="flag-simulator-key">{t('admin.flags.simulator.flagLabel')}</Label>
+                <Select
+                  id="flag-simulator-key"
+                  value={selectedSimulatorKey}
+                  onValueChange={setSelectedSimulatorKey}
+                  options={simulatorOptions}
+                  placeholder={t('admin.flags.simulator.flagPlaceholder')}
+                  disabled={simulatorLoading}
+                />
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <Button
+                  disabled={simulatorLoading || selectedSimulatorKey === ''}
+                  onClick={() => {
+                    void evaluateSimulatorFlag();
+                  }}
+                >
+                  {simulatorLoading ? (
+                    <LoaderCircle
+                      className="size-4 shrink-0 animate-spin"
+                      aria-hidden="true"
+                    />
+                  ) : null}
+                  {simulatorLoading
+                    ? t('admin.flags.simulator.evaluating')
+                    : t('admin.flags.simulator.evaluateAction')}
+                </Button>
+                {props.flags.length === 0 ? (
+                  <p className="text-sm text-muted-foreground">
+                    {t('admin.flags.simulator.noFlags')}
+                  </p>
+                ) : null}
+              </div>
+
+              <div role="status" aria-live="polite" className="grid gap-2 text-sm">
+                {simulatorError ? (
+                  <p className="font-medium text-destructive">{simulatorError}</p>
+                ) : !simulatorResult ? (
+                  <p className="text-muted-foreground">
+                    {t('admin.flags.simulator.resultNone')}
+                  </p>
+                ) : (
+                  <>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <Badge
+                        variant={
+                          simulatorResult.enabled === null
+                            ? 'outline'
+                            : simulatorResult.enabled
+                              ? 'success'
+                              : 'outline'
+                        }
+                      >
+                        {simulatorResult.enabled === null
+                          ? t('admin.dash')
+                          : simulatorResult.enabled
+                            ? t('admin.flags.simulator.resultEnabled')
+                            : t('admin.flags.simulator.resultDisabled')}
+                      </Badge>
+                    </div>
+                    <dl className="grid gap-1 sm:grid-cols-2">
+                      <div className="flex items-baseline justify-between gap-2">
+                        <dt className="text-muted-foreground">
+                          {t('admin.flags.simulator.resultReason')}
+                        </dt>
+                        <dd className="font-medium tabular-nums">
+                          {simulatorResult.reason ?? t('admin.dash')}
+                        </dd>
+                      </div>
+                      <div className="flex items-baseline justify-between gap-2">
+                        <dt className="text-muted-foreground">
+                          {t('admin.flags.simulator.resultBucket')}
+                        </dt>
+                        <dd className="font-medium tabular-nums">
+                          {simulatorResult.bucket ?? t('admin.dash')}
+                        </dd>
+                      </div>
+                      <div className="flex items-baseline justify-between gap-2">
+                        <dt className="text-muted-foreground">
+                          {t('admin.flags.simulator.resultRollout')}
+                        </dt>
+                        <dd className="font-medium tabular-nums">
+                          {simulatorResult.rolloutPercentage === null
+                            ? t('admin.dash')
+                            : `${formatNumber(simulatorResult.rolloutPercentage)}%`}
+                        </dd>
+                      </div>
+                      <div className="flex items-baseline justify-between gap-2">
+                        <dt className="text-muted-foreground">
+                          {t('admin.flags.simulator.resultScope')}
+                        </dt>
+                        <dd className="font-medium tabular-nums">
+                          {simulatorResult.matchedRuleScope ?? t('admin.dash')}
+                        </dd>
+                      </div>
+                    </dl>
+                  </>
+                )}
+              </div>
+            </section>
+          </CardContent>
+        </Card>
 
         <Tabs
           value={activeTab}

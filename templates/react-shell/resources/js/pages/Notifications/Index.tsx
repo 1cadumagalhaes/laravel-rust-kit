@@ -1,11 +1,14 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Head, Link, router } from '@inertiajs/react';
 import {
   Bell,
   Check,
   CheckCheck,
   ChevronRight,
+  Clock,
   ExternalLink,
+  Loader2,
+  Send,
   SlidersHorizontal,
 } from 'lucide-react';
 import {
@@ -25,7 +28,12 @@ import {
 import type { SelectOption, TabItem } from '@/components/ui';
 import AppLayout from '@/layouts/AppLayout';
 import { useI18n } from '@/hooks/useI18n';
-import { useShell } from '@/hooks/useShell';
+import {
+  emitNotificationUpdated,
+  scheduleTestNotification,
+  triggerTestNotification,
+  useShell,
+} from '@/hooks/useShell';
 import type { NotificationsIndexPageProps } from '@/types/notifications';
 
 const ALL_CATEGORIES = '__all__';
@@ -91,7 +99,31 @@ function isExternalUrl(url: string): boolean {
 
 export function NotificationsIndex(props: NotificationsIndexPageProps) {
   const { t, formatDate } = useI18n();
-  const { page } = useShell();
+  const { page, canSimulateNotifications } = useShell();
+
+  const [simCategory, setSimCategory] = useState('system');
+  const [simKind, setSimKind] = useState('info');
+  const [simSending, setSimSending] = useState(false);
+  const [simScheduled, setSimScheduled] = useState(false);
+  const [simFeedback, setSimFeedback] = useState<{
+    type: 'success' | 'error';
+    message: string;
+  } | null>(null);
+  const simScheduledTimer = useRef<number | null>(null);
+
+  const simCategoryOptions: SelectOption[] = [
+    { value: 'system', label: t('notifications.simulator.category.system') },
+    { value: 'billing', label: t('notifications.simulator.category.billing') },
+    { value: 'security', label: t('notifications.simulator.category.security') },
+    { value: 'team', label: t('notifications.simulator.category.team') },
+  ];
+
+  const simKindOptions: SelectOption[] = [
+    { value: 'info', label: t('notifications.simulator.kind.info') },
+    { value: 'success', label: t('notifications.simulator.kind.success') },
+    { value: 'warning', label: t('notifications.simulator.kind.warning') },
+    { value: 'billing', label: t('notifications.simulator.kind.billing') },
+  ];
 
   const [initial] = useState<InitialQuery>(readInitialQuery);
   const [activeTab, setActiveTab] = useState(initial.tab);
@@ -180,6 +212,61 @@ export function NotificationsIndex(props: NotificationsIndexPageProps) {
     });
   }
 
+  function clearScheduledHint(): void {
+    if (simScheduledTimer.current !== null && typeof window !== 'undefined') {
+      window.clearTimeout(simScheduledTimer.current);
+    }
+
+    simScheduledTimer.current = null;
+    setSimScheduled(false);
+  }
+
+  function scheduleHintClear(): void {
+    if (typeof window === 'undefined') {
+      return;
+    }
+
+    if (simScheduledTimer.current !== null) {
+      window.clearTimeout(simScheduledTimer.current);
+    }
+
+    simScheduledTimer.current = window.setTimeout(() => {
+      simScheduledTimer.current = null;
+      setSimScheduled(false);
+    }, 3500);
+  }
+
+  /**
+   * The scheduled toast is still created by the module-level timer; only the UI
+   * hint needs to expire, otherwise it would stay on screen forever.
+   */
+  useEffect(() => clearScheduledHint, []);
+
+  async function sendTestNow(): Promise<void> {
+    if (simSending) {
+      return;
+    }
+    setSimSending(true);
+    setSimFeedback(null);
+    clearScheduledHint();
+    try {
+      await triggerTestNotification({ category: simCategory, kind: simKind });
+      setSimFeedback({ type: 'success', message: t('notifications.simulator.sentSuccess') });
+      applyFilters();
+    } catch {
+      setSimFeedback({ type: 'error', message: t('notifications.simulator.sendError') });
+    } finally {
+      setSimSending(false);
+    }
+  }
+
+  function sendTestDelayed(): void {
+    setSimFeedback(null);
+    scheduleTestNotification({ category: simCategory, kind: simKind }, 3000);
+    setSimScheduled(true);
+    scheduleHintClear();
+  }
+
   function markAsRead(id: string): void {
     if (!props.canManage) {
       return;
@@ -192,6 +279,7 @@ export function NotificationsIndex(props: NotificationsIndexPageProps) {
       {
         preserveScroll: true,
         onSuccess: () => {
+          emitNotificationUpdated();
           applyFilters();
         },
         onError: () => {
@@ -215,6 +303,7 @@ export function NotificationsIndex(props: NotificationsIndexPageProps) {
     router.post('/notifications/read-all', payload, {
       preserveScroll: true,
       onSuccess: () => {
+        emitNotificationUpdated();
         applyFilters();
       },
       onError: () => {
@@ -272,6 +361,82 @@ export function NotificationsIndex(props: NotificationsIndexPageProps) {
           </Alert>
         ) : null}
 
+        {canSimulateNotifications ? (
+          <Card className="border-primary/30 bg-primary/5">
+            <CardHeader>
+              <CardTitle as="h2">{t('notifications.simulator.title')}</CardTitle>
+              <CardDescription>{t('notifications.simulator.description')}</CardDescription>
+            </CardHeader>
+            <CardContent className="grid gap-4">
+              <div className="grid gap-3 sm:grid-cols-2 lg:max-w-lg">
+                <div className="grid gap-1.5">
+                  <Label htmlFor="sim-category">
+                    {t('notifications.simulator.categoryLabel')}
+                  </Label>
+                  <Select
+                    id="sim-category"
+                    value={simCategory}
+                    onValueChange={setSimCategory}
+                    options={simCategoryOptions}
+                  />
+                </div>
+                <div className="grid gap-1.5">
+                  <Label htmlFor="sim-kind">{t('notifications.simulator.kindLabel')}</Label>
+                  <Select
+                    id="sim-kind"
+                    value={simKind}
+                    onValueChange={setSimKind}
+                    options={simKindOptions}
+                  />
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <Button
+                  type="button"
+                  disabled={simSending}
+                  onClick={() => {
+                    void sendTestNow();
+                  }}
+                >
+                  {simSending ? (
+                    <Loader2 className="size-4 shrink-0 animate-spin" aria-hidden="true" />
+                  ) : (
+                    <Send className="size-4 shrink-0" aria-hidden="true" />
+                  )}
+                  {simSending
+                    ? t('notifications.simulator.sending')
+                    : t('notifications.simulator.sendNow')}
+                </Button>
+                <Button type="button" variant="outline" onClick={sendTestDelayed}>
+                  <Clock className="size-4 shrink-0" aria-hidden="true" />
+                  {t('notifications.simulator.sendDelayed')}
+                </Button>
+              </div>
+
+              {simScheduled ? (
+                <p
+                  role="status"
+                  aria-live="polite"
+                  className="text-xs font-medium text-foreground"
+                >
+                  {t('notifications.simulator.scheduledHint')}
+                </p>
+              ) : null}
+
+              {simFeedback ? (
+                <Alert
+                  variant={simFeedback.type === 'success' ? 'success' : 'destructive'}
+                  role="status"
+                  aria-live="polite"
+                >
+                  <AlertDescription>{simFeedback.message}</AlertDescription>
+                </Alert>
+              ) : null}
+            </CardContent>
+          </Card>
+        ) : null}
+
         <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
           <Tabs value={activeTab} onValueChange={onTabChange} tabs={filterTabs} />
 
@@ -315,20 +480,28 @@ export function NotificationsIndex(props: NotificationsIndexPageProps) {
                     <li
                       key={item.id}
                       className={[
-                        'flex flex-col gap-3 rounded-lg border p-4 sm:flex-row sm:items-start sm:justify-between',
+                        'flex flex-col gap-3 rounded-lg border p-4 transition-colors sm:flex-row sm:items-start sm:justify-between',
                         item.readAt === null
-                          ? 'border-primary/40 bg-primary/5'
-                          : 'border-border bg-card',
+                          ? 'border-l-4 border-l-primary border-border bg-primary/5'
+                          : 'border-border bg-card/60',
                       ].join(' ')}
                     >
                       <div className="grid min-w-0 gap-1.5">
                         <div className="flex flex-wrap items-center gap-2">
                           {item.readAt === null ? (
-                            <span className="size-2 shrink-0 rounded-full bg-primary">
+                            <span className="size-2 shrink-0 rounded-full bg-primary motion-safe:animate-pulse">
                               <span className="sr-only">{t('notifications.status.unread')}</span>
                             </span>
                           ) : null}
-                          <h3 className="text-sm font-semibold text-foreground">{item.title}</h3>
+                          <h3
+                            className={
+                              item.readAt === null
+                                ? 'text-sm font-semibold text-foreground'
+                                : 'text-sm font-medium text-muted-foreground'
+                            }
+                          >
+                            {item.title}
+                          </h3>
                           <Badge variant="outline">
                             {categoryLabelByKey[item.category] ?? item.category}
                           </Badge>
