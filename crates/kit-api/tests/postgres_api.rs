@@ -51,6 +51,7 @@ use laravel::http::{Json, Middleware, Next, Request, Response, StatusCode};
 use laravel::testing::{MakesConsoleRequests, MakesHttpRequests};
 use serde_json::{Value, json};
 use tempfile::TempDir;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::sync::{Mutex as AsyncMutex, OnceCell};
 use uuid::Uuid;
 
@@ -334,6 +335,64 @@ fn probe_app(service: ApiKeyService, session_account: AccountId, session_user: U
         .create()
 }
 
+struct RawHttpResponse {
+    status: u16,
+    body: String,
+}
+
+async fn raw_http(app: &Application, request: Vec<u8>) -> RawHttpResponse {
+    app.boot().await.expect("boot application");
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("bind raw http listener");
+    let address = listener.local_addr().expect("raw listener address");
+    let router = app.clone().into_router();
+    let server = tokio::spawn(async move {
+        let _ = laravel::axum::serve(listener, router).await;
+    });
+    let mut stream = tokio::net::TcpStream::connect(address)
+        .await
+        .expect("connect raw listener");
+    let _ = stream.write_all(&request).await;
+    let mut response = Vec::new();
+    let _ = tokio::time::timeout(
+        std::time::Duration::from_secs(10),
+        stream.read_to_end(&mut response),
+    )
+    .await;
+    server.abort();
+    let text = String::from_utf8_lossy(&response);
+    let (head, body) = text.split_once("\r\n\r\n").unwrap_or((&text, ""));
+    let status = head
+        .lines()
+        .next()
+        .and_then(|line| line.split_whitespace().nth(1))
+        .and_then(|code| code.parse::<u16>().ok())
+        .unwrap_or(0);
+    RawHttpResponse {
+        status,
+        body: body.to_owned(),
+    }
+}
+
+fn raw_get_request(
+    path: &str,
+    authorization: Option<&str>,
+    extra_header_lines: &[Vec<u8>],
+) -> Vec<u8> {
+    let mut request =
+        format!("GET {path} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n").into_bytes();
+    if let Some(token) = authorization {
+        request.extend_from_slice(format!("Authorization: Bearer {token}\r\n").as_bytes());
+    }
+    for line in extra_header_lines {
+        request.extend_from_slice(line);
+        request.extend_from_slice(b"\r\n");
+    }
+    request.extend_from_slice(b"\r\n");
+    request
+}
+
 fn validate_key_format(plaintext: &str, environment: &str, key_prefix: &str) -> bool {
     let expected_start = format!("krk_{environment}_");
     let Some(rest) = plaintext.strip_prefix(&expected_start) else {
@@ -389,6 +448,12 @@ struct FunctionRow {
 #[derive(Debug, db::FromRow)]
 struct FkRow {
     conname: String,
+}
+
+#[derive(Debug, db::FromRow)]
+struct RoleAttrsRow {
+    rolsuper: bool,
+    rolbypassrls: bool,
 }
 
 #[tokio::test]
@@ -447,6 +512,47 @@ async fn test_01_rls_isolation_and_prefix_resolver() {
                 "unexpected proconfig: {}",
                 func.proconfig
             );
+
+            // PUBLIC must not hold EXECUTE on the prefix resolver.
+            let public_execute = db::query!(
+                &admin,
+                "SELECT has_function_privilege('public', 'public.api_resolve_key_by_prefix(text)', 'EXECUTE') AS allowed"
+            )
+            .scalar::<bool>()
+            .await
+            .expect("public execute privilege")
+            .unwrap_or(true);
+            assert!(
+                !public_execute,
+                "PUBLIC must not have EXECUTE on api_resolve_key_by_prefix"
+            );
+
+            // app_user is NOSUPERUSER NOBYPASSRLS and DML-only on both tables.
+            let role = db::query!(
+                &admin,
+                "SELECT rolsuper, rolbypassrls FROM pg_roles WHERE rolname = 'app_user'"
+            )
+            .select_one_as::<RoleAttrsRow>()
+            .await
+            .expect("app_user role attributes")
+            .expect("app_user role exists");
+            assert!(!role.rolsuper, "app_user must not be superuser");
+            assert!(!role.rolbypassrls, "app_user must be NOBYPASSRLS");
+            for table in ["api_keys", "api_key_rate_limits"] {
+                let qualified = format!("public.{table}");
+                let allowed = db::query!(
+                    &admin,
+                    "SELECT has_table_privilege('app_user', {qualified}, 'TRUNCATE,REFERENCES,TRIGGER') AS allowed"
+                )
+                .scalar::<bool>()
+                .await
+                .expect("table privilege query")
+                .unwrap_or(true);
+                assert!(
+                    !allowed,
+                    "app_user must not hold TRUNCATE/REFERENCES/TRIGGER on {table}"
+                );
+            }
 
             // Conditional foreign keys exist.
             let fk_names: BTreeSet<String> = db::query!(
@@ -720,8 +826,33 @@ async fn test_01_rls_isolation_and_prefix_resolver() {
             .expect("unknown prefix resolve");
             assert!(unknown.is_none());
 
+            // Table-level CHECK rejects an environment/key_prefix mismatch.
+            let bad_key_id = Uuid::now_v7();
+            let bad_gen = generate_api_key(ApiKeyEnvironment::Live).expect("generate mismatched");
+            let bad_prefix = bad_gen.key_prefix;
+            let bad_hash = bad_gen.key_hash;
+            let bad_err = with_tenant_tx(account_a, async move |tx| {
+                db::query!(
+                    tx,
+                    "INSERT INTO public.api_keys \
+                     (id, account_id, created_by_user_id, name, environment, key_prefix, key_hash, scopes) \
+                     VALUES ({bad_key_id}, {account_a_uuid}, {user_a_uuid}, 'Mismatched Env', 'test', \
+                             {bad_prefix}, {bad_hash}, '[\"account.read\"]'::jsonb)"
+                )
+                .insert()
+                .await?;
+                Ok::<(), laravel::Error>(())
+            })
+            .await
+            .expect_err("environment/key_prefix mismatch must be rejected");
+            assert_eq!(
+                sqlstate(&bad_err).as_deref(),
+                Some("23514"),
+                "mismatched environment/key_prefix must violate CHECK"
+            );
+
             println!(
-                "PROOF test_01 RLS forced on 2 tables, unscoped app_user rows=0, cross-tenant INSERT=42501, cross UPDATE/DELETE=0, resolver SECURITY DEFINER search_path pinned, 4 FKs present"
+                "PROOF test_01 RLS forced on 2 tables, unscoped app_user rows=0, cross-tenant INSERT=42501, cross UPDATE/DELETE=0, resolver SECURITY DEFINER search_path pinned, PUBLIC EXECUTE revoked, app_user NOBYPASSRLS and DML-only, env/prefix CHECK 23514, 4 FKs present"
             );
         })
         .await
@@ -1158,6 +1289,36 @@ async fn test_03_permission_intersection_demotion_removal_and_cross_tenant() {
                 json!("invalid account header")
             );
 
+            // Duplicate and non-ASCII x-account-id headers are rejected with 400.
+            let account_line = format!("x-account-id: {account_a}");
+            let duplicate_header = raw_http(
+                &probe_app,
+                raw_get_request(
+                    "/api/probe",
+                    Some(&plaintext),
+                    &[account_line.clone().into_bytes(), account_line.into_bytes()],
+                ),
+            )
+            .await;
+            assert_eq!(duplicate_header.status, 400);
+            let duplicate_json: Value = serde_json::from_str(&duplicate_header.body)
+                .expect("duplicate account header body");
+            assert_eq!(duplicate_json["error"], json!("invalid account header"));
+
+            let non_ascii_header = raw_http(
+                &probe_app,
+                raw_get_request(
+                    "/api/probe",
+                    Some(&plaintext),
+                    &[b"x-account-id: \xff\xfe".to_vec()],
+                ),
+            )
+            .await;
+            assert_eq!(non_ascii_header.status, 400);
+            let non_ascii_json: Value = serde_json::from_str(&non_ascii_header.body)
+                .expect("non-ascii account header body");
+            assert_eq!(non_ascii_json["error"], json!("invalid account header"));
+
             // Removing the key owner denies the existing key with 403.
             tenancy
                 .remove_member(account_a, owner_a, key_user)
@@ -1585,6 +1746,30 @@ async fn test_05_openapi_and_web_management_routes() {
                 "{PERMISSION_READ},{PERMISSION_MANAGE},account.read,members.read"
             );
 
+            // Scope escalation -> 403 and malformed JSON -> 400.
+            let escalation = app
+                .post("/settings/api-keys")
+                .header("x-test-user-id", &user_header)
+                .header("x-test-account-id", &account_header)
+                .header("x-test-permissions", &full_perms)
+                .json(json!({
+                    "name": "Escalating",
+                    "scopes": ["api_keys.read", "billing.manage"]
+                }))
+                .await;
+            escalation.assert_status(StatusCode::FORBIDDEN);
+            assert_eq!(escalation.json()["error"], json!("forbidden"));
+
+            let malformed_json = app
+                .post("/settings/api-keys")
+                .header("x-test-user-id", &user_header)
+                .header("x-test-account-id", &account_header)
+                .header("x-test-permissions", &full_perms)
+                .header("content-type", "application/json")
+                .body("{not json")
+                .await;
+            malformed_json.assert_status(StatusCode::BAD_REQUEST);
+
             // POST /settings/api-keys -> 201 JSON with one-time plaintextKey.
             let create_resp = app
                 .post("/settings/api-keys")
@@ -1786,10 +1971,15 @@ async fn test_06_audit_privacy_hooks_and_ts_exports() {
             ];
             let hashes: Vec<String> = secrets.iter().map(|secret| hash_api_key(secret)).collect();
 
-            service
+            let revoked_once = service
                 .revoke_key(&actor_a, key_a1.api_key.id)
                 .await
                 .expect("revoke key a1");
+            let revoked_twice = service
+                .revoke_key(&actor_a, key_a1.api_key.id)
+                .await
+                .expect("repeat revoke is idempotent");
+            assert_eq!(revoked_twice, revoked_once, "repeat revoke must not change the record");
 
             // Audit events captured without any plaintext or hash.
             let events = audit_hook.recorded();

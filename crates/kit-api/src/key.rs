@@ -204,7 +204,7 @@ impl fmt::Debug for GeneratedApiKey {
         f.debug_struct("GeneratedApiKey")
             .field("secret", &"[redacted]")
             .field("key_prefix", &self.key_prefix)
-            .field("key_hash", &self.key_hash)
+            .field("key_hash", &"[redacted]")
             .field("environment", &self.environment)
             .finish()
     }
@@ -580,6 +580,7 @@ mod tests {
 
         let generated_debug = format!("{generated:?}");
         assert!(!generated_debug.contains(&plaintext), "{generated_debug}");
+        assert!(!generated_debug.contains(&generated.key_hash), "{generated_debug}");
         assert!(!generated_debug.contains("plaintext"), "{generated_debug}");
         assert!(generated_debug.contains("[redacted]"));
 

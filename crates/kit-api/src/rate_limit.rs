@@ -139,10 +139,18 @@ fn window_bounds(now_epoch_secs: u64, window_secs: u64) -> (u64, u64) {
     (window_start, window_start.saturating_add(window_secs))
 }
 
-fn effective_key_limit(config: &RateLimitConfig, override_limit: Option<u32>) -> u32 {
-    override_limit
+fn effective_key_limit(
+    config: &RateLimitConfig,
+    override_limit: Option<u32>,
+) -> Result<u32, ApiError> {
+    if override_limit == Some(0) {
+        return Err(ApiError::Validation(
+            "key_limit_override must be greater than zero".to_owned(),
+        ));
+    }
+    Ok(override_limit
         .unwrap_or(config.default_key_limit)
-        .min(config.max_key_limit)
+        .min(config.max_key_limit))
 }
 
 fn allowed_decision(
@@ -232,7 +240,7 @@ impl RateLimiter for InMemoryRateLimiter {
         self.config.validate()?;
         let secs = self.config.window_secs;
         let (window_start, reset_epoch_secs) = window_bounds(request.now_epoch_secs, secs);
-        let key_limit = effective_key_limit(&self.config, request.key_limit_override);
+        let key_limit = effective_key_limit(&self.config, request.key_limit_override)?;
         let account_limit = self.config.account_limit;
 
         let key_bucket = Self::key_bucket(request.account_id, request.key_id);
@@ -242,6 +250,7 @@ impl RateLimiter for InMemoryRateLimiter {
             .buckets
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
+        buckets.retain(|(_, start, secs), _| start.saturating_add(*secs) > request.now_epoch_secs);
 
         let key_count = Self::count(&buckets, &key_bucket, window_start, secs);
         let account_count = Self::count(&buckets, &account_bucket, window_start, secs);
@@ -356,7 +365,7 @@ impl RateLimiter for PostgresRateLimiter {
         self.config.validate()?;
         let secs = self.config.window_secs;
         let (window_start, reset_epoch_secs) = window_bounds(request.now_epoch_secs, secs);
-        let key_limit = effective_key_limit(&self.config, request.key_limit_override);
+        let key_limit = effective_key_limit(&self.config, request.key_limit_override)?;
         let account_limit = self.config.account_limit;
 
         let account_uuid = request.account_id.as_uuid();
@@ -697,6 +706,30 @@ mod tests {
         assert!(!denied.allowed);
         assert_eq!(denied.limit, 2);
         assert_eq!(denied.scope, RateLimitScope::Key);
+    }
+
+    #[tokio::test]
+    async fn zero_key_limit_override_is_rejected_before_bucket_update() {
+        let limiter = InMemoryRateLimiter::new(RateLimitConfig::default());
+        let account = AccountId::new();
+        let key = ApiKeyId::new();
+        let result = limiter
+            .check_and_consume(request(account, key, Some(0), 60))
+            .await;
+        assert!(matches!(result, Err(ApiError::Validation(_))));
+
+        let outcome = limiter
+            .check_and_consume(request(account, key, None, 60))
+            .await
+            .expect("valid request after rejected override");
+        assert!(outcome.allowed);
+        assert_eq!(outcome.remaining, 59, "rejected override must not consume quota");
+
+        let postgres = PostgresRateLimiter::new(RateLimitConfig::default());
+        let result = postgres
+            .check_and_consume(request(account, key, Some(0), 60))
+            .await;
+        assert!(matches!(result, Err(ApiError::Validation(_))));
     }
 
     #[tokio::test]

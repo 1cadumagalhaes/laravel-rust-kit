@@ -28,9 +28,15 @@ pub struct McpConfig {
     pub allowed_origins: Vec<String>,
     /// Maximum accepted request body size in bytes.
     pub max_body_bytes: usize,
-    /// Permission every MCP method requires, when set.
+    /// Permission required by MCP discovery and execution methods
+    /// (`tools/list`, `tools/call`, `resources/list`, `resources/read`), when
+    /// set. `initialize` and `ping` remain available to any authenticated API
+    /// key.
     pub required_permission: Option<String>,
-    /// Feature entitlement every MCP method requires, when set.
+    /// Feature entitlement required by MCP discovery and execution methods
+    /// (`tools/list`, `tools/call`, `resources/list`, `resources/read`), when
+    /// set. `initialize` and `ping` remain available to any authenticated API
+    /// key.
     pub required_entitlement: Option<String>,
 }
 
@@ -93,14 +99,18 @@ impl McpConfig {
         self
     }
 
-    /// Require a permission on every MCP method.
+    /// Require a permission on MCP discovery and execution methods
+    /// (`tools/list`, `tools/call`, `resources/list`, `resources/read`);
+    /// `initialize` and `ping` remain available to any authenticated API key.
     #[must_use]
     pub fn with_required_permission(mut self, permission: impl Into<String>) -> Self {
         self.required_permission = Some(permission.into());
         self
     }
 
-    /// Require a feature entitlement on every MCP method.
+    /// Require a feature entitlement on MCP discovery and execution methods
+    /// (`tools/list`, `tools/call`, `resources/list`, `resources/read`);
+    /// `initialize` and `ping` remain available to any authenticated API key.
     #[must_use]
     pub fn with_required_entitlement(mut self, entitlement: impl Into<String>) -> Self {
         self.required_entitlement = Some(entitlement.into());
@@ -180,6 +190,11 @@ fn validate_origin_entry(origin: &str) -> Result<(), McpError> {
     if origin.contains('@') {
         return Err(McpError::Validation(
             "allowed_origins entries must not contain userinfo".to_owned(),
+        ));
+    }
+    if origin.contains('\\') {
+        return Err(McpError::Validation(
+            "allowed_origins entries must not contain a backslash".to_owned(),
         ));
     }
 

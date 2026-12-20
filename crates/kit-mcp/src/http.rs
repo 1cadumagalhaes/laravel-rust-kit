@@ -5,7 +5,7 @@ use kit_api::{ApiKeyAuthContext, AuthenticateApiKey};
 use kit_core::tenancy::{ActorContext, TenantContext};
 use laravel::axum::body::Body;
 use laravel::container::Inject;
-use laravel::http::{Json, Request, Response, StatusCode};
+use laravel::http::{Json, Middleware, Next, Request, Response, StatusCode};
 use laravel::routing::Router;
 
 use crate::protocol::{
@@ -82,6 +82,9 @@ pub fn normalize_origin(origin: &str) -> Result<String, &'static str> {
     if trimmed.contains('@') {
         return Err("origin must not contain userinfo");
     }
+    if trimmed.contains('\\') {
+        return Err("origin must not contain a backslash");
+    }
     if trimmed.contains(['/', '?', '#'])
         && !trimmed
             .split_once("://")
@@ -148,40 +151,138 @@ pub fn normalize_origin(origin: &str) -> Result<String, &'static str> {
     }
 }
 
-/// Handle a `POST` to the MCP endpoint.
+/// Middleware enforcing the MCP `Origin` policy before bearer authentication.
 ///
-/// The checks run in this order: origin, bearer-authentication extensions,
-/// body size, JSON-RPC framing, then dispatch.
-pub async fn handle_mcp_post(server: &McpServer, mut request: Request) -> Response {
-    let origin = request.header("origin").map(ToOwned::to_owned);
-    let origin_check = validate_origin(origin.as_deref(), &server.config().allowed_origins);
-    if let Err(reason) = origin_check {
-        tracing::warn!(target: "kit_mcp", %reason, "mcp request rejected: origin");
-        return jsonrpc_error(StatusCode::FORBIDDEN, FORBIDDEN, "origin not allowed");
+/// It resolves the allowlist from the container (`McpServer` configuration,
+/// then `McpConfig`) and fails closed to an empty allowlist when neither is
+/// available. Mount it outermost so a disallowed browser origin is rejected
+/// before authentication and rate limiting consume any quota.
+#[derive(Debug, Clone, Default)]
+pub struct McpOriginMiddleware {
+    allowed_origins: Option<Vec<String>>,
+}
+
+impl McpOriginMiddleware {
+    /// Build middleware with an explicit origin allowlist.
+    #[must_use]
+    pub fn with_allowed_origins(
+        allowed_origins: impl IntoIterator<Item = impl Into<String>>,
+    ) -> Self {
+        Self {
+            allowed_origins: Some(allowed_origins.into_iter().map(Into::into).collect()),
+        }
     }
 
-    let Some(ctx) = call_context(&request) else {
+    /// Build middleware that resolves the allowlist from the application container.
+    #[must_use]
+    pub fn from_container() -> Self {
+        Self::default()
+    }
+
+    async fn resolve_allowed_origins(&self) -> Vec<String> {
+        if let Some(origins) = &self.allowed_origins {
+            return origins.clone();
+        }
+        if let Ok(server) = laravel::resolve::<McpServer>().await {
+            return server.config().allowed_origins.clone();
+        }
+        if let Ok(config) = laravel::resolve::<crate::config::McpConfig>().await {
+            return config.allowed_origins.clone();
+        }
+        Vec::new()
+    }
+}
+
+impl Middleware for McpOriginMiddleware {
+    async fn handle(&self, request: Request, next: Next) -> laravel::Result<Response> {
+        let allowed_origins = self.resolve_allowed_origins().await;
+        if let Err(reason) = validate_origin_headers(request.headers(), &allowed_origins) {
+            tracing::warn!(target: "kit_mcp", %reason, "mcp request rejected: origin");
+            return Ok(origin_rejected());
+        }
+        Ok(next.run(request).await)
+    }
+}
+
+/// Validate every `Origin` header on a request strictly.
+///
+/// Zero headers are allowed (non-browser clients); duplicate headers or values
+/// that are not valid visible ASCII are rejected.
+///
+/// # Errors
+///
+/// Returns a static reason string when the header set is malformed or fails the
+/// allowlist check.
+pub fn validate_origin_headers(
+    headers: &http::HeaderMap,
+    allowed_origins: &[String],
+) -> Result<(), &'static str> {
+    let mut values = headers.get_all("origin").iter();
+    let Some(first) = values.next() else {
+        return validate_origin(None, allowed_origins);
+    };
+    if values.next().is_some() {
+        return Err("multiple origin headers are not allowed");
+    }
+    let origin = first
+        .to_str()
+        .map_err(|_| "origin header is not valid visible ASCII")?;
+    validate_origin(Some(origin), allowed_origins)
+}
+
+/// Handle a `POST` to the MCP endpoint.
+///
+/// The checks run in this order: origin, `Content-Length`, bearer-authentication
+/// extensions, bounded streaming body read, JSON-RPC framing, then dispatch.
+pub async fn handle_mcp_post(server: &McpServer, request: Request) -> Response {
+    let (parts, body) = request.into_http().into_parts();
+    handle_mcp_post_parts(server, &parts, body).await
+}
+
+async fn handle_mcp_post_parts(
+    server: &McpServer,
+    parts: &http::request::Parts,
+    body: Body,
+) -> Response {
+    let max_body_bytes = server.config().max_body_bytes;
+    if let Err(reason) =
+        validate_origin_headers(&parts.headers, &server.config().allowed_origins)
+    {
+        tracing::warn!(target: "kit_mcp", %reason, "mcp request rejected: origin");
+        return origin_rejected();
+    }
+
+    match content_length(&parts.headers) {
+        Ok(Some(length)) if length > u64::try_from(max_body_bytes).unwrap_or(u64::MAX) => {
+            return body_too_large();
+        }
+        Ok(_) => {}
+        Err(reason) => {
+            tracing::warn!(target: "kit_mcp", %reason, "mcp request rejected: content-length");
+            return jsonrpc_error(
+                StatusCode::BAD_REQUEST,
+                INVALID_REQUEST,
+                "invalid content-length",
+            );
+        }
+    }
+
+    let Some(ctx) = call_context_from_extensions(&parts.extensions) else {
         return unauthorized();
     };
 
-    if request.content().is_none()
-        && let Err(error) = request.load_input().await
-    {
-        tracing::info!(target: "kit_mcp", %error, "mcp request body could not be read");
-        return jsonrpc_error(StatusCode::BAD_REQUEST, PARSE_ERROR, "invalid JSON-RPC payload");
-    }
-    let Some(body) = request.content() else {
-        return jsonrpc_error(StatusCode::BAD_REQUEST, PARSE_ERROR, "invalid JSON-RPC payload");
+    let bytes = match laravel::axum::body::to_bytes(body, max_body_bytes).await {
+        Ok(bytes) => bytes,
+        Err(error) => {
+            tracing::info!(target: "kit_mcp", %error, "mcp request body rejected");
+            return body_too_large();
+        }
     };
-    if body.len() > server.config().max_body_bytes {
-        return jsonrpc_error(
-            StatusCode::PAYLOAD_TOO_LARGE,
-            INVALID_REQUEST,
-            "request body is too large",
-        );
+    if bytes.len() > max_body_bytes {
+        return body_too_large();
     }
 
-    let request: JsonRpcRequest = match serde_json::from_slice(body) {
+    let request: JsonRpcRequest = match serde_json::from_slice(&bytes) {
         Ok(request) => request,
         Err(_) => {
             return jsonrpc_error(
@@ -194,6 +295,37 @@ pub async fn handle_mcp_post(server: &McpServer, mut request: Request) -> Respon
 
     let dispatch = server.handle_request(&ctx, request).await;
     into_response(dispatch)
+}
+
+fn content_length(headers: &http::HeaderMap) -> Result<Option<u64>, &'static str> {
+    let mut values = headers.get_all("content-length").iter();
+    let Some(first) = values.next() else {
+        return Ok(None);
+    };
+    if values.next().is_some() {
+        return Err("duplicate content-length headers are not allowed");
+    }
+    let raw = first
+        .to_str()
+        .map_err(|_| "content-length header is not valid visible ASCII")?;
+    if raw.is_empty() || !raw.bytes().all(|byte| byte.is_ascii_digit()) {
+        return Err("content-length header is not a valid non-negative integer");
+    }
+    raw.parse::<u64>()
+        .map(Some)
+        .map_err(|_| "content-length header is not a valid non-negative integer")
+}
+
+fn origin_rejected() -> Response {
+    jsonrpc_error(StatusCode::FORBIDDEN, FORBIDDEN, "origin not allowed")
+}
+
+fn body_too_large() -> Response {
+    jsonrpc_error(
+        StatusCode::PAYLOAD_TOO_LARGE,
+        INVALID_REQUEST,
+        "request body is too large",
+    )
 }
 
 /// Answer a non-`POST` method on the MCP endpoint.
@@ -209,9 +341,12 @@ pub fn handle_mcp_method_not_allowed() -> Response {
     response
 }
 
-/// Register the MCP endpoint on `route`, protected by bearer authentication.
+/// Register the MCP endpoint on `route`, protected by strict origin validation
+/// (outermost, before authentication) and bearer authentication.
 pub fn register_mcp_routes(route: &mut Router, auth: AuthenticateApiKey, endpoint_path: &str) {
-    route.post(endpoint_path, mcp_post).middleware(auth);
+    route
+        .post(endpoint_path, mcp_post)
+        .middleware((McpOriginMiddleware::from_container(), auth));
     route.get(endpoint_path, || async { handle_mcp_method_not_allowed() });
     route.delete(endpoint_path, || async { handle_mcp_method_not_allowed() });
 }
@@ -221,27 +356,40 @@ pub fn register_mcp_routes_default(route: &mut Router, auth: AuthenticateApiKey)
     register_mcp_routes(route, auth, crate::config::DEFAULT_ENDPOINT_PATH);
 }
 
-async fn mcp_post(server: Inject<McpServer>, request: Request) -> Response {
-    handle_mcp_post(&server, request).await
+async fn mcp_post(server: Inject<McpServer>, request: http::Request<Body>) -> Response {
+    let (parts, body) = request.into_parts();
+    handle_mcp_post_parts(&server, &parts, body).await
 }
 
 /// Build the call context from the extensions bearer authentication attached.
 ///
-/// A context that is missing, unauthenticated, or bound to a different account
-/// than the API key is refused: session state can never widen an MCP call.
-fn call_context(request: &Request) -> Option<McpCallContext> {
-    let api_key = request.extension::<ApiKeyAuthContext>()?.clone();
-    let tenant = request.extension::<TenantContext>()?.clone();
-    let actor = request.extension::<ActorContext>()?.clone();
+/// A context that is missing, unauthenticated, or bound to a different
+/// account/user than the API key is refused: session state can never widen an
+/// MCP call.
+fn call_context_from_extensions(extensions: &http::Extensions) -> Option<McpCallContext> {
+    let api_key = extensions.get::<ApiKeyAuthContext>()?;
+    let tenant = extensions.get::<TenantContext>()?;
+    let actor = extensions.get::<ActorContext>()?;
+    call_context(api_key, tenant, actor)
+}
 
-    if actor.user_id.is_none() || tenant.account_id != api_key.account_id {
+fn call_context(
+    api_key: &ApiKeyAuthContext,
+    tenant: &TenantContext,
+    actor: &ActorContext,
+) -> Option<McpCallContext> {
+    if actor.user_id != Some(api_key.created_by_user_id)
+        || actor.active_account_id != Some(api_key.account_id)
+        || tenant.account_id != api_key.account_id
+        || tenant.user_id != api_key.created_by_user_id
+    {
         return None;
     }
 
     Some(McpCallContext {
-        actor,
-        tenant,
-        api_key,
+        actor: actor.clone(),
+        tenant: tenant.clone(),
+        api_key: api_key.clone(),
     })
 }
 
@@ -480,6 +628,11 @@ mod tests {
         request
     }
 
+    fn context_of(request: Request) -> Option<McpCallContext> {
+        let (parts, _) = request.into_http().into_parts();
+        call_context_from_extensions(&parts.extensions)
+    }
+
     fn mismatched_tenant_request(headers: &[(&str, &str)], body: &str) -> Request {
         let mut request = base_request(headers, body);
         let user_id = UserId::new();
@@ -531,6 +684,91 @@ mod tests {
         let request = mismatched_tenant_request(&[("origin", APP_ORIGIN)], PING);
         let (status, _, _) = response_parts(handle_mcp_post(&server(), request).await).await;
         assert_eq!(status, StatusCode::UNAUTHORIZED);
+    }
+
+    #[tokio::test]
+    async fn duplicate_or_non_ascii_origin_is_forbidden() {
+        let duplicated = base_request(
+            &[("origin", APP_ORIGIN), ("origin", "https://evil.example.test")],
+            PING,
+        );
+        let duplicated = {
+            let mut request = duplicated;
+            let account_id = AccountId::new();
+            let user_id = UserId::new();
+            insert_tenant(&mut request, account_id, user_id);
+            insert_api_key(&mut request, account_id, user_id);
+            request
+        };
+        let (status, _, body) =
+            response_parts(handle_mcp_post(&server(), duplicated).await).await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+        assert_eq!(body.expect("body")["error"]["code"], FORBIDDEN);
+
+        let mut builder = http::Request::builder().method("POST").uri("/mcp");
+        builder = builder.header(
+            "origin",
+            http::HeaderValue::from_bytes(b"https://app.example.test\xff")
+                .expect("opaque header value"),
+        );
+        let non_ascii = Request::from_http(
+            builder
+                .body(Body::from(PING.to_owned()))
+                .expect("valid http request"),
+        );
+        let mut non_ascii = non_ascii;
+        let account_id = AccountId::new();
+        let user_id = UserId::new();
+        insert_tenant(&mut non_ascii, account_id, user_id);
+        insert_api_key(&mut non_ascii, account_id, user_id);
+        let (status, _, body) =
+            response_parts(handle_mcp_post(&server(), non_ascii).await).await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+        assert_eq!(body.expect("body")["error"]["code"], FORBIDDEN);
+    }
+
+    #[tokio::test]
+    async fn content_length_is_strict_and_checked_before_body_read() {
+        let length = PING.len().to_string();
+        let duplicated = base_request(
+            &[("content-length", length.as_str()), ("content-length", "10")],
+            PING,
+        );
+        let (status, _, body) =
+            response_parts(handle_mcp_post(&server(), duplicated).await).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert_eq!(body.expect("body")["error"]["code"], INVALID_REQUEST);
+
+        let invalid = base_request(&[("content-length", "not-a-number")], PING);
+        let (status, _, body) =
+            response_parts(handle_mcp_post(&server(), invalid).await).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert_eq!(body.expect("body")["error"]["code"], INVALID_REQUEST);
+
+        let mut registry = McpRegistry::new();
+        registry
+            .register_tool(Arc::new(TestTool::new("search")))
+            .expect("registers");
+        let server = McpServer::new(
+            McpConfig::default()
+                .with_allowed_origins([APP_ORIGIN])
+                .with_max_body_bytes(16),
+            registry,
+        );
+        let oversized = authenticated_request(&[("content-length", "1000")], PING);
+        let (status, _, body) =
+            response_parts(handle_mcp_post(&server, oversized).await).await;
+        assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE);
+        assert_eq!(body.expect("body")["error"]["code"], INVALID_REQUEST);
+
+        // Origin is evaluated before Content-Length.
+        let rejected_origin = base_request(
+            &[("origin", "https://evil.example.test"), ("content-length", "bad")],
+            PING,
+        );
+        let (status, _, _) =
+            response_parts(handle_mcp_post(&server, rejected_origin).await).await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
     }
 
     #[tokio::test]
@@ -603,19 +841,65 @@ mod tests {
 
     #[test]
     fn call_context_requires_every_authenticated_extension() {
-        let mut request = authenticated_request(&[], PING);
-        assert!(call_context(&request).is_some());
+        let request = authenticated_request(&[], PING);
+        assert!(context_of(request).is_some());
 
+        let mut request = authenticated_request(&[], PING);
         request.extensions_mut().remove::<ApiKeyAuthContext>();
-        assert!(call_context(&request).is_none());
+        assert!(context_of(request).is_none());
 
         let mut request = authenticated_request(&[], PING);
         request.extensions_mut().remove::<TenantContext>();
-        assert!(call_context(&request).is_none());
+        assert!(context_of(request).is_none());
 
         let mut request = authenticated_request(&[], PING);
         request.extensions_mut().remove::<ActorContext>();
-        assert!(call_context(&request).is_none());
+        assert!(context_of(request).is_none());
+    }
+
+    #[test]
+    fn call_context_rejects_mismatched_actor_and_tenant_bindings() {
+        // Actor active account differs from API key account.
+        let mut request = authenticated_request(&[], PING);
+        let user_id = request.extension::<ApiKeyAuthContext>().expect("api key").created_by_user_id;
+        request.extensions_mut().insert(
+            ActorContext::authenticated(user_id, "Ada", "ada@example.test")
+                .with_active_account(
+                    AccountId::new(),
+                    AccountKind::Organization,
+                    AccountRole::Owner,
+                ),
+        );
+        assert!(context_of(request).is_none());
+
+        // Tenant points at another account.
+        let mut request = authenticated_request(&[], PING);
+        let user_id = request.extension::<ApiKeyAuthContext>().expect("api key").created_by_user_id;
+        request.extensions_mut().insert(TenantContext {
+            account_id: AccountId::new(),
+            user_id,
+            role: AccountRole::Owner,
+        });
+        assert!(context_of(request).is_none());
+
+        // Tenant user differs from the API key creator.
+        let mut request = authenticated_request(&[], PING);
+        let account_id_for_tenant = request.extension::<ApiKeyAuthContext>().expect("api key").account_id;
+        request.extensions_mut().insert(TenantContext {
+            account_id: account_id_for_tenant,
+            user_id: UserId::new(),
+            role: AccountRole::Owner,
+        });
+        assert!(context_of(request).is_none());
+
+        // Actor user differs from the API key creator.
+        let mut request = authenticated_request(&[], PING);
+        let account_id = request.extension::<ApiKeyAuthContext>().expect("api key").account_id;
+        request.extensions_mut().insert(
+            ActorContext::authenticated(UserId::new(), "Ada", "ada@example.test")
+                .with_active_account(account_id, AccountKind::Organization, AccountRole::Owner),
+        );
+        assert!(context_of(request).is_none());
     }
 
     #[test]

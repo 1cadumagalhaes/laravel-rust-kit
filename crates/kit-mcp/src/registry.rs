@@ -244,10 +244,15 @@ impl McpRegistry {
     /// or when `required_scopes` is empty, contains `*`, or is malformed.
     pub fn register_tool(&mut self, tool: Arc<dyn McpTool>) -> Result<&mut Self, McpError> {
         let descriptor = tool.descriptor();
-        let name = descriptor.name.trim();
-        if name.is_empty() {
+        let name = descriptor.name.as_str();
+        if name.trim().is_empty() {
             return Err(McpError::Validation(
                 "tool name must not be empty".to_owned(),
+            ));
+        }
+        if name != name.trim() {
+            return Err(McpError::Validation(
+                "tool name must not have leading or trailing whitespace".to_owned(),
             ));
         }
         if self.tools.iter().any(|registered| registered.descriptor().name == name) {
@@ -279,10 +284,15 @@ impl McpRegistry {
         resource: Arc<dyn McpResource>,
     ) -> Result<&mut Self, McpError> {
         let descriptor = resource.descriptor();
-        let uri = descriptor.uri.trim();
-        if uri.is_empty() {
+        let uri = descriptor.uri.as_str();
+        if uri.trim().is_empty() {
             return Err(McpError::Validation(
                 "resource uri must not be empty".to_owned(),
+            ));
+        }
+        if uri != uri.trim() {
+            return Err(McpError::Validation(
+                "resource uri must not have leading or trailing whitespace".to_owned(),
             ));
         }
         if descriptor.name.trim().is_empty() {

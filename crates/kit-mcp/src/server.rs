@@ -428,8 +428,13 @@ impl McpServer {
             return self.denial_result(id, denial);
         }
 
-        if let Err(error) = validate_arguments(&descriptor.input_schema, &arguments) {
-            tracing::info!(target: "kit_mcp", tool = descriptor.name.as_str(), %error, "mcp tool arguments rejected");
+        if validate_arguments(&descriptor.input_schema, &arguments).is_err() {
+            tracing::info!(
+                target: "kit_mcp",
+                tool = descriptor.name.as_str(),
+                reason = "invalid_arguments",
+                "mcp tool arguments rejected"
+            );
             self.record_audit(
                 ctx,
                 "mcp.tool.failed",

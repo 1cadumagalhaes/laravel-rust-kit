@@ -17,6 +17,12 @@ use crate::service::{ApiKeyService, CreateApiKeyInput};
 use crate::ApiError;
 
 /// Register the settings web routes for API key management.
+///
+/// Host applications MUST mount these routes behind authentication, CSRF
+/// protection, and tenant-resolution middleware that insert matching
+/// [`ActorContext`] and [`TenantContext`] extensions. Handlers fail closed when
+/// either extension is missing, unauthenticated, or points at a different
+/// account or user.
 pub fn register_web_routes(route: &mut Router) {
     route.get("/settings/api-keys", show_api_keys);
     route.post("/settings/api-keys", store_api_key);
@@ -141,8 +147,17 @@ fn require_actor_and_tenant(request: &Request, permission: &str) -> Result<Actor
     if !actor.is_authenticated() {
         return Err(error_json(StatusCode::UNAUTHORIZED, "authentication required"));
     }
-    if request.extension::<TenantContext>().is_none() || actor.active_account_id.is_none() {
+    let Some(tenant) = request.extension::<TenantContext>() else {
         return Err(error_json(StatusCode::FORBIDDEN, "tenant context required"));
+    };
+    let Some(account_id) = actor.active_account_id else {
+        return Err(error_json(StatusCode::FORBIDDEN, "tenant context required"));
+    };
+    let Some(user_id) = actor.user_id else {
+        return Err(error_json(StatusCode::FORBIDDEN, "tenant context required"));
+    };
+    if tenant.account_id != account_id || tenant.user_id != user_id {
+        return Err(error_json(StatusCode::FORBIDDEN, "tenant context mismatch"));
     }
     if !actor.has_permission(permission) {
         return Err(error_json(StatusCode::FORBIDDEN, "forbidden"));

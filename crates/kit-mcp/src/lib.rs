@@ -36,7 +36,10 @@ pub mod server;
 
 pub use config::McpConfig;
 #[cfg(feature = "postgres")]
-pub use http::{handle_mcp_method_not_allowed, handle_mcp_post, register_mcp_routes, validate_origin};
+pub use http::{
+    McpOriginMiddleware, handle_mcp_method_not_allowed, handle_mcp_post, register_mcp_routes,
+    validate_origin, validate_origin_headers,
+};
 pub use protocol::{
     DEFAULT_PROTOCOL_VERSION, FORBIDDEN, INTERNAL_ERROR, INVALID_PARAMS, INVALID_REQUEST, JsonRpcError,
     JsonRpcId, JsonRpcRequest, JsonRpcResponse, METHOD_NOT_FOUND, PARSE_ERROR, RATE_LIMITED,
@@ -92,9 +95,15 @@ impl From<kit_api::ApiError> for McpError {
     fn from(error: kit_api::ApiError) -> Self {
         match error {
             kit_api::ApiError::Validation(message) => Self::Validation(message),
+            kit_api::ApiError::Parse(message) => Self::Validation(message),
+            kit_api::ApiError::Unauthorized(message) => Self::Forbidden(message),
             kit_api::ApiError::Forbidden(message) => Self::Forbidden(message),
             kit_api::ApiError::NotFound(message) => Self::NotFound(message),
-            other => Self::Validation(other.to_string()),
+            kit_api::ApiError::Conflict(message) => Self::Validation(message),
+            kit_api::ApiError::RateLimited(message)
+            | kit_api::ApiError::Database(message)
+            | kit_api::ApiError::Internal(message)
+            | kit_api::ApiError::Crypto(message) => Self::Internal(message),
         }
     }
 }
@@ -122,6 +131,13 @@ mod tests {
             McpError::Validation("wildcard scope is not allowed".to_owned())
         );
         let unauthorized: McpError = kit_api::ApiError::Unauthorized("bad key".to_owned()).into();
-        assert!(matches!(unauthorized, McpError::Validation(_)));
+        assert!(matches!(unauthorized, McpError::Forbidden(_)));
+        for error in [
+            kit_api::ApiError::RateLimited("slow down".to_owned()),
+            kit_api::ApiError::Database("connection lost".to_owned()),
+            kit_api::ApiError::Internal("boom".to_owned()),
+        ] {
+            assert!(matches!(McpError::from(error), McpError::Internal(_)));
+        }
     }
 }

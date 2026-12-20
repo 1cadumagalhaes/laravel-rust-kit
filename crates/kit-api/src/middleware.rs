@@ -77,6 +77,18 @@ fn parse_bearer_value(raw: &str) -> Option<String> {
     Some(token.to_owned())
 }
 
+fn extract_requested_account(request: &Request, header: &str) -> Result<Option<AccountId>, ()> {
+    let mut values = request.headers().get_all(header).iter();
+    let Some(first) = values.next() else {
+        return Ok(None);
+    };
+    if values.next().is_some() {
+        return Err(());
+    }
+    let raw = first.to_str().map_err(|_| ())?;
+    AccountId::parse(raw.trim()).map(Some).map_err(|_| ())
+}
+
 fn extract_bearer_token(request: &Request) -> Option<String> {
     let mut values = request.headers().get_all("authorization").iter();
     let first = values.next()?;
@@ -171,17 +183,14 @@ impl Middleware for AuthenticateApiKey {
             return Ok(unauthorized_response(&self.realm));
         };
 
-        let requested_account = match request.header(&self.account_header) {
-            None => None,
-            Some(raw) => match AccountId::parse(raw.trim()) {
-                Ok(account_id) => Some(account_id),
-                Err(_) => {
-                    return Ok(error_json(
-                        StatusCode::BAD_REQUEST,
-                        "invalid account header",
-                    ));
-                }
-            },
+        let requested_account = match extract_requested_account(&request, &self.account_header) {
+            Ok(account) => account,
+            Err(()) => {
+                return Ok(error_json(
+                    StatusCode::BAD_REQUEST,
+                    "invalid account header",
+                ));
+            }
         };
 
         let authenticated = match self
@@ -579,6 +588,29 @@ mod tests {
             .unwrap();
         let request = Request::from_http(http_request);
         assert!(extract_bearer_token(&request).is_none());
+    }
+
+    #[test]
+    fn duplicate_or_non_ascii_account_headers_are_rejected() {
+        let mut builder = http::Request::builder().uri("/api/probe");
+        builder = builder.header("x-account-id", AccountId::new().to_string());
+        builder = builder.header("x-account-id", AccountId::new().to_string());
+        let duplicate: http::Request<laravel::axum::body::Body> = builder
+            .body(laravel::axum::body::Body::empty())
+            .unwrap();
+        let duplicate = Request::from_http(duplicate);
+        assert!(extract_requested_account(&duplicate, "x-account-id").is_err());
+
+        let mut builder = http::Request::builder().uri("/api/probe");
+        builder = builder.header(
+            "x-account-id",
+            http::HeaderValue::from_bytes(b"\xff\xfe").expect("opaque header value"),
+        );
+        let non_ascii: http::Request<laravel::axum::body::Body> = builder
+            .body(laravel::axum::body::Body::empty())
+            .unwrap();
+        let non_ascii = Request::from_http(non_ascii);
+        assert!(extract_requested_account(&non_ascii, "x-account-id").is_err());
     }
 
     #[tokio::test]

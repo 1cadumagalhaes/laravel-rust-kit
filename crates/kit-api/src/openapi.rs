@@ -482,9 +482,12 @@ fn render_operation(route: &ApiRouteSpec) -> Value {
             "security".to_owned(),
             json!([{ "bearerAuth": [] }]),
         );
+        let mut required_scopes = route.required_scopes.clone();
+        required_scopes.sort();
+        required_scopes.dedup();
         operation.insert(
             "x-required-scopes".to_owned(),
-            json!(route.required_scopes),
+            json!(required_scopes),
         );
     }
     if !route.parameters.is_empty() {

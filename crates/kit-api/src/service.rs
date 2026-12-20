@@ -212,7 +212,7 @@ use crate::rate_limit::RateLimiter;
 
 /// Stored key material used during bearer authentication (internal only).
 #[cfg(feature = "postgres")]
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "postgres", derive(db::FromRow))]
 pub(crate) struct StoredApiKey {
     pub(crate) id: Uuid,
@@ -226,6 +226,25 @@ pub(crate) struct StoredApiKey {
     pub(crate) expires_at: Option<jiff::Timestamp>,
     pub(crate) last_used_at: Option<jiff::Timestamp>,
     pub(crate) revoked_at: Option<jiff::Timestamp>,
+}
+
+#[cfg(feature = "postgres")]
+impl fmt::Debug for StoredApiKey {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("StoredApiKey")
+            .field("id", &self.id)
+            .field("account_id", &self.account_id)
+            .field("created_by_user_id", &self.created_by_user_id)
+            .field("environment", &self.environment)
+            .field("key_prefix", &self.key_prefix)
+            .field("key_hash", &"[redacted]")
+            .field("scopes", &self.scopes)
+            .field("rate_limit_per_minute", &self.rate_limit_per_minute)
+            .field("expires_at", &self.expires_at)
+            .field("last_used_at", &self.last_used_at)
+            .field("revoked_at", &self.revoked_at)
+            .finish()
+    }
 }
 
 /// Internal authentication lookup store, isolated so tests can exercise the
@@ -584,20 +603,34 @@ impl ApiKeyService {
         let user_uuid = user_id.as_uuid();
         let key_uuid = key_id.as_uuid();
 
-        let row = with_tenant_tx(account_id, async move |tx| {
-            db::query!(
+        let (row, newly_revoked) = with_tenant_tx(account_id, async move |tx| {
+            let updated = db::query!(
                 tx,
                 "UPDATE public.api_keys \
-                 SET revoked_at = COALESCE(revoked_at, now()), \
-                     revoked_by_user_id = COALESCE(revoked_by_user_id, {user_uuid}), \
+                 SET revoked_at = now(), \
+                     revoked_by_user_id = {user_uuid}, \
                      updated_at = now() \
-                 WHERE id = {key_uuid} AND account_id = {account_uuid} \
+                 WHERE id = {key_uuid} AND account_id = {account_uuid} AND revoked_at IS NULL \
                  RETURNING id, account_id, created_by_user_id, name, environment, key_prefix, \
                            scopes, rate_limit_per_minute, expires_at, last_used_at, revoked_at, \
                            revoked_by_user_id, created_at, updated_at"
             )
             .update_returning_as::<ApiKeyRow>()
-            .await
+            .await?;
+            if let Some(row) = updated {
+                return Ok::<_, laravel::Error>((Some(row), true));
+            }
+            let existing = db::query!(
+                tx,
+                "SELECT id, account_id, created_by_user_id, name, environment, key_prefix, \
+                        scopes, rate_limit_per_minute, expires_at, last_used_at, revoked_at, \
+                        revoked_by_user_id, created_at, updated_at \
+                 FROM public.api_keys \
+                 WHERE id = {key_uuid} AND account_id = {account_uuid}"
+            )
+            .select_one_as::<ApiKeyRow>()
+            .await?;
+            Ok((existing, false))
         })
         .await
         .map_err(|error| ApiError::Database(error.to_string()))?;
@@ -607,19 +640,21 @@ impl ApiKeyService {
         };
         let record = ApiKeyRecord::try_from(row)?;
 
-        let metadata = serde_json::json!({
-            "keyId": record.id.to_string(),
-            "keyPrefix": &record.key_prefix,
-        });
-        self.emit_audit(
-            "api_key.revoked",
-            account_id,
-            user_id,
-            "api_key",
-            record.id.to_string(),
-            metadata,
-        )
-        .await;
+        if newly_revoked {
+            let metadata = serde_json::json!({
+                "keyId": record.id.to_string(),
+                "keyPrefix": &record.key_prefix,
+            });
+            self.emit_audit(
+                "api_key.revoked",
+                account_id,
+                user_id,
+                "api_key",
+                record.id.to_string(),
+                metadata,
+            )
+            .await;
+        }
 
         Ok(record)
     }

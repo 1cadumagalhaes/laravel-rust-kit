@@ -24,7 +24,9 @@ pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
             revoked_at TIMESTAMPTZ,
             revoked_by_user_id UUID,
             created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-            updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+            updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+            CONSTRAINT chk_api_keys_key_prefix_environment
+                CHECK (key_prefix LIKE 'krk_' || environment || '_%')
         )",
     )
     .statement()

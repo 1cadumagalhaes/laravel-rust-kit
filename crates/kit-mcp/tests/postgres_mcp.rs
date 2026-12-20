@@ -49,6 +49,7 @@ use laravel::http::StatusCode;
 use laravel::testing::{MakesConsoleRequests, MakesHttpRequests, TestResponse};
 use laravel::{Application, db};
 use serde_json::{Value, json};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::sync::{Mutex as AsyncMutex, OnceCell};
 
 /// Browser origin explicitly allowlisted by the server configuration.
@@ -526,6 +527,7 @@ impl AuthMailer for FakeAuthMailer {
 struct Seed {
     org_a: AccountId,
     org_b: AccountId,
+    carol: UserId,
     org_c: AccountId,
     dave: UserId,
     eve: UserId,
@@ -695,6 +697,7 @@ async fn seed_fixture() -> Seed {
     Seed {
         org_a,
         org_b,
+        carol,
         org_c,
         dave,
         eve,
@@ -775,6 +778,84 @@ async fn post_mcp(
         request.json(body).await
     })
     .await
+}
+
+struct RawHttpResponse {
+    status: u16,
+    body: String,
+}
+
+async fn raw_http(app: &Application, request: Vec<u8>) -> RawHttpResponse {
+    app.boot().await.expect("boot application");
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("bind raw http listener");
+    let address = listener.local_addr().expect("raw listener address");
+    let router = app.clone().into_router();
+    let server = tokio::spawn(async move {
+        let _ = laravel::axum::serve(listener, router).await;
+    });
+    let mut stream = tokio::net::TcpStream::connect(address)
+        .await
+        .expect("connect raw listener");
+    let _ = stream.write_all(&request).await;
+    let mut response = Vec::new();
+    let _ = tokio::time::timeout(
+        std::time::Duration::from_secs(10),
+        stream.read_to_end(&mut response),
+    )
+    .await;
+    server.abort();
+    let text = String::from_utf8_lossy(&response);
+    let (head, body) = text.split_once("\r\n\r\n").unwrap_or((&text, ""));
+    let status = head
+        .lines()
+        .next()
+        .and_then(|line| line.split_whitespace().nth(1))
+        .and_then(|code| code.parse::<u16>().ok())
+        .unwrap_or(0);
+    RawHttpResponse {
+        status,
+        body: body.to_owned(),
+    }
+}
+
+fn raw_mcp_request(
+    token: Option<&str>,
+    origin_headers: &[&[u8]],
+    body: &[u8],
+    content_length: Option<usize>,
+    chunked: bool,
+) -> Vec<u8> {
+    let mut request =
+        b"POST /mcp HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n".to_vec();
+    if let Some(token) = token {
+        request.extend_from_slice(format!("Authorization: Bearer {token}\r\n").as_bytes());
+    }
+    for origin in origin_headers {
+        request.extend_from_slice(b"Origin: ");
+        request.extend_from_slice(origin);
+        request.extend_from_slice(b"\r\n");
+    }
+    request.extend_from_slice(b"Content-Type: application/json\r\n");
+    if let Some(length) = content_length {
+        request.extend_from_slice(format!("Content-Length: {length}\r\n").as_bytes());
+    }
+    if chunked {
+        request.extend_from_slice(b"Transfer-Encoding: chunked\r\n");
+    }
+    request.extend_from_slice(b"\r\n");
+    if chunked {
+        for chunk in body.chunks(65_536) {
+            request.extend_from_slice(format!("{:x}\r\n", chunk.len()).as_bytes());
+            request.extend_from_slice(chunk);
+            request.extend_from_slice(b"\r\n");
+        }
+        request.extend_from_slice(b"0\r\n\r\n");
+    } else if !body.is_empty() {
+        request.extend_from_slice(body);
+    }
+    request
 }
 
 async fn call_with_origin(app: &Application, token: &str, body: Value) -> TestResponse {
@@ -1193,6 +1274,83 @@ async fn test_07_strict_origin_policy_has_no_loopback_bypass() {
         let allowlisted = call_with_origin(&app, &seed.a_full, rpc("ping", 3, None)).await;
         assert_eq!(allowlisted.status(), StatusCode::OK);
 
+        // Origin middleware runs before bearer authentication: an unauthenticated
+        // request with a disallowed Origin is rejected with 403, not 401.
+        let unauth_origin = post_mcp(
+            &app,
+            None,
+            &[("origin", "https://evil.example")],
+            rpc("ping", 4, None),
+        )
+        .await;
+        assert_eq!(unauth_origin.status(), StatusCode::FORBIDDEN);
+        assert_eq!(error_code(&unauth_origin), FORBIDDEN);
+        assert_eq!(unauth_origin.json()["error"]["message"], "origin not allowed");
+
+        // A valid key with a disallowed Origin is rejected before the rate
+        // limiter consumes quota.
+        let api = api_key_service();
+        let origin_rate = create_fixture_key(
+            &api,
+            seed.org_b,
+            seed.carol,
+            "origin rate",
+            &["tools.read"],
+            Some(2),
+        )
+        .await;
+        let origin_rate_token = plaintext(&origin_rate);
+        let denied_origin = post_mcp(
+            &app,
+            Some(&origin_rate_token),
+            &[("origin", "https://evil.example")],
+            rpc("ping", 5, None),
+        )
+        .await;
+        assert_eq!(denied_origin.status(), StatusCode::FORBIDDEN);
+        assert_eq!(error_code(&denied_origin), FORBIDDEN);
+        let full_quota = call_with_origin(&app, &origin_rate_token, rpc("ping", 6, None)).await;
+        assert_eq!(full_quota.status(), StatusCode::OK);
+        assert_eq!(full_quota.header("x-ratelimit-limit"), Some("2"));
+        assert_eq!(
+            full_quota.header("x-ratelimit-remaining"),
+            Some("1"),
+            "disallowed origin must not consume rate limit quota"
+        );
+
+        let ping = serde_json::to_vec(&rpc("ping", 7, None)).expect("serialize ping");
+        let duplicated_origin = raw_http(
+            &app,
+            raw_mcp_request(
+                Some(&seed.a_full),
+                &[ALLOWED_ORIGIN.as_bytes(), b"https://evil.example"],
+                &ping,
+                Some(ping.len()),
+                false,
+            ),
+        )
+        .await;
+        assert_eq!(duplicated_origin.status, 403);
+        let duplicated_json: Value =
+            serde_json::from_str(&duplicated_origin.body).expect("duplicate origin body");
+        assert_eq!(duplicated_json["error"]["code"], FORBIDDEN);
+
+        let non_ascii_origin = raw_http(
+            &app,
+            raw_mcp_request(
+                Some(&seed.a_full),
+                &[b"https://app.example.test\xff\xfe"],
+                &ping,
+                Some(ping.len()),
+                false,
+            ),
+        )
+        .await;
+        assert_eq!(non_ascii_origin.status, 403);
+        let non_ascii_json: Value =
+            serde_json::from_str(&non_ascii_origin.body).expect("non-ascii origin body");
+        assert_eq!(non_ascii_json["error"]["code"], FORBIDDEN);
+
         println!(
             "PROOF 07 disallowed origin and loopback origins (localhost/127.0.0.1/[::1]) -> 403 when not allowlisted; missing Origin -> 200 OK; allowlisted {ALLOWED_ORIGIN} -> 200 OK"
         );
@@ -1297,8 +1455,49 @@ async fn test_09_method_and_size_guards() {
             "request body is too large"
         );
 
+        // Oversized Content-Length is rejected before any body read.
+        let declared_oversized = app
+            .post("/mcp")
+            .header("authorization", format!("Bearer {}", seed.a_full))
+            .header("origin", ALLOWED_ORIGIN)
+            .header("content-length", "2000000")
+            .json(rpc("ping", 2, None))
+            .await;
+        assert_eq!(declared_oversized.status(), StatusCode::PAYLOAD_TOO_LARGE);
+        assert_eq!(error_code(&declared_oversized), INVALID_REQUEST);
+        assert_eq!(
+            declared_oversized.json()["error"]["message"],
+            "request body is too large"
+        );
+
+        // Oversized streaming body without Content-Length (chunked transfer).
+        let streaming_body = serde_json::to_vec(&json!({
+            "jsonrpc": "2.0",
+            "id": 3,
+            "method": "ping",
+            "params": { "pad": "s".repeat(1_100_000) },
+        }))
+        .expect("serialize streaming body");
+        let streamed = raw_http(
+            &app,
+            raw_mcp_request(
+                Some(&seed.a_full),
+                &[ALLOWED_ORIGIN.as_bytes()],
+                &streaming_body,
+                None,
+                true,
+            ),
+        )
+        .await;
+        assert_eq!(streamed.status, 413);
+        assert!(
+            streamed.body.contains(&format!("\"code\":{INVALID_REQUEST}")),
+            "expected -32600 error body, got: {}",
+            streamed.body
+        );
+
         println!(
-            "PROOF 09 GET /mcp and DELETE /mcp -> 405 Method Not Allowed with Allow: POST; a 1.1 MB body -> 413 Payload Too Large (-32600)"
+            "PROOF 09 GET /mcp and DELETE /mcp -> 405 Method Not Allowed with Allow: POST; a 1.1 MB body (declared Content-Length or chunked stream) -> 413 Payload Too Large (-32600)"
         );
     })
     .await;
