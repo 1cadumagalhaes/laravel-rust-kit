@@ -295,9 +295,7 @@
               <Select
                 id="billing-provider"
                 bind:value={providerFilter}
-                name="provider"
                 options={providerOptions}
-                ariaLabel={t('admin.filter.provider')}
               />
             </div>
 

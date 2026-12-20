@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { untrack } from 'svelte';
   import { Link, router } from '@inertiajs/svelte';
   import {
     Building2,
@@ -33,6 +34,7 @@
   import type { SelectOption } from '@/components/ui';
   import AppLayout from '@/layouts/AppLayout.svelte';
   import { useI18n } from '@/lib/i18n.svelte';
+  import { useShell } from '@/lib/shell.svelte';
   import { csrfHeaders, extractErrorMessage } from '@/lib/webauthn';
   import type {
     BillingIntervalDto,
@@ -120,31 +122,13 @@
     },
   ];
 
-  const PROVIDER_LABELS: Record<BillingProviderId, string> = {
-    stripe: 'Stripe',
-    polar: 'Polar.sh',
-    abacate_pay: 'AbacatePay',
-    woovi: 'Woovi',
+  const PAYMENT_METHOD_KEYS: Record<PaymentMethodKindDto, string> = {
+    card: 'billing.common.card',
+    pix_automatico: 'billing.common.pixAutomatico',
+    pix_manual: 'billing.common.pixManual',
+    boleto: 'billing.common.boleto',
+    other: 'billing.common.other',
   };
-
-  const PAYMENT_METHOD_LABELS: Record<PaymentMethodKindDto, string> = {
-    card: 'Card',
-    pix_automatico: 'Pix Automático',
-    pix_manual: 'Pix',
-    boleto: 'Boleto',
-    other: 'Other',
-  };
-
-  const TAX_ID_POLICY_LABELS: Record<TaxIdPolicy, string> = {
-    required: 'Tax ID required',
-    optional: 'Tax ID optional',
-    prohibited: 'Tax ID not accepted',
-  };
-
-  const TAX_ID_TYPE_OPTIONS: SelectOption[] = [
-    { value: 'cpf', label: 'CPF (individual)' },
-    { value: 'cnpj', label: 'CNPJ (company)' },
-  ];
 
   const ACTIVE_SUBSCRIPTION_STATUSES = new Set<SubscriptionStatusDto>([
     'active',
@@ -165,9 +149,25 @@
   const i18n = useI18n();
   const t = i18n.t;
   const formatMoney = i18n.formatMoney;
+  const shell = useShell();
+
+  const taxIdTypeOptions = $derived<SelectOption[]>([
+    { value: 'cpf', label: t('billing.taxIdType.cpf') },
+    { value: 'cnpj', label: t('billing.taxIdType.cnpj') },
+  ]);
 
   function providerLabel(id: BillingProviderId): string {
-    return PROVIDER_LABELS[id] ?? id;
+    const key = `billing.provider.${id}`;
+    const label = t(key);
+    return label === key ? id : label;
+  }
+
+  function paymentMethodLabel(kind: PaymentMethodKindDto): string {
+    return t(PAYMENT_METHOD_KEYS[kind]);
+  }
+
+  function taxIdPolicyLabel(policy: TaxIdPolicy): string {
+    return t(`billing.taxIdPolicy.${policy}`);
   }
 
   function supportedMethods(capabilities: ProviderCapabilities): PaymentMethodKindDto[] {
@@ -216,7 +216,7 @@
     return first ? providerKey(first) : '';
   }
 
-  let selectedProviderValue = $state(computeInitialProviderValue());
+  let selectedProviderValue = $state(untrack(() => computeInitialProviderValue()));
 
   $effect(() => {
     if (providers.length === 0) {
@@ -257,7 +257,7 @@
   const paymentMethodOptions = $derived<SelectOption[]>(
     selectedMethods.map((method) => ({
       value: method,
-      label: PAYMENT_METHOD_LABELS[method],
+      label: paymentMethodLabel(method),
     })),
   );
 
@@ -265,10 +265,21 @@
     selectedProvider !== null && paymentMethodOptions.length > 0,
   );
 
+  const pixAutoEnabled = $derived(shell.activeFlags['billing.pix_auto'] === true);
+
+  const pricingVariant = $derived<string | null>(
+    shell.activeExperiments['pricing_cta_copy'] ?? null,
+  );
+
+  /**
+   * Price used for display. Falls back to any active price when no provider is
+   * selected, so the plans grid still renders readable pricing on a deployment
+   * without billing adapters.
+   */
   function priceFor(plan: PlanDto): PlanPriceDto | null {
     const provider = selectedProvider;
     if (!provider) {
-      return null;
+      return plan.prices.find((price) => price.active) ?? plan.prices[0] ?? null;
     }
     return (
       plan.prices.find(
@@ -294,6 +305,52 @@
 
   function isCurrentPlan(plan: PlanDto): boolean {
     return currentSubscription !== null && currentSubscription.planKey === plan.planKey;
+  }
+
+  /** Pro plan (or the first paid plan) that carries the A/B tested CTA copy. */
+  const experimentPlanKey = $derived.by<string | null>(() => {
+    const paid = activePlans.filter((plan) => !plan.isFree);
+    const pro = paid.find((plan) => plan.planKey.toLowerCase().includes('pro'));
+    return (pro ?? paid[0])?.planKey ?? null;
+  });
+
+  const checkoutEnabled = $derived(providers.length > 0);
+
+  function ctaLabel(plan: PlanDto): string {
+    if (isCurrentPlan(plan)) {
+      return t('billing.common.currentPlan');
+    }
+    if (pricingVariant !== null && plan.planKey === experimentPlanKey) {
+      if (pricingVariant === 'control') {
+        return t('billing.plans.ctaControl');
+      }
+      if (pricingVariant === 'variant_a') {
+        return t('billing.plans.ctaVariantA');
+      }
+    }
+    return t('billing.plans.choosePlan');
+  }
+
+  function checkoutButtonLabel(plan: PlanDto): string {
+    if (isCurrentPlan(plan)) {
+      return t('billing.common.currentPlan');
+    }
+    if (!checkoutEnabled) {
+      return t('billing.plans.checkoutDisabledNoProvider');
+    }
+    return ctaLabel(plan);
+  }
+
+  function trackCheckoutStarted(): void {
+    if (pricingVariant === null) {
+      return;
+    }
+    void fetch('/experiments/pricing_cta_copy/outcome', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: csrfHeaders(),
+      body: JSON.stringify({ outcomeKey: 'checkout_started' }),
+    }).catch(() => undefined);
   }
 
   let checkoutOpen = $state(false);
@@ -367,6 +424,10 @@
     const price = priceFor(plan);
     if (!provider || !price) {
       return;
+    }
+    /** Only the experiment plan may be attributed to `pricing_cta_copy`. */
+    if (plan.planKey === experimentPlanKey) {
+      trackCheckoutStarted();
     }
     const baseUrl = typeof window !== 'undefined' ? window.location.origin : '';
     selectedPlan = plan;
@@ -493,29 +554,28 @@
         <Alert variant="warning">
           <CircleAlert class="mt-0.5 size-5 shrink-0 text-warning" aria-hidden="true" />
           <AlertDescription class="text-foreground/90">
-            No billing provider is configured for this application.
+            {t('billing.plans.noProviderNotice')}
           </AlertDescription>
         </Alert>
       </div>
     {:else}
       <Card>
         <CardHeader>
-          <CardTitle as="h2">Provider</CardTitle>
+          <CardTitle as="h2">{t('billing.common.provider')}</CardTitle>
           <CardDescription>
-            Prices, payment methods and payer fields below follow the selected provider's declared
-            capabilities. Merchant country: {merchantCountry}.
+            {t('billing.plans.providerDescription', { country: merchantCountry })}
           </CardDescription>
         </CardHeader>
 
         <CardContent class="grid gap-6">
           <div class="grid gap-2 sm:max-w-sm">
-            <Label for="billing-provider">Billing provider</Label>
+            <Label for="billing-provider">{t('billing.plans.selectProviderLabel')}</Label>
             <Select
               id="billing-provider"
               bind:value={selectedProviderValue}
               name="provider"
               options={providerOptions}
-              placeholder="Select a provider"
+              placeholder={t('billing.plans.selectProviderPlaceholder')}
             />
           </div>
 
@@ -534,12 +594,11 @@
                 {/if}
                 <Badge variant="outline">
                   <ShieldCheck class="size-3.5 shrink-0" aria-hidden="true" />
-                  {TAX_ID_POLICY_LABELS[taxIdPolicy]}
+                  {taxIdPolicyLabel(taxIdPolicy)}
                 </Badge>
                 <Badge variant={selectedMethods.length > 0 ? 'info' : 'destructive'}>
                   <CreditCard class="size-3.5 shrink-0" aria-hidden="true" />
-                  <span class="tabular-nums">{selectedMethods.length}</span>
-                  payment methods
+                  {t('billing.plans.paymentMethodsCount', { count: selectedMethods.length })}
                 </Badge>
               </div>
 
@@ -577,96 +636,113 @@
           {/if}
         </CardContent>
       </Card>
+    {/if}
 
-      <section class="grid gap-4" aria-labelledby="billing-plans-heading">
+    <section class="grid gap-4" aria-labelledby="billing-plans-heading">
+      <div class="flex flex-wrap items-center gap-2">
         <h2 id="billing-plans-heading" class="text-lg font-semibold tracking-tight">
           {t('nav.plans')}
         </h2>
-
-        {#if activePlans.length === 0}
-          <p class="text-sm text-muted-foreground">
-            {t('common.empty')}
-          </p>
-        {:else}
-          <div class="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
-            {#each planCards as card (card.plan.id)}
-              <Card>
-                <CardHeader>
-                  <div class="flex flex-wrap items-center gap-2">
-                    <CardTitle as="h3">{card.plan.name}</CardTitle>
-                    {#if isCurrentPlan(card.plan)}
-                      <Badge variant="success">
-                        <CheckCircle2 class="size-3.5 shrink-0" aria-hidden="true" />
-                        Current plan
-                      </Badge>
-                    {/if}
-                  </div>
-                  <CardDescription>{card.plan.description ?? ''}</CardDescription>
-                </CardHeader>
-
-                <CardContent class="grid gap-4">
-                  <div class="grid gap-1">
-                    {#if card.price}
-                      <p class="flex flex-wrap items-baseline gap-2">
-                        <span class="text-2xl font-semibold tabular-nums">
-                          {formatMoney(card.price.amount)}
-                        </span>
-                        <span class="text-sm text-muted-foreground">
-                          {intervalLabel(card.price.interval)}
-                        </span>
-                      </p>
-                    {:else if card.plan.isFree}
-                      <p class="text-2xl font-semibold tabular-nums">
-                        Free
-                      </p>
-                    {:else}
-                      <p class="text-sm text-muted-foreground">
-                        Not available from this provider.
-                      </p>
-                    {/if}
-                  </div>
-
-                  {#if card.plan.features.length > 0}
-                    <ul class="grid gap-2">
-                      {#each card.plan.features as feature (feature)}
-                        <li class="flex items-start gap-2 text-sm">
-                          <CheckCircle2
-                            class="mt-0.5 size-4 shrink-0 text-success"
-                            aria-hidden="true"
-                          />
-                          <span>{feature}</span>
-                        </li>
-                      {/each}
-                    </ul>
-                  {/if}
-                </CardContent>
-
-                <CardFooter>
-                  {#if card.price && !card.plan.isFree}
-                    <Button
-                      disabled={!canCheckout || isCurrentPlan(card.plan)}
-                      onclick={() => openCheckout(card.plan)}
-                    >
-                      {isCurrentPlan(card.plan) ? 'Current plan' : 'Choose plan'}
-                      <span class="sr-only">{card.plan.name}</span>
-                    </Button>
-                  {:else if card.plan.isFree}
-                    <Button variant="outline" disabled>Included</Button>
-                  {:else}
-                    <Button variant="outline" disabled>Unavailable</Button>
-                  {/if}
-                </CardFooter>
-              </Card>
-            {/each}
-          </div>
+        {#if pixAutoEnabled}
+          <Badge variant="info">{t('billing.plans.pixAutoBadge')}</Badge>
         {/if}
-      </section>
-    {/if}
+        {#if pricingVariant}
+          <Badge variant="secondary">
+            {t('billing.plans.experimentBadge', { variant: pricingVariant })}
+          </Badge>
+        {/if}
+      </div>
+
+      {#if activePlans.length === 0}
+        <p class="text-sm text-muted-foreground">
+          {t('common.empty')}
+        </p>
+      {:else}
+        <div class="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
+          {#each planCards as card (card.plan.id)}
+            <Card>
+              <CardHeader>
+                <div class="flex flex-wrap items-center gap-2">
+                  <CardTitle as="h3">{card.plan.name}</CardTitle>
+                  {#if isCurrentPlan(card.plan)}
+                    <Badge variant="success">
+                      <CheckCircle2 class="size-3.5 shrink-0" aria-hidden="true" />
+                      {t('billing.common.currentPlan')}
+                    </Badge>
+                  {/if}
+                </div>
+                <CardDescription>{card.plan.description ?? ''}</CardDescription>
+              </CardHeader>
+
+              <CardContent class="grid gap-4">
+                <div class="grid gap-1">
+                  {#if card.price}
+                    <p class="flex flex-wrap items-baseline gap-2">
+                      <span class="text-2xl font-semibold tabular-nums">
+                        {formatMoney(card.price.amount)}
+                      </span>
+                      <span class="text-sm text-muted-foreground">
+                        {intervalLabel(card.price.interval)}
+                      </span>
+                    </p>
+                  {:else if card.plan.isFree}
+                    <p class="text-2xl font-semibold tabular-nums">
+                      {t('billing.common.free')}
+                    </p>
+                  {:else}
+                    <p class="text-sm text-muted-foreground">
+                      {t('billing.plans.notAvailableFromProvider')}
+                    </p>
+                  {/if}
+                </div>
+
+                {#if card.plan.features.length > 0}
+                  <ul class="grid gap-2">
+                    {#each card.plan.features as feature (feature)}
+                      <li class="flex items-start gap-2 text-sm">
+                        <CheckCircle2
+                          class="mt-0.5 size-4 shrink-0 text-success"
+                          aria-hidden="true"
+                        />
+                        <span>{feature}</span>
+                      </li>
+                    {/each}
+                  </ul>
+                {/if}
+              </CardContent>
+
+              <CardFooter class="flex-col items-stretch gap-2">
+                {#if card.price && !card.plan.isFree}
+                  <Button
+                    disabled={!canCheckout || isCurrentPlan(card.plan)}
+                    onclick={() => openCheckout(card.plan)}
+                  >
+                    {checkoutButtonLabel(card.plan)}
+                    <span class="sr-only">{card.plan.name}</span>
+                  </Button>
+                {:else if card.plan.isFree}
+                  <Button variant="outline" disabled>{t('billing.common.included')}</Button>
+                {:else}
+                  <Button variant="outline" disabled>{t('billing.common.unavailable')}</Button>
+                {/if}
+                {#if !card.plan.isFree && !canCheckout}
+                  <p class="text-xs text-muted-foreground">
+                    {t('billing.plans.noProviderCheckoutHint')}
+                  </p>
+                {/if}
+              </CardFooter>
+            </Card>
+          {/each}
+        </div>
+      {/if}
+    </section>
 
     <Dialog
       bind:open={checkoutOpen}
-      title={selectedPlan ? `Checkout: ${selectedPlan.name}` : 'Checkout'}
-      description="Confirm the payment method and payer details for this plan."
+      title={selectedPlan
+        ? t('billing.plans.checkoutTitle', { plan: selectedPlan.name })
+        : t('billing.plans.checkoutTitleDefault')}
+      description={t('billing.plans.checkoutDescription')}
     >
       <form class="grid gap-4" novalidate onsubmit={handleCheckoutSubmit}>
         {#if selectedPlan}
@@ -688,14 +764,14 @@
         {/if}
 
         <div class="grid gap-2">
-          <Label for="checkout-payment-method">Payment method</Label>
+          <Label for="checkout-payment-method">{t('billing.plans.paymentMethodLabel')}</Label>
           <Select
             id="checkout-payment-method"
             value={checkoutForm.paymentMethod}
             onValueChange={setPaymentMethod}
             name="payment_method"
             options={paymentMethodOptions}
-            placeholder="Select a payment method"
+            placeholder={t('billing.plans.paymentMethodPlaceholder')}
             disabled={checkoutProcessing || paymentMethodOptions.length === 0}
           />
         </div>
@@ -716,7 +792,7 @@
         </div>
 
         <div class="grid gap-2">
-          <Label for="checkout-name">{t('auth.name')} (optional)</Label>
+          <Label for="checkout-name">{t('billing.plans.nameOptional')}</Label>
           <Input
             id="checkout-name"
             value={checkoutForm.payer.name ?? ''}
@@ -731,28 +807,25 @@
         {#if collectsPayerTaxFields}
           <fieldset class="grid gap-4 rounded-lg border border-border p-4">
             <legend class="px-1 text-sm font-medium">
-              Payer tax details
+              {t('billing.plans.taxDetailsLegend')}
               {#if requiresPayerTaxFields}
                 <span class="text-destructive">*</span>
               {/if}
             </legend>
             <p id="checkout-tax-hint" class="text-sm text-muted-foreground">
-              {#if requiresPayerTaxFields}
-                This provider requires a tax identifier and phone number for the selected payment
-                method.
-              {:else}
-                This provider accepts optional tax details. Leave them blank to skip.
-              {/if}
+              {requiresPayerTaxFields
+                ? t('billing.plans.taxDetailsRequiredHint')
+                : t('billing.plans.taxDetailsOptionalHint')}
             </p>
 
             <div class="grid gap-4 sm:grid-cols-2">
               <div class="grid gap-2">
-                <Label for="checkout-tax-id-type">Tax identifier type</Label>
+                <Label for="checkout-tax-id-type">{t('billing.plans.taxIdTypeLabel')}</Label>
                 <Select
                   id="checkout-tax-id-type"
                   value={checkoutForm.payer.taxIdType ?? 'cpf'}
                   name="tax_id_type"
-                  options={TAX_ID_TYPE_OPTIONS}
+                  options={taxIdTypeOptions}
                   disabled={checkoutProcessing}
                   aria-describedby="checkout-tax-hint"
                   onValueChange={setTaxIdType}
@@ -760,7 +833,7 @@
               </div>
 
               <div class="grid gap-2">
-                <Label for="checkout-tax-id">Tax identifier</Label>
+                <Label for="checkout-tax-id">{t('billing.plans.taxIdLabel')}</Label>
                 <Input
                   id="checkout-tax-id"
                   value={checkoutForm.payer.taxId ?? ''}
@@ -778,7 +851,7 @@
               </div>
 
               <div class="grid gap-2">
-                <Label for="checkout-phone">Phone</Label>
+                <Label for="checkout-phone">{t('billing.plans.phoneLabel')}</Label>
                 <Input
                   id="checkout-phone"
                   value={checkoutForm.payer.phone ?? ''}
@@ -795,7 +868,7 @@
               </div>
 
               <div class="grid gap-2">
-                <Label for="checkout-country">Country</Label>
+                <Label for="checkout-country">{t('billing.plans.countryLabel')}</Label>
                 <Input
                   id="checkout-country"
                   value={checkoutForm.payer.country ?? ''}
@@ -833,7 +906,7 @@
             type="submit"
             disabled={checkoutProcessing || !canCheckout || checkoutForm.paymentMethod === ''}
           >
-            Continue to payment
+            {t('billing.plans.continueToPayment')}
           </Button>
         </div>
       </form>

@@ -1,11 +1,15 @@
 <script lang="ts">
+  import { onDestroy } from 'svelte';
   import { Link, router } from '@inertiajs/svelte';
   import {
     Bell,
     Check,
     CheckCheck,
     ChevronRight,
+    Clock,
     ExternalLink,
+    Loader2,
+    Send,
     SlidersHorizontal,
   } from '@lucide/svelte';
   import AppLayout from '@/layouts/AppLayout.svelte';
@@ -23,6 +27,12 @@
   import Tabs from '@/components/ui/Tabs.svelte';
   import type { SelectOption, TabItem } from '@/components/ui';
   import { useI18n } from '@/lib/i18n.svelte';
+  import {
+    emitNotificationUpdated,
+    scheduleTestNotification,
+    triggerTestNotification,
+    useShell,
+  } from '@/lib/shell.svelte';
   import { cn } from '@/lib/utils';
   import type { NotificationsIndexPageProps } from '@/types/notifications';
 
@@ -31,6 +41,80 @@
   const i18n = useI18n();
   const t = i18n.t;
   const formatDate = i18n.formatDate;
+  const shell = useShell();
+
+  let simCategory = $state('system');
+  let simKind = $state('info');
+  let simSending = $state(false);
+  let simScheduled = $state(false);
+  let simScheduledTimer: number | null = null;
+  let simFeedback = $state<{ type: 'success' | 'error'; message: string } | null>(null);
+
+  const simCategoryOptions = $derived<SelectOption[]>([
+    { value: 'system', label: t('notifications.simulator.category.system') },
+    { value: 'billing', label: t('notifications.simulator.category.billing') },
+    { value: 'security', label: t('notifications.simulator.category.security') },
+    { value: 'team', label: t('notifications.simulator.category.team') },
+  ]);
+
+  const simKindOptions = $derived<SelectOption[]>([
+    { value: 'info', label: t('notifications.simulator.kind.info') },
+    { value: 'success', label: t('notifications.simulator.kind.success') },
+    { value: 'warning', label: t('notifications.simulator.kind.warning') },
+    { value: 'billing', label: t('notifications.simulator.kind.billing') },
+  ]);
+
+  /**
+   * The scheduled toast is still created by the module-level timer; only the UI
+   * hint needs to expire, otherwise it would stay on screen forever.
+   */
+  function clearScheduledHint(): void {
+    if (simScheduledTimer !== null && typeof window !== 'undefined') {
+      window.clearTimeout(simScheduledTimer);
+    }
+    simScheduledTimer = null;
+    simScheduled = false;
+  }
+
+  function scheduleHintClear(): void {
+    if (typeof window === 'undefined') {
+      return;
+    }
+    if (simScheduledTimer !== null) {
+      window.clearTimeout(simScheduledTimer);
+    }
+    simScheduledTimer = window.setTimeout(() => {
+      simScheduledTimer = null;
+      simScheduled = false;
+    }, 3500);
+  }
+
+  onDestroy(clearScheduledHint);
+
+  async function sendTestNow(): Promise<void> {
+    if (simSending) {
+      return;
+    }
+    simSending = true;
+    simFeedback = null;
+    clearScheduledHint();
+    try {
+      await triggerTestNotification({ category: simCategory, kind: simKind });
+      simFeedback = { type: 'success', message: t('notifications.simulator.sentSuccess') };
+      applyFilters();
+    } catch {
+      simFeedback = { type: 'error', message: t('notifications.simulator.sendError') };
+    } finally {
+      simSending = false;
+    }
+  }
+
+  function sendTestDelayed(): void {
+    simFeedback = null;
+    scheduleTestNotification({ category: simCategory, kind: simKind }, 3000);
+    simScheduled = true;
+    scheduleHintClear();
+  }
 
   const ALL_CATEGORIES = '__all__';
 
@@ -124,6 +208,7 @@
       {
         preserveScroll: true,
         onSuccess: () => {
+          emitNotificationUpdated();
           applyFilters();
         },
         onError: () => {
@@ -142,11 +227,11 @@
     }
     actionError = null;
     markingAll = true;
-    const payload =
-      selectedCategory !== ALL_CATEGORIES ? { category: selectedCategory } : {};
+    const payload = selectedCategory !== ALL_CATEGORIES ? { category: selectedCategory } : {};
     router.post('/notifications/read-all', payload, {
       preserveScroll: true,
       onSuccess: () => {
+        emitNotificationUpdated();
         applyFilters();
       },
       onError: () => {
@@ -261,6 +346,66 @@
       </div>
     {/if}
 
+    {#if shell.canSimulateNotifications}
+      <Card class="border-primary/30 bg-primary/5">
+        <CardHeader>
+          <CardTitle as="h2">{t('notifications.simulator.title')}</CardTitle>
+          <CardDescription>{t('notifications.simulator.description')}</CardDescription>
+        </CardHeader>
+        <CardContent class="grid gap-4">
+          <div class="grid gap-3 sm:grid-cols-2 lg:max-w-lg">
+            <div class="grid gap-1.5">
+              <Label for="sim-category">{t('notifications.simulator.categoryLabel')}</Label>
+              <Select id="sim-category" bind:value={simCategory} options={simCategoryOptions} />
+            </div>
+            <div class="grid gap-1.5">
+              <Label for="sim-kind">{t('notifications.simulator.kindLabel')}</Label>
+              <Select id="sim-kind" bind:value={simKind} options={simKindOptions} />
+            </div>
+          </div>
+
+          <div class="flex flex-wrap items-center gap-2">
+            <Button
+              type="button"
+              disabled={simSending}
+              onclick={() => {
+                void sendTestNow();
+              }}
+            >
+              {#if simSending}
+                <Loader2 class="size-4 shrink-0 animate-spin" aria-hidden="true" />
+              {:else}
+                <Send class="size-4 shrink-0" aria-hidden="true" />
+              {/if}
+              {simSending
+                ? t('notifications.simulator.sending')
+                : t('notifications.simulator.sendNow')}
+            </Button>
+            <Button type="button" variant="outline" onclick={sendTestDelayed}>
+              <Clock class="size-4 shrink-0" aria-hidden="true" />
+              {t('notifications.simulator.sendDelayed')}
+            </Button>
+          </div>
+
+          {#if simScheduled}
+            <p role="status" aria-live="polite" class="text-xs font-medium text-foreground">
+              {t('notifications.simulator.scheduledHint')}
+            </p>
+          {/if}
+
+          {#if simFeedback}
+            <Alert
+              variant={simFeedback.type === 'success' ? 'success' : 'destructive'}
+              role="status"
+              aria-live="polite"
+            >
+              <AlertDescription>{simFeedback.message}</AlertDescription>
+            </Alert>
+          {/if}
+        </CardContent>
+      </Card>
+    {/if}
+
     <div class="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
       <Tabs value={activeTab} tabs={filterTabs} onValueChange={onTabChange} />
 
@@ -299,20 +444,28 @@
             {#each notifications as item (item.id)}
               <li
                 class={cn(
-                  'flex flex-col gap-3 rounded-lg border p-4 sm:flex-row sm:items-start sm:justify-between',
+                  'flex flex-col gap-3 rounded-lg border p-4 transition-colors sm:flex-row sm:items-start sm:justify-between',
                   item.readAt === null
-                    ? 'border-primary/40 bg-primary/5'
-                    : 'border-border bg-card',
+                    ? 'border-l-4 border-l-primary border-border bg-primary/5'
+                    : 'border-border bg-card/60',
                 )}
               >
                 <div class="grid min-w-0 gap-1.5">
                   <div class="flex flex-wrap items-center gap-2">
                     {#if item.readAt === null}
-                      <span class="size-2 shrink-0 rounded-full bg-primary">
+                      <span
+                        class="size-2 shrink-0 rounded-full bg-primary motion-safe:animate-pulse"
+                      >
                         <span class="sr-only">{t('notifications.status.unread')}</span>
                       </span>
                     {/if}
-                    <h3 class="text-sm font-semibold text-foreground">{item.title}</h3>
+                    <h3
+                      class={item.readAt === null
+                        ? 'text-sm font-semibold text-foreground'
+                        : 'text-sm font-medium text-muted-foreground'}
+                    >
+                      {item.title}
+                    </h3>
                     <Badge variant="outline">
                       {categoryLabelByKey[item.category] ?? item.category}
                     </Badge>
