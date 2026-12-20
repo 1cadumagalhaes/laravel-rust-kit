@@ -1,0 +1,527 @@
+import { useEffect, useRef, useState } from 'react';
+import { Link } from '@inertiajs/react';
+import * as DialogPrimitive from '@radix-ui/react-dialog';
+import {
+  Bell,
+  Building2,
+  CreditCard,
+  Flag,
+  FolderKanban,
+  Gauge,
+  Globe,
+  HardDrive,
+  Home,
+  KeyRound,
+  LayoutDashboard,
+  LayoutGrid,
+  Link as LinkIcon,
+  ListChecks,
+  Mail,
+  Menu,
+  Moon,
+  Palette,
+  Receipt,
+  ScrollText,
+  Settings,
+  ShieldCheck,
+  Sun,
+  User,
+  Users,
+  X,
+  type LucideIcon,
+} from 'lucide-react';
+import AccountSwitcher from '@/components/shell/AccountSwitcher';
+import UserMenu from '@/components/shell/UserMenu';
+import { useI18n } from '@/hooks/useI18n';
+import { useShell } from '@/hooks/useShell';
+import { useTheme } from '@/hooks/useTheme';
+import { cn } from '@/lib/utils';
+import type { NavItemDto } from '@/types/generated';
+
+const ICONS: Record<string, LucideIcon> = {
+  home: Home,
+  house: Home,
+  dashboard: LayoutDashboard,
+  'layout-dashboard': LayoutDashboard,
+  settings: Settings,
+  user: User,
+  users: Users,
+  shield: ShieldCheck,
+  'shield-check': ShieldCheck,
+  palette: Palette,
+  building: Building2,
+  'building-2': Building2,
+  mail: Mail,
+  'credit-card': CreditCard,
+  receipt: Receipt,
+  payments: Receipt,
+  key: KeyRound,
+  'key-round': KeyRound,
+  globe: Globe,
+  bell: Bell,
+  'hard-drive': HardDrive,
+  link: LinkIcon,
+  'folder-kanban': FolderKanban,
+  gauge: Gauge,
+  flag: Flag,
+  'scroll-text': ScrollText,
+  'list-checks': ListChecks,
+};
+
+const FALLBACK_ICON: LucideIcon = LayoutGrid;
+
+const KNOWN_LABELS_BY_PATH: Readonly<Record<string, string>> = {
+  '/dashboard': 'nav.dashboard',
+  '/projects': 'nav.projects',
+  '/notifications': 'nav.notifications',
+  '/storage': 'nav.storage',
+  '/settings/profile': 'nav.profile',
+  '/settings/security': 'nav.security',
+  '/settings/appearance': 'nav.appearance',
+  '/settings/privacy': 'nav.privacy',
+  '/settings/connections': 'nav.connections',
+  '/settings/api-keys': 'nav.apiKeys',
+  '/organizations/settings': 'nav.workspaceSettings',
+  '/settings/account': 'nav.workspaceSettings',
+  '/organizations/members': 'nav.members',
+  '/settings/members': 'nav.members',
+  '/organizations/invitations': 'nav.invitations',
+  '/billing': 'nav.billing',
+  '/billing/plans': 'nav.plans',
+  '/billing/subscription': 'nav.subscription',
+  '/billing/payments': 'nav.payments',
+  '/admin': 'nav.admin.overview',
+  '/admin/users': 'nav.admin.users',
+  '/admin/accounts': 'nav.admin.accounts',
+  '/admin/billing': 'nav.admin.billing',
+  '/admin/flags': 'nav.admin.flags',
+  '/admin/audit': 'nav.admin.audit',
+  '/admin/jobs': 'nav.admin.jobs',
+};
+
+const PERSONAL_SETTINGS_PATHS: readonly string[] = [
+  '/settings/profile',
+  '/settings/security',
+  '/settings/appearance',
+  '/settings/privacy',
+  '/settings/connections',
+  '/settings/api-keys',
+];
+const EXTRA_SETTINGS_PATHS: readonly string[] = [
+  '/settings/privacy',
+  '/settings/connections',
+  '/settings/api-keys',
+];
+const WORKSPACE_SETTINGS_PATHS: readonly string[] = ['/organizations/settings', '/settings/account'];
+const MEMBERS_PATHS: readonly string[] = ['/organizations/members', '/settings/members'];
+
+interface NavLinkItem {
+  id: string;
+  href: string;
+  label: string;
+  icon: LucideIcon;
+}
+
+interface NavSection {
+  id: string;
+  label?: string;
+  items: NavLinkItem[];
+}
+
+function resolveIcon(name: string): LucideIcon {
+  const key = name.trim().toLowerCase();
+  return ICONS[key] ?? FALLBACK_ICON;
+}
+
+function normalizePath(rawUrl: string): string {
+  const path = rawUrl.split('?')[0] ?? '/';
+  const trimmed = path.replace(/\/+$/, '');
+  return trimmed === '' ? '/' : trimmed;
+}
+
+function pathMatches(current: string, target: string): boolean {
+  return current === target || (target !== '/' && current.startsWith(`${target}/`));
+}
+
+function navLinkClass(active: boolean): string {
+  return cn(
+    'relative flex min-h-11 items-center gap-2.5 rounded-lg px-3 py-2 text-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring md:min-h-10',
+    active
+      ? 'bg-sidebar-accent font-semibold text-sidebar-accent-foreground'
+      : 'font-medium text-muted-foreground hover:bg-sidebar-accent/60 hover:text-sidebar-accent-foreground',
+  );
+}
+
+export interface AppSidebarProps {
+  className?: string;
+}
+
+export function AppSidebar({ className }: AppSidebarProps) {
+  const {
+    page,
+    shell,
+    user,
+    activeAccount,
+    showAccountSwitcher,
+    sortedNavigation,
+    adminNavigation,
+  } = useShell();
+  const { t } = useI18n();
+  const { resolvedTheme, toggleTheme } = useTheme();
+
+  const [mobileOpen, setMobileOpen] = useState(false);
+  const menuButtonRef = useRef<HTMLButtonElement | null>(null);
+
+  useEffect(() => {
+    setMobileOpen(false);
+  }, [page.url]);
+
+  const brandHref = user ? '/dashboard' : '/';
+  const brandLetter = shell.appName.trim().charAt(0);
+  const brandInitial = brandLetter === '' ? 'K' : brandLetter.toUpperCase();
+
+  function resolveItemLabel(item: NavItemDto): string {
+    const path = normalizePath(item.href);
+    const labelKey = KNOWN_LABELS_BY_PATH[path];
+    return labelKey ? t(labelKey) : item.label;
+  }
+
+  const hasStandaloneInvitations = sortedNavigation.some((item) => {
+    const path = normalizePath(item.href);
+    const id = item.id.toLowerCase();
+    return path.startsWith('/organizations/invitations') || id.includes('invitation');
+  });
+
+  const adminRootPath = ((): string => {
+    if (adminNavigation.length === 0) {
+      return '/admin';
+    }
+    const sorted = [...adminNavigation].sort((left, right) => {
+      const leftPath = normalizePath(left.href);
+      const rightPath = normalizePath(right.href);
+      return leftPath.length - rightPath.length || left.order - right.order;
+    });
+    const root = sorted[0];
+    return root ? normalizePath(root.href) : '/admin';
+  })();
+
+  function isActive(href: string): boolean {
+    const current = normalizePath(page.url ?? '/');
+    const target = normalizePath(href);
+    if (target === '/billing') {
+      return pathMatches(current, '/billing');
+    }
+    if (WORKSPACE_SETTINGS_PATHS.includes(target)) {
+      return WORKSPACE_SETTINGS_PATHS.some((path) => pathMatches(current, path));
+    }
+    if (MEMBERS_PATHS.includes(target)) {
+      if (MEMBERS_PATHS.some((path) => pathMatches(current, path))) {
+        return true;
+      }
+      return !hasStandaloneInvitations && pathMatches(current, '/organizations/invitations');
+    }
+    if (target === adminRootPath) {
+      return current === adminRootPath;
+    }
+    return pathMatches(current, target);
+  }
+
+  const primaryNav: NavLinkItem[] = (() => {
+    const items: NavLinkItem[] = [];
+    const navigation = sortedNavigation;
+    const dashboardItem = navigation.find(
+      (item) => normalizePath(item.href) === '/dashboard' || item.id.toLowerCase() === 'dashboard',
+    );
+
+    if (dashboardItem) {
+      items.push({
+        id: dashboardItem.id,
+        href: dashboardItem.href,
+        label: resolveItemLabel(dashboardItem),
+        icon: resolveIcon(dashboardItem.icon),
+      });
+    } else {
+      items.push({
+        id: 'dashboard',
+        href: '/dashboard',
+        label: t('nav.dashboard'),
+        icon: LayoutDashboard,
+      });
+    }
+
+    for (const item of navigation) {
+      if (dashboardItem && item.id === dashboardItem.id) {
+        continue;
+      }
+      if (
+        !dashboardItem &&
+        (normalizePath(item.href) === '/dashboard' || item.id.toLowerCase() === 'dashboard')
+      ) {
+        continue;
+      }
+      const path = normalizePath(item.href);
+      if (PERSONAL_SETTINGS_PATHS.includes(path) || path === '/settings') {
+        continue;
+      }
+      items.push({
+        id: item.id,
+        href: item.href,
+        label: resolveItemLabel(item),
+        icon: resolveIcon(item.icon),
+      });
+    }
+
+    return items;
+  })();
+
+  const settingsNav: NavLinkItem[] = (() => {
+    if (!user) {
+      return [];
+    }
+    const items: NavLinkItem[] = [
+      {
+        id: 'settings-profile',
+        href: '/settings/profile',
+        label: t('nav.profile'),
+        icon: User,
+      },
+    ];
+    const securityItem = sortedNavigation.find(
+      (item) =>
+        normalizePath(item.href) === '/settings/security' ||
+        item.id.toLowerCase().includes('security'),
+    );
+    if (securityItem) {
+      items.push({
+        id: 'settings-security',
+        href: securityItem.href,
+        label: resolveItemLabel(securityItem),
+        icon: resolveIcon(securityItem.icon),
+      });
+    }
+    items.push({
+      id: 'settings-appearance',
+      href: '/settings/appearance',
+      label: t('nav.appearance'),
+      icon: Palette,
+    });
+    for (const extraPath of EXTRA_SETTINGS_PATHS) {
+      const match = sortedNavigation.find((item) => normalizePath(item.href) === extraPath);
+      if (match) {
+        items.push({
+          id: `settings-${match.id}`,
+          href: match.href,
+          label: resolveItemLabel(match),
+          icon: resolveIcon(match.icon),
+        });
+      }
+    }
+    return items;
+  })();
+
+  const adminNavItems: NavLinkItem[] = adminNavigation.map((item) => ({
+    id: `admin-${item.id}`,
+    href: item.href,
+    label: resolveItemLabel(item),
+    icon: resolveIcon(item.icon),
+  }));
+
+  const navSections: NavSection[] = (() => {
+    const sections: NavSection[] = [{ id: 'primary', items: primaryNav }];
+    if (settingsNav.length > 0) {
+      sections.push({ id: 'settings', label: t('nav.settings'), items: settingsNav });
+    }
+    return sections;
+  })();
+
+  function renderNavLink(item: NavLinkItem) {
+    const active = isActive(item.href);
+    const Icon = item.icon;
+    return (
+      <Link
+        key={item.id}
+        href={item.href}
+        aria-current={active ? 'page' : undefined}
+        className={navLinkClass(active)}
+      >
+        {active ? (
+          <span
+            className="absolute inset-y-2.5 start-0.5 w-[2.5px] rounded-full bg-primary"
+            aria-hidden="true"
+          />
+        ) : null}
+        <Icon
+          className={cn('size-4 shrink-0', active ? 'text-primary' : 'text-muted-foreground')}
+          aria-hidden="true"
+        />
+        <span className="truncate">{item.label}</span>
+      </Link>
+    );
+  }
+
+  function renderSidebarBody(mobile: boolean) {
+    return (
+      <>
+        <div className="flex min-h-14 items-center justify-between gap-2 px-3 pt-2.5 pb-1.5">
+          <Link
+            href={brandHref}
+            className="inline-flex min-h-10 min-w-0 flex-1 items-center gap-2.5 rounded-lg px-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          >
+            <span
+              className="flex size-7 shrink-0 items-center justify-center rounded-lg bg-primary text-xs font-semibold text-primary-foreground shadow-2xs"
+              aria-hidden="true"
+            >
+              {brandInitial}
+            </span>
+            <span className="truncate text-sm font-semibold tracking-tight text-sidebar-foreground">
+              {shell.appName}
+            </span>
+          </Link>
+          <div className="flex shrink-0 items-center gap-1">
+            <button
+              type="button"
+              className="inline-flex min-h-10 min-w-10 shrink-0 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-sidebar-accent/70 hover:text-sidebar-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring md:min-h-8 md:min-w-8"
+              aria-label={t('common.theme.toggle')}
+              title={resolvedTheme === 'dark' ? t('common.theme.light') : t('common.theme.dark')}
+              onClick={toggleTheme}
+            >
+              {resolvedTheme === 'dark' ? (
+                <Sun className="size-4" aria-hidden="true" />
+              ) : (
+                <Moon className="size-4" aria-hidden="true" />
+              )}
+            </button>
+            {mobile ? (
+              <DialogPrimitive.Close
+                className="-me-0.5 inline-flex size-11 shrink-0 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-sidebar-accent/60 hover:text-sidebar-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                aria-label={t('app.closeNavigation')}
+              >
+                <X className="size-4" aria-hidden="true" />
+              </DialogPrimitive.Close>
+            ) : null}
+          </div>
+        </div>
+
+        {showAccountSwitcher && activeAccount ? (
+          <div className="px-2.5 pt-1 pb-2">
+            <AccountSwitcher />
+          </div>
+        ) : null}
+
+        <div className="min-h-0 flex-1 overflow-y-auto px-3 py-3">
+          <nav aria-label={t('app.primaryNavigation')}>
+            <div className="grid gap-5">
+              {navSections.map((section) => (
+                <div key={section.id} className="grid gap-1">
+                  {section.label ? (
+                    <p className="px-2.5 pb-1 text-xs font-medium text-muted-foreground">
+                      {section.label}
+                    </p>
+                  ) : null}
+                  <ul className="grid gap-0.5">
+                    {section.items.map((item) => (
+                      <li key={item.id}>{renderNavLink(item)}</li>
+                    ))}
+                  </ul>
+                </div>
+              ))}
+            </div>
+          </nav>
+
+          {adminNavItems.length > 0 ? (
+            <nav
+              className="mt-5 grid gap-1 border-t border-sidebar-border/80 pt-4"
+              aria-label={t('nav.platformAdmin')}
+              data-testid="platform-admin-nav"
+            >
+              <p className="flex items-center gap-1.5 px-2.5 pb-1 text-xs font-medium text-muted-foreground">
+                <span
+                  className="inline-flex size-4 shrink-0 items-center justify-center rounded bg-muted text-muted-foreground"
+                  aria-hidden="true"
+                >
+                  <ShieldCheck className="size-3" />
+                </span>
+                <span className="truncate">{t('nav.platformAdmin')}</span>
+              </p>
+              <ul className="grid gap-0.5">
+                {adminNavItems.map((item) => (
+                  <li key={item.id}>{renderNavLink(item)}</li>
+                ))}
+              </ul>
+            </nav>
+          ) : null}
+        </div>
+
+        {user ? (
+          <div className="border-t border-sidebar-border/80 p-2.5">
+            <UserMenu />
+          </div>
+        ) : null}
+      </>
+    );
+  }
+
+  return (
+    <>
+      <div className="sticky top-0 z-20 flex min-h-14 items-center justify-between gap-3 border-b border-sidebar-border/80 bg-sidebar px-3 text-sidebar-foreground md:hidden">
+        <Link
+          href={brandHref}
+          className="inline-flex min-h-11 min-w-0 items-center gap-2 rounded-lg px-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        >
+          <span
+            className="flex size-7 shrink-0 items-center justify-center rounded-lg bg-primary text-xs font-semibold text-primary-foreground"
+            aria-hidden="true"
+          >
+            {brandInitial}
+          </span>
+          <span className="truncate text-sm font-semibold tracking-tight text-sidebar-foreground">
+            {shell.appName}
+          </span>
+        </Link>
+        <button
+          ref={menuButtonRef}
+          type="button"
+          className="inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center rounded-lg text-sidebar-foreground transition-colors hover:bg-sidebar-accent/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          aria-expanded={mobileOpen}
+          aria-controls="app-sidebar"
+          aria-haspopup="dialog"
+          aria-label={t('app.toggleNavigation')}
+          onClick={() => setMobileOpen(true)}
+        >
+          <Menu className="size-5" aria-hidden="true" />
+        </button>
+      </div>
+
+      <aside
+        className={cn(
+          'hidden bg-sidebar text-sidebar-foreground md:sticky md:top-0 md:flex md:h-dvh md:w-64 md:shrink-0 md:flex-col',
+          className,
+        )}
+      >
+        {renderSidebarBody(false)}
+      </aside>
+
+      <DialogPrimitive.Root open={mobileOpen} onOpenChange={setMobileOpen}>
+        <DialogPrimitive.Portal>
+          <DialogPrimitive.Overlay className="fixed inset-0 z-50 bg-overlay" />
+          <DialogPrimitive.Content
+            id="app-sidebar"
+            className="fixed inset-y-0 start-0 z-50 flex w-[min(18rem,86vw)] flex-col border-e border-sidebar-border bg-sidebar text-sidebar-foreground shadow-lg focus:outline-none"
+            onCloseAutoFocus={(event) => {
+              event.preventDefault();
+              menuButtonRef.current?.focus();
+            }}
+          >
+            <DialogPrimitive.Title className="sr-only">{shell.appName}</DialogPrimitive.Title>
+            <DialogPrimitive.Description className="sr-only">
+              {t('app.primaryNavigation')}
+            </DialogPrimitive.Description>
+            {renderSidebarBody(true)}
+          </DialogPrimitive.Content>
+        </DialogPrimitive.Portal>
+      </DialogPrimitive.Root>
+    </>
+  );
+}
+
+export default AppSidebar;
