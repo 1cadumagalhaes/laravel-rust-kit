@@ -13,6 +13,7 @@ export * from './Dialog';
 export * from './DropdownMenu';
 export * from './Input';
 export * from './Label';
+export * from './PasswordInput';
 export * from './RadioGroup';
 export * from './Select';
 export * from './Separator';

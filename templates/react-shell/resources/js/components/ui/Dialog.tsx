@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react';
 import { X } from 'lucide-react';
 import * as DialogPrimitive from '@radix-ui/react-dialog';
+import { useI18n } from '@/hooks/useI18n';
 import { cn } from '@/lib/utils';
 
 export interface DialogProps {
@@ -20,12 +21,15 @@ export function Dialog({
   onOpenChange,
   title,
   description = '',
-  closeLabel = 'Close',
+  closeLabel,
   className,
   trigger,
   footer,
   children,
 }: DialogProps) {
+  const { t } = useI18n();
+  const resolvedCloseLabel = closeLabel ?? t('app.close');
+
   return (
     <DialogPrimitive.Root open={open} onOpenChange={onOpenChange}>
       {trigger ? <DialogPrimitive.Trigger asChild>{trigger}</DialogPrimitive.Trigger> : null}
@@ -54,7 +58,7 @@ export function Dialog({
             </div>
             <DialogPrimitive.Close
               className="-me-2 -mt-2 inline-flex size-10 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
-              aria-label={closeLabel}
+              aria-label={resolvedCloseLabel}
             >
               <X className="size-4" aria-hidden="true" />
             </DialogPrimitive.Close>
