@@ -11,6 +11,7 @@ use toml_edit::{DocumentMut, InlineTable, Item, Table, TableLike, Value};
 use crate::errors::KitError;
 use crate::manifest::{MANIFEST_SCHEMA_VERSION, Manifest, validate_app_slug, validate_relative_path};
 use crate::registry::{ModuleSpec, available_module_ids, find_module, scaffold_template};
+use crate::{REACT_SHELL_FILES, SVELTE_SHELL_FILES, VUE_SHELL_FILES};
 
 pub const KIT_VERSION: &str = env!("CARGO_PKG_VERSION");
 pub const MODULES_REGISTERED_RS: &str = "src/modules/registered.rs";
@@ -68,23 +69,145 @@ pub fn parse_mail_driver(raw: &str) -> Result<&'static str, KitError> {
 ///
 /// # Errors
 ///
-/// Returns [`KitError::InvalidOption`] for non-Vue frontends, noting Phase 3
-/// support for React and Svelte.
+/// Returns [`KitError::InvalidOption`] for any frontend other than `vue`,
+/// `react`, or `svelte`.
 pub fn parse_frontend(raw: &str) -> Result<&'static str, KitError> {
     match raw.trim().to_ascii_lowercase().as_str() {
         "vue" => Ok("vue"),
-        "react" | "svelte" => Err(KitError::InvalidOption {
-            message: format!(
-                "frontend `{}` is planned for Phase 3; Phase 1 supports `vue`",
-                raw.trim()
-            ),
-        }),
+        "react" => Ok("react"),
+        "svelte" => Ok("svelte"),
         other => Err(KitError::InvalidOption {
             message: format!(
-                "unsupported frontend `{other}`; Phase 1 supports `vue` (react/svelte planned for Phase 3)"
+                "unsupported frontend `{other}` (expected: vue, react, or svelte)"
             ),
         }),
     }
+}
+
+/// Page file extension for a normalized frontend id.
+///
+/// # Errors
+///
+/// Returns [`KitError::InvalidOption`] for an unsupported frontend id.
+pub fn frontend_page_extension(frontend: &str) -> Result<&'static str, KitError> {
+    match frontend {
+        "vue" => Ok(".vue"),
+        "react" => Ok(".tsx"),
+        "svelte" => Ok(".svelte"),
+        other => Err(KitError::InvalidOption {
+            message: format!(
+                "unsupported frontend `{other}` (expected: vue, react, or svelte)"
+            ),
+        }),
+    }
+}
+
+/// Embedded shell directory name for a normalized frontend id.
+///
+/// # Errors
+///
+/// Returns [`KitError::InvalidOption`] for an unsupported frontend id.
+pub fn frontend_shell_name(frontend: &str) -> Result<&'static str, KitError> {
+    match frontend {
+        "vue" => Ok("vue-shell"),
+        "react" => Ok("react-shell"),
+        "svelte" => Ok("svelte-shell"),
+        other => Err(KitError::InvalidOption {
+            message: format!(
+                "unsupported frontend `{other}` (expected: vue, react, or svelte)"
+            ),
+        }),
+    }
+}
+
+/// Embedded overlay slice for a normalized frontend id.
+///
+/// # Errors
+///
+/// Returns [`KitError::InvalidOption`] for an unsupported frontend id.
+pub fn frontend_overlay_files(
+    frontend: &str,
+) -> Result<&'static [(&'static str, &'static [u8])], KitError> {
+    match frontend {
+        "vue" => Ok(VUE_SHELL_FILES),
+        "react" => Ok(REACT_SHELL_FILES),
+        "svelte" => Ok(SVELTE_SHELL_FILES),
+        other => Err(KitError::InvalidOption {
+            message: format!(
+                "unsupported frontend `{other}` (expected: vue, react, or svelte)"
+            ),
+        }),
+    }
+}
+
+/// Paths that belong to the Vue shell overlay and must be dropped from the
+/// base template when assembling a React or Svelte application template.
+#[must_use]
+pub fn is_vue_frontend_only_path(rel: &str) -> bool {
+    matches!(
+        rel,
+        "package.json"
+            | "package-lock.json"
+            | "tsconfig.json"
+            | "vite.config.ts"
+            | "components.json"
+            | ".npmrc"
+            | "resources/views/app.html"
+            | "resources/css/app.css"
+    ) || rel.starts_with("resources/js/")
+}
+
+/// Assemble the embedded template slice for a normalized frontend id.
+///
+/// The Vue shell is the shared base (Rust sources, Dockerfile, compose,
+/// database, public assets, vendor, CI, dotfiles). React and Svelte reuse the
+/// non-frontend base files and overlay their own frontend assets.
+///
+/// # Errors
+///
+/// Returns [`KitError::MissingTemplate`] when no templates were embedded at
+/// build time, or [`KitError::InvalidOption`] for an unsupported frontend id.
+pub fn embedded_templates_for_frontend(
+    frontend: &str,
+) -> Result<Vec<(&'static str, &'static [u8])>, KitError> {
+    if VUE_SHELL_FILES.is_empty() {
+        return Err(KitError::MissingTemplate {
+            module: "vue-shell".to_owned(),
+            path: "templates/vue-shell (no template files were embedded at build time)".to_owned(),
+        });
+    }
+    if frontend == "vue" {
+        return Ok(VUE_SHELL_FILES.to_vec());
+    }
+    let overlay = frontend_overlay_files(frontend)?;
+    if overlay.is_empty() {
+        return Err(KitError::MissingTemplate {
+            module: frontend_shell_name(frontend)?.to_owned(),
+            path: format!(
+                "templates/{frontend}-shell (no template files were embedded at build time)"
+            ),
+        });
+    }
+    let mut merged: BTreeMap<&'static str, &'static [u8]> = BTreeMap::new();
+    for (rel, bytes) in VUE_SHELL_FILES {
+        if !is_vue_frontend_only_path(rel) {
+            merged.insert(*rel, *bytes);
+        }
+    }
+    for (rel, bytes) in overlay {
+        merged.insert(*rel, *bytes);
+    }
+    Ok(merged.into_iter().collect())
+}
+
+/// Look up `rel` in the selected frontend's own overlay slice only.
+#[must_use]
+pub fn embedded_frontend_bytes(frontend: &str, rel: &str) -> Option<&'static [u8]> {
+    frontend_overlay_files(frontend)
+        .ok()?
+        .iter()
+        .find(|(template_rel, _)| *template_rel == rel)
+        .map(|(_, bytes)| *bytes)
 }
 
 /// Parse, normalize, and validate comma-separated billing providers.
@@ -1705,20 +1828,25 @@ fn module_type_files(module_id: &str) -> Option<(&'static [&'static str], &'stat
     }
 }
 
-fn is_module_page(rel: &str, module_id: &str) -> bool {
+fn is_module_page(rel: &str, module_id: &str, frontend: &str) -> bool {
+    let Ok(ext) = frontend_page_extension(frontend) else {
+        return false;
+    };
     match module_id {
-        "admin" => rel.starts_with("resources/js/pages/Admin/"),
-        "api" => rel == "resources/js/pages/Settings/ApiKeys.vue",
+        "admin" => rel.starts_with("resources/js/pages/Admin/") && rel.ends_with(ext),
+        "api" => rel == format!("resources/js/pages/Settings/ApiKeys{ext}"),
         "auth" => {
-            rel.starts_with("resources/js/pages/Auth/")
-                || rel == "resources/js/pages/Settings/Security.vue"
+            (rel.starts_with("resources/js/pages/Auth/") && rel.ends_with(ext))
+                || rel == format!("resources/js/pages/Settings/Security{ext}")
         }
-        "billing" => rel.starts_with("resources/js/pages/Billing/"),
-        "notifications" => rel.starts_with("resources/js/pages/Notifications/"),
-        "oauth" => rel == "resources/js/pages/Settings/Connections.vue",
-        "privacy" => rel == "resources/js/pages/Settings/Privacy.vue",
-        "storage" => rel.starts_with("resources/js/pages/Storage/"),
-        "tenancy" => rel.starts_with("resources/js/pages/Organizations/"),
+        "billing" => rel.starts_with("resources/js/pages/Billing/") && rel.ends_with(ext),
+        "notifications" => {
+            rel.starts_with("resources/js/pages/Notifications/") && rel.ends_with(ext)
+        }
+        "oauth" => rel == format!("resources/js/pages/Settings/Connections{ext}"),
+        "privacy" => rel == format!("resources/js/pages/Settings/Privacy{ext}"),
+        "storage" => rel.starts_with("resources/js/pages/Storage/") && rel.ends_with(ext),
+        "tenancy" => rel.starts_with("resources/js/pages/Organizations/") && rel.ends_with(ext),
         _ => false,
     }
 }
@@ -1746,18 +1874,16 @@ fn generated_type_files_for(installed_modules: &[String]) -> BTreeSet<String> {
     files
 }
 
-fn embedded_template_bytes(rel: &str) -> Option<&'static [u8]> {
-    crate::VUE_SHELL_FILES
-        .iter()
-        .find(|(template_rel, _)| *template_rel == rel)
-        .map(|(_, bytes)| *bytes)
-}
-
 /// Files scaffolded when adding a module: its policy template plus any embedded
-/// Vue pages, top-level type barrel, and generated TypeScript DTOs that belong
-/// to the module. Matching against `VUE_SHELL_FILES` keeps this correct both
-/// with the current template and after later waves add more assets.
-fn module_scaffold_files(module_id: &str) -> Result<Vec<String>, KitError> {
+/// frontend pages, top-level type barrel, and generated TypeScript DTOs that
+/// belong to the module. Matching against the selected frontend's embedded
+/// overlay keeps this correct for every frontend and after later waves add more
+/// assets.
+fn module_scaffold_files(
+    module_id: &str,
+    frontend: &str,
+    account_mode: &str,
+) -> Result<Vec<String>, KitError> {
     let spec = find_module(module_id).ok_or_else(|| KitError::UnknownModule {
         module: module_id.to_owned(),
         available: available_module_ids(),
@@ -1765,7 +1891,7 @@ fn module_scaffold_files(module_id: &str) -> Result<Vec<String>, KitError> {
     let mut files: Vec<String> = spec.scaffolds.iter().map(|rel| (*rel).to_owned()).collect();
     let type_spec = module_type_files(module_id);
     let barrel_path = type_spec.map(|(_, barrel)| format!("resources/js/types/{barrel}"));
-    for (rel, _) in crate::VUE_SHELL_FILES {
+    for (rel, _) in frontend_overlay_files(frontend)? {
         let rel_str = *rel;
         let include_generated = type_spec.is_some_and(|(type_files, barrel)| {
             rel_str
@@ -1776,7 +1902,12 @@ fn module_scaffold_files(module_id: &str) -> Result<Vec<String>, KitError> {
                 })
         });
         let include_barrel = barrel_path.as_deref() == Some(rel_str);
-        if include_generated || include_barrel || is_module_page(rel_str, module_id) {
+        let skip_personal_only_org_pages = module_id == "tenancy"
+            && account_mode == "personal_only"
+            && rel_str.starts_with("resources/js/pages/Organizations/");
+        let include_page = !skip_personal_only_org_pages
+            && is_module_page(rel_str, module_id, frontend);
+        if include_generated || include_barrel || include_page {
             files.push(rel_str.to_owned());
         }
     }
@@ -1785,14 +1916,18 @@ fn module_scaffold_files(module_id: &str) -> Result<Vec<String>, KitError> {
     Ok(files)
 }
 
-/// Scaffold a new application from the embedded `templates/vue-shell` files.
+/// Scaffold a new application from the embedded shell templates for the
+/// selected frontend.
 ///
 /// # Errors
 ///
-/// Returns [`KitError::MissingTemplate`] when templates were not embedded at
-/// build time, or any validation / filesystem error from [`new_with_templates`].
+/// Returns [`KitError::InvalidOption`] for an unsupported frontend,
+/// [`KitError::MissingTemplate`] when templates were not embedded at build
+/// time, or any validation / filesystem error from [`new_with_templates`].
 pub fn new_app(target_dir: &Path, opts: &NewOptions) -> Result<NewPlan, KitError> {
-    new_with_templates(target_dir, opts, crate::VUE_SHELL_FILES)
+    let frontend = parse_frontend(&opts.frontend)?;
+    let templates = embedded_templates_for_frontend(frontend)?;
+    new_with_templates(target_dir, opts, &templates)
 }
 
 /// Scaffold a new application from an explicit slice of `(rel_path, bytes)`
@@ -1846,10 +1981,13 @@ pub fn new_with_templates(
         });
     }
 
+    let shell_name = frontend_shell_name(frontend)?;
     if template_files.is_empty() {
         return Err(KitError::MissingTemplate {
-            module: "vue-shell".to_owned(),
-            path: "templates/vue-shell (no template files were embedded at build time)".to_owned(),
+            module: shell_name.to_owned(),
+            path: format!(
+                "templates/{frontend}-shell (no template files were embedded at build time)"
+            ),
         });
     }
 
@@ -1896,22 +2034,21 @@ pub fn new_with_templates(
     let keep_type_files = generated_type_files_for(&installed_modules);
 
     let omitted_asset = |rel: &str| -> bool {
-        let omit_page = match rel {
-            _ if rel.starts_with("resources/js/pages/Auth/") => !has_auth,
-            "resources/js/pages/Settings/Security.vue" => !has_auth,
-            _ if rel.starts_with("resources/js/pages/Organizations/") => {
-                account_mode == "personal_only" || !has_tenancy
-            }
-            _ if rel.starts_with("resources/js/pages/Billing/") => !has_billing,
-            _ if rel.starts_with("resources/js/pages/Storage/") => !has_storage,
-            "resources/js/pages/Settings/Privacy.vue" => !has_privacy,
-            _ if rel.starts_with("resources/js/pages/Notifications/") => !has_notifications,
-            "resources/js/pages/Settings/Connections.vue" => !has_oauth,
-            "resources/js/pages/Settings/ApiKeys.vue" => !has_api,
-            _ if rel.starts_with("resources/js/pages/Admin/") => !has_admin,
-            _ => false,
-        };
-        if omit_page {
+        let page_modules: [(&str, bool); 9] = [
+            ("auth", has_auth),
+            ("tenancy", has_tenancy && account_mode != "personal_only"),
+            ("billing", has_billing),
+            ("storage", has_storage),
+            ("privacy", has_privacy),
+            ("notifications", has_notifications),
+            ("oauth", has_oauth),
+            ("api", has_api),
+            ("admin", has_admin),
+        ];
+        if page_modules
+            .iter()
+            .any(|(module_id, enabled)| !enabled && is_module_page(rel, module_id, frontend))
+        {
             return true;
         }
         match rel {
@@ -1958,7 +2095,7 @@ pub fn new_with_templates(
     for (raw_rel, raw_bytes) in template_files {
         let rel = raw_rel.replace('\\', "/");
         let rel = rel.strip_prefix("./").unwrap_or(&rel);
-        validate_relative_path(rel, "templates/vue-shell")?;
+        validate_relative_path(rel, &format!("templates/{frontend}-shell"))?;
 
         if omitted_asset(rel) {
             continue;
@@ -1979,7 +2116,23 @@ pub fn new_with_templates(
             let text = std::str::from_utf8(raw_bytes).map_err(|err| KitError::InvalidOption {
                 message: format!("template `{rel}` is not valid UTF-8: {err}"),
             })?;
-            staged.insert(rel.to_owned(), text.replace("kit-app", &app_slug).into_bytes());
+            let mut rendered = text.replace("kit-app", &app_slug);
+            if frontend == "svelte" {
+                rendered = rendered.replace(
+                    "COPY tsconfig.json vite.config.ts components.json ./",
+                    "COPY tsconfig.json vite.config.ts components.json svelte.config.js ./",
+                );
+            }
+            staged.insert(rel.to_owned(), rendered.into_bytes());
+        } else if rel == "package.json" || rel == "package-lock.json" {
+            let text = std::str::from_utf8(raw_bytes).map_err(|err| KitError::InvalidOption {
+                message: format!("template `{rel}` is not valid UTF-8: {err}"),
+            })?;
+            let rendered = text.replace(
+                &format!("\"name\": \"{shell_name}\""),
+                &format!("\"name\": \"{app_slug}\""),
+            );
+            staged.insert(rel.to_owned(), rendered.into_bytes());
         } else {
             staged.insert(rel.to_owned(), raw_bytes.to_vec());
         }
@@ -2340,7 +2493,8 @@ fn prepare_add(
     }
 
     // 6. Scaffold conflicts: report every existing target path.
-    let module_scaffolds = module_scaffold_files(module_id)?;
+    let module_scaffolds =
+        module_scaffold_files(module_id, &manifest.frontend, &manifest.account_mode)?;
     let mut conflicts: Vec<String> = module_scaffolds
         .iter()
         .filter(|rel| app_dir.join(rel).exists())
@@ -2424,7 +2578,7 @@ fn prepare_add(
     for rel in &scaffolds {
         let bytes = if let Some(template) = scaffold_template(module_id, rel) {
             template.as_bytes().to_vec()
-        } else if let Some(bytes) = embedded_template_bytes(rel) {
+        } else if let Some(bytes) = embedded_frontend_bytes(&new_manifest.frontend, rel) {
             bytes.to_vec()
         } else {
             return Err(KitError::MissingTemplate {

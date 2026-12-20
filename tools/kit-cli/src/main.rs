@@ -14,7 +14,7 @@ struct Cli {
 
 #[derive(Debug, Subcommand)]
 enum Commands {
-    /// Scaffold a new application from the embedded Vue shell template.
+    /// Scaffold a new application from the embedded shell templates (`vue`, `react`, or `svelte`).
     New {
         /// Target directory for the new application.
         dir: PathBuf,
@@ -33,7 +33,7 @@ enum Commands {
         /// Default transactional mail driver (`log`, `smtp`, `resend`, or `ses`).
         #[arg(long, default_value = "log")]
         mail_driver: String,
-        /// Frontend stack (`vue`; `react` and `svelte` are planned for Phase 3).
+        /// Frontend stack (`vue`, `react`, or `svelte`).
         #[arg(long, default_value = "vue")]
         frontend: String,
         /// Path to a local `laravel-rust-kit` repo root containing `crates/*`.

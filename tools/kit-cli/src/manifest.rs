@@ -8,6 +8,7 @@ use crate::errors::KitError;
 pub const MANIFEST_SCHEMA_VERSION: u32 = 1;
 
 pub const VALID_ACCOUNT_MODES: &[&str] = &["personal_only", "organizations_only", "both"];
+pub const VALID_FRONTENDS: &[&str] = &["vue", "react", "svelte"];
 pub const VALID_MAIL_DRIVERS: &[&str] = &["log", "smtp", "resend", "ses"];
 
 /// Reject empty paths, backslashes, absolute paths, `.`/`..`, and platform prefixes.
@@ -136,6 +137,15 @@ impl Manifest {
                     "invalid mailDriver `{}` (expected one of: {})",
                     manifest.mail_driver,
                     VALID_MAIL_DRIVERS.join(", ")
+                ),
+            });
+        }
+        if !VALID_FRONTENDS.contains(&manifest.frontend.as_str()) {
+            return Err(KitError::InvalidManifest {
+                message: format!(
+                    "invalid frontend `{}` (expected one of: {})",
+                    manifest.frontend,
+                    VALID_FRONTENDS.join(", ")
                 ),
             });
         }

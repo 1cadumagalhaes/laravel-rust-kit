@@ -1638,7 +1638,7 @@ fn new_with_templates_filtering_markers_and_validation() {
         "pub const BILLING_PROVIDERS: &[BillingProviderId] = &[BillingProviderId::AbacatePay, BillingProviderId::Stripe];"
     ));
 
-    // 3. Rejections: unknown provider, react, svelte, billing_providers without billing.
+    // 3. Rejections: unknown provider, angular frontend, billing_providers without billing.
     let mut bad = opts;
     bad.modules = vec!["auth".to_owned(), "tenancy".to_owned(), "billing".to_owned()];
     bad.billing_providers = vec!["paypal".to_owned()];
@@ -1652,15 +1652,10 @@ fn new_with_templates_filtering_markers_and_validation() {
     assert_eq!(err.code(), "InvalidOption");
 
     bad.billing_providers = vec![];
-    bad.frontend = "react".to_owned();
-    let err = ops::new_with_templates(&full_dir.path().join("r"), &bad, sample_templates).unwrap_err();
+    bad.frontend = "angular".to_owned();
+    let err = ops::new_with_templates(&full_dir.path().join("a"), &bad, sample_templates).unwrap_err();
     assert_eq!(err.code(), "InvalidOption");
-    assert!(err.to_string().contains("Phase 3"));
-
-    bad.frontend = "svelte".to_owned();
-    let err = ops::new_with_templates(&full_dir.path().join("s"), &bad, sample_templates).unwrap_err();
-    assert_eq!(err.code(), "InvalidOption");
-    assert!(err.to_string().contains("Phase 3"));
+    assert!(err.to_string().contains("vue, react, or svelte"), "{err}");
 
     bad.frontend = "vue".to_owned();
     bad.modules = vec!["billing".to_owned()];
@@ -1683,13 +1678,19 @@ fn new_with_templates_filtering_markers_and_validation() {
 
     let err_json = run_json_failure(&[
         "new",
-        &app_arg(&full_dir.path().join("cli-react")),
+        &app_arg(&full_dir.path().join("cli-angular")),
         "--frontend",
-        "react",
+        "angular",
         "--json",
     ]);
     assert_eq!(err_json["error"]["code"], "InvalidOption");
-    assert!(err_json["error"]["message"].as_str().unwrap().contains("Phase 3"));
+    assert!(
+        err_json["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("vue, react, or svelte"),
+        "{err_json}"
+    );
 }
 
 #[test]
@@ -2064,4 +2065,411 @@ fn smtp_without_auth_emits_fail_closed_smtp_config_provider() {
     let log = ops::render_modules_registered(&[], &[], "log").unwrap();
     assert!(!log.contains("AppSmtpConfigProvider"));
     assert!(!log.contains("env_string"));
+}
+
+fn empty_frontend_fixture(frontend: &str, account_mode: &str) -> TempDir {
+    let fixture = tempfile::tempdir().expect("tempdir");
+    let app = fixture.path();
+    write_file(
+        &app.join("Cargo.toml"),
+        "[package]\nname = \"frontend-app\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n[dependencies]\nkit-core = { path = \"../crates/kit-core\" }\n",
+    );
+    write_file(&app.join("src/app.rs"), CUSTOM_APP_RS);
+    write_file(&app.join("src/modules/mod.rs"), CUSTOM_MODULES_MOD_RS);
+    write_file(&app.join("src/policies/mod.rs"), CUSTOM_POLICIES_MOD_RS);
+    let modules_reg = render_modules_registered(&[], &[], "log").expect("render empty modules");
+    let policies_reg = render_policies_registered(&[]).expect("render empty policies");
+    write_file(&app.join(MODULES_REGISTERED_RS), &modules_reg);
+    write_file(&app.join(POLICIES_REGISTERED_RS), &policies_reg);
+    let manifest = format!(
+        r#"{{
+  "schemaVersion": 1,
+  "kitVersion": "{}",
+  "appName": "Frontend App",
+  "appSlug": "frontend-app",
+  "frontend": "{frontend}",
+  "accountMode": "{account_mode}",
+  "mailDriver": "log",
+  "billingProviders": [],
+  "installedModules": [],
+  "managedFiles": {{
+    "src/modules/registered.rs": "{}",
+    "src/policies/registered.rs": "{}"
+  }},
+  "scaffoldFiles": {{}}
+}}
+"#,
+        ops::KIT_VERSION,
+        sha256_hex(modules_reg.as_bytes()),
+        sha256_hex(policies_reg.as_bytes())
+    );
+    write_file(&app.join(".kit/manifest.json"), &manifest);
+    fixture
+}
+
+fn assert_no_vue_files(root: &Path) {
+    let tree = snapshot_tree(root);
+    let vue_files: Vec<&String> = tree
+        .keys()
+        .filter(|rel| rel.ends_with(".vue"))
+        .collect();
+    assert!(vue_files.is_empty(), "unexpected .vue files: {vue_files:?}");
+}
+
+#[test]
+fn new_with_templates_react_and_svelte_filtering_and_markers() {
+    for (frontend, ext, entry, app_component) in [
+        ("react", "tsx", "resources/js/app.tsx", "AppLayout.tsx"),
+        ("svelte", "svelte", "resources/js/app.ts", "AppLayout.svelte"),
+    ] {
+        let templates =
+            ops::embedded_templates_for_frontend(frontend).expect("embedded frontend templates");
+        let shell_name = format!("{frontend}-shell");
+
+        let dir = tempfile::tempdir().unwrap();
+        let personal_target = dir.path().join("personal-app");
+        let personal_opts = NewOptions {
+            name: Some("My Fancy App".to_owned()),
+            account_mode: "personal".to_owned(),
+            modules: vec!["auth".to_owned()],
+            billing_providers: vec![],
+            mail_driver: "log".to_owned(),
+            frontend: frontend.to_owned(),
+            kit_path: None,
+            dry_run: false,
+        };
+        let plan = ops::new_with_templates(&personal_target, &personal_opts, &templates)
+            .unwrap_or_else(|err| panic!("{frontend} personal: {err}"));
+        assert_eq!(plan.frontend, frontend);
+        assert_eq!(plan.app_slug, "my-fancy-app");
+        assert_eq!(plan.account_mode, "personal_only");
+
+        // Page filtering by module and extension.
+        assert!(
+            personal_target
+                .join(format!("resources/js/pages/Auth/Login.{ext}"))
+                .is_file()
+        );
+        assert!(
+            personal_target
+                .join(format!("resources/js/pages/Settings/Security.{ext}"))
+                .is_file()
+        );
+        for omitted in [
+            format!("resources/js/pages/Organizations/Members.{ext}"),
+            format!("resources/js/pages/Billing/Overview.{ext}"),
+            format!("resources/js/pages/Storage/Index.{ext}"),
+            format!("resources/js/pages/Notifications/Index.{ext}"),
+            format!("resources/js/pages/Settings/Privacy.{ext}"),
+            format!("resources/js/pages/Settings/Connections.{ext}"),
+            format!("resources/js/pages/Settings/ApiKeys.{ext}"),
+            format!("resources/js/pages/Admin/Dashboard.{ext}"),
+        ] {
+            assert!(
+                !personal_target.join(&omitted).exists(),
+                "{frontend}: page `{omitted}` should be omitted"
+            );
+        }
+        assert_no_vue_files(&personal_target);
+
+        // Shared base files survive the frontend overlay.
+        for base in [
+            ".gitignore",
+            ".dockerignore",
+            ".env.example",
+            ".github/workflows/ci.yml",
+            "Cargo.toml",
+            "build.rs",
+            "compose.yaml",
+            "database/migrations/2026_12_19_000000_create_framework_tables.rs",
+            "public/favicon.ico",
+            "src/main.rs",
+            "vendor/.gitkeep",
+            entry,
+            "resources/js/layouts/AppLayout.svelte",
+        ] {
+            if base == "resources/js/layouts/AppLayout.svelte" && frontend != "svelte" {
+                continue;
+            }
+            assert!(
+                personal_target.join(base).exists(),
+                "{frontend}: missing base file `{base}`"
+            );
+        }
+        assert!(
+            personal_target
+                .join(format!("resources/js/layouts/{app_component}"))
+                .is_file(),
+            "{frontend}: missing {app_component}"
+        );
+
+        // package.json and package-lock.json names use the app slug.
+        let package_json_text =
+            fs::read_to_string(personal_target.join("package.json")).unwrap();
+        assert!(!package_json_text.contains(&shell_name), "{package_json_text}");
+        let package_json: Value = serde_json::from_str(&package_json_text).unwrap();
+        assert_eq!(package_json["name"], "my-fancy-app");
+        let package_lock_text =
+            fs::read_to_string(personal_target.join("package-lock.json")).unwrap();
+        assert!(!package_lock_text.contains(&shell_name), "{package_lock_text}");
+        let package_lock: Value = serde_json::from_str(&package_lock_text).unwrap();
+        assert_eq!(package_lock["name"], "my-fancy-app");
+        assert_eq!(package_lock["packages"][""]["name"], "my-fancy-app");
+
+        // Dockerfile marker substitution and Svelte config copy.
+        let dockerfile = fs::read_to_string(personal_target.join("Dockerfile")).unwrap();
+        assert!(dockerfile.contains("my-fancy-app"), "{dockerfile}");
+        assert!(!dockerfile.contains("kit-app"), "{dockerfile}");
+        if frontend == "svelte" {
+            assert!(personal_target.join("svelte.config.js").is_file());
+            assert!(
+                dockerfile.contains(
+                    "COPY tsconfig.json vite.config.ts components.json svelte.config.js ./"
+                ),
+                "{dockerfile}"
+            );
+        } else {
+            assert!(!personal_target.join("svelte.config.js").exists());
+            assert!(!dockerfile.contains("svelte.config.js"), "{dockerfile}");
+        }
+
+        assert!(ops::status(&personal_target).unwrap().managed_files_clean);
+
+        // Organizations pages appear when tenancy is selected; unrelated pages stay out.
+        let orgs_target = dir.path().join("orgs-app");
+        let orgs_opts = NewOptions {
+            name: Some("Org App".to_owned()),
+            account_mode: "organizations".to_owned(),
+            modules: vec!["auth".to_owned(), "tenancy".to_owned()],
+            billing_providers: vec![],
+            mail_driver: "log".to_owned(),
+            frontend: frontend.to_owned(),
+            kit_path: None,
+            dry_run: false,
+        };
+        ops::new_with_templates(&orgs_target, &orgs_opts, &templates)
+            .unwrap_or_else(|err| panic!("{frontend} orgs: {err}"));
+        assert_eq!(
+            ops::status(&orgs_target).unwrap().account_mode,
+            "organizations_only"
+        );
+        for page in ["Invitations", "Members", "Settings"] {
+            assert!(
+                orgs_target
+                    .join(format!("resources/js/pages/Organizations/{page}.{ext}"))
+                    .is_file(),
+                "{frontend}: missing Organizations/{page}.{ext}"
+            );
+        }
+        assert!(!orgs_target.join("resources/js/pages/Billing").exists());
+        assert!(!orgs_target
+            .join(format!("resources/js/pages/Admin/Dashboard.{ext}"))
+            .exists());
+        assert_no_vue_files(&orgs_target);
+    }
+}
+
+#[test]
+fn manifest_parse_rejects_invalid_frontend() {
+    let invalid = auth_manifest().replace("\"frontend\": \"vue\"", "\"frontend\": \"angular\"");
+    let err = kit_cli::manifest::Manifest::parse(&invalid).unwrap_err();
+    assert_eq!(err.code(), "InvalidManifest");
+    assert!(err.to_string().contains("vue, react, svelte"), "{err}");
+
+    for frontend in ["vue", "react", "svelte"] {
+        let raw = auth_manifest().replace(
+            "\"frontend\": \"vue\"",
+            &format!("\"frontend\": \"{frontend}\""),
+        );
+        let manifest = kit_cli::manifest::Manifest::parse(&raw).expect("valid frontend");
+        assert_eq!(manifest.frontend, frontend);
+    }
+}
+
+#[test]
+fn add_scaffolds_frontend_pages_without_vue_leaks() {
+    for (frontend, ext) in [("react", "tsx"), ("svelte", "svelte")] {
+        let fixture = empty_frontend_fixture(frontend, "both");
+        let app = fixture.path();
+        for module in [
+            "auth",
+            "tenancy",
+            "storage",
+            "privacy",
+            "oauth",
+            "api",
+            "notifications",
+            "flags",
+            "admin",
+        ] {
+            let output = run_cli(&["add", module, "--app", &app_arg(app), "--json"]);
+            assert!(
+                output.status.success(),
+                "{frontend}: add {module} failed: {}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+            let plan = stdout_json(&output);
+            assert_eq!(plan["ok"], true, "{frontend}: add {module}: {plan}");
+            assert!(
+                plan["filesToCreate"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .all(|value| !value.as_str().unwrap().ends_with(".vue")),
+                "{frontend}: add {module} planned a .vue file: {plan}"
+            );
+        }
+
+        let expected_pages = [
+            "Auth/Login",
+            "Settings/Security",
+            "Organizations/Invitations",
+            "Organizations/Members",
+            "Organizations/Settings",
+            "Storage/Index",
+            "Settings/Privacy",
+            "Settings/Connections",
+            "Settings/ApiKeys",
+            "Notifications/Index",
+            "Notifications/Preferences",
+            "Admin/Accounts",
+            "Admin/Audit",
+            "Admin/Billing",
+            "Admin/Dashboard",
+            "Admin/Flags",
+            "Admin/Jobs",
+            "Admin/UserDetail",
+            "Admin/Users",
+        ];
+        for page in expected_pages {
+            let path = app.join(format!("resources/js/pages/{page}.{ext}"));
+            assert!(
+                path.is_file(),
+                "{frontend}: missing scaffolded page {}",
+                path.display()
+            );
+        }
+        assert_no_vue_files(app);
+        if frontend == "react" {
+            let tree = snapshot_tree(app);
+            assert!(
+                tree.keys().all(|rel| !rel.ends_with(".svelte")),
+                "react app contains .svelte files"
+            );
+        } else {
+            let tree = snapshot_tree(app);
+            assert!(
+                tree.keys().all(|rel| !rel.ends_with(".tsx")),
+                "svelte app contains .tsx files"
+            );
+        }
+        assert!(ops::status(app).unwrap().managed_files_clean);
+    }
+
+    for (frontend, ext) in [("react", "tsx"), ("svelte", "svelte")] {
+        let fixture = empty_frontend_fixture(frontend, "personal_only");
+        let app = fixture.path();
+        let auth = stdout_json(&run_cli(&["add", "auth", "--app", &app_arg(app), "--json"]));
+        assert_eq!(auth["ok"], true);
+        let tenancy = stdout_json(&run_cli(&["add", "tenancy", "--app", &app_arg(app), "--json"]));
+        assert_eq!(tenancy["ok"], true);
+        assert!(
+            tenancy["filesToCreate"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|value| !value
+                    .as_str()
+                    .unwrap()
+                    .starts_with("resources/js/pages/Organizations/")),
+            "{frontend}: personal_only tenancy scaffolded Organizations pages: {tenancy}"
+        );
+        assert!(!app.join("resources/js/pages/Organizations").exists());
+        assert!(app
+            .join(format!("resources/js/pages/Auth/Login.{ext}"))
+            .is_file());
+        assert!(app
+            .join(format!("resources/js/pages/Settings/Security.{ext}"))
+            .is_file());
+        assert!(app.join("resources/js/types/tenancy.ts").is_file());
+        assert_no_vue_files(app);
+    }
+}
+
+#[test]
+fn export_types_matches_all_three_frontend_templates_byte_for_byte() {
+    let tmp = tempfile::tempdir().unwrap();
+    let report = ops::export_types(tmp.path()).expect("export types");
+    assert_eq!(report.files.len(), 124);
+
+    let mut exported: BTreeMap<String, (Vec<u8>, String)> = BTreeMap::new();
+    for entry in fs::read_dir(tmp.path()).unwrap() {
+        let path = entry.unwrap().path();
+        if path.extension().and_then(|ext| ext.to_str()) != Some("ts") {
+            continue;
+        }
+        let name = path.file_name().unwrap().to_str().unwrap().to_owned();
+        let bytes = fs::read(&path).unwrap();
+        let text = std::str::from_utf8(&bytes).unwrap();
+        assert!(!text.contains("bigint"), "exported {name} contains bigint");
+        let sha = sha256_hex(&bytes);
+        exported.insert(name, (bytes, sha));
+    }
+    assert_eq!(exported.len(), 124);
+    let mut report_files = report.files;
+    report_files.sort();
+    assert_eq!(
+        report_files,
+        exported.keys().cloned().collect::<Vec<String>>()
+    );
+
+    let manifest_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let repo_root = fs::canonicalize(manifest_dir.join("../..")).expect("repo root");
+    for frontend in ["vue", "react", "svelte"] {
+        let dir = repo_root.join(format!(
+            "templates/{frontend}-shell/resources/js/types/generated"
+        ));
+        let mut template_files: BTreeMap<String, (Vec<u8>, String)> = BTreeMap::new();
+        for entry in fs::read_dir(&dir)
+            .unwrap_or_else(|err| panic!("failed to read {}: {err}", dir.display()))
+        {
+            let path = entry.unwrap().path();
+            if path.extension().and_then(|ext| ext.to_str()) != Some("ts") {
+                continue;
+            }
+            let name = path.file_name().unwrap().to_str().unwrap().to_owned();
+            let bytes = fs::read(&path).unwrap();
+            let text = std::str::from_utf8(&bytes).unwrap();
+            assert!(
+                !text.contains("bigint"),
+                "{frontend} template {name} contains bigint"
+            );
+            let sha = sha256_hex(&bytes);
+            template_files.insert(name, (bytes, sha));
+        }
+        assert_eq!(
+            template_files.len(),
+            124,
+            "{frontend}: expected 124 generated .ts template files"
+        );
+        let template_names: Vec<String> = template_files.keys().cloned().collect();
+        let exported_names: Vec<String> = exported.keys().cloned().collect();
+        assert_eq!(
+            template_names, exported_names,
+            "{frontend}: generated filenames drifted"
+        );
+        for (name, (exported_bytes, exported_sha)) in &exported {
+            let (template_bytes, template_sha) = template_files
+                .get(name)
+                .unwrap_or_else(|| panic!("{frontend}: missing template {name}"));
+            assert_eq!(
+                template_sha, exported_sha,
+                "{frontend}: SHA-256 drift for {name}"
+            );
+            assert_eq!(
+                template_bytes, exported_bytes,
+                "{frontend}: byte drift for {name}"
+            );
+        }
+    }
 }

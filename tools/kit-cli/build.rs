@@ -3,7 +3,23 @@ use std::fmt::Write as _;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-const TEMPLATE_REL_DIR: &str = "../../templates/vue-shell";
+const TEMPLATE_SLICES: &[(&str, &str, &str)] = &[
+    (
+        "VUE_SHELL_FILES",
+        "../../templates/vue-shell",
+        "/// Embedded `templates/vue-shell` files sorted by relative path.\n",
+    ),
+    (
+        "REACT_SHELL_FILES",
+        "../../templates/react-shell",
+        "/// Embedded `templates/react-shell` files sorted by relative path.\n",
+    ),
+    (
+        "SVELTE_SHELL_FILES",
+        "../../templates/svelte-shell",
+        "/// Embedded `templates/svelte-shell` files sorted by relative path.\n",
+    ),
+];
 
 fn should_skip(rel_path: &str, name: &str, is_dir: bool) -> bool {
     if is_dir {
@@ -66,13 +82,15 @@ fn collect_files(root: &Path, dir: &Path, out: &mut Vec<(String, PathBuf)>) {
     }
 }
 
-fn main() {
-    let manifest_dir = PathBuf::from(env::var("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR"));
-    let template_dir = manifest_dir.join(TEMPLATE_REL_DIR);
-    let out_dir = PathBuf::from(env::var("OUT_DIR").expect("OUT_DIR"));
-    let out_file = out_dir.join("embedded_templates.rs");
-
-    println!("cargo:rerun-if-changed={TEMPLATE_REL_DIR}");
+fn emit_embedded_slice(
+    code: &mut String,
+    doc: &str,
+    const_name: &str,
+    rel_dir: &str,
+    manifest_dir: &Path,
+) {
+    let template_dir = manifest_dir.join(rel_dir);
+    println!("cargo:rerun-if-changed={rel_dir}");
 
     let mut files = Vec::new();
     if template_dir.is_dir() {
@@ -81,8 +99,8 @@ fn main() {
         files.sort_by(|a, b| a.0.cmp(&b.0));
     }
 
-    let mut code = String::from("/// Embedded `templates/vue-shell` files sorted by relative path.\n");
-    code.push_str("pub const VUE_SHELL_FILES: &[(&str, &[u8])] = &[\n");
+    code.push_str(doc);
+    writeln!(code, "pub const {const_name}: &[(&str, &[u8])] = &[").expect("write to String");
     for (rel, abs) in &files {
         let abs_str = abs
             .to_str()
@@ -90,6 +108,17 @@ fn main() {
         writeln!(code, "    ({rel:?}, include_bytes!({abs_str:?})),").expect("write to String");
     }
     code.push_str("];\n");
+}
+
+fn main() {
+    let manifest_dir = PathBuf::from(env::var("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR"));
+    let out_dir = PathBuf::from(env::var("OUT_DIR").expect("OUT_DIR"));
+    let out_file = out_dir.join("embedded_templates.rs");
+
+    let mut code = String::new();
+    for (const_name, rel_dir, doc) in TEMPLATE_SLICES {
+        emit_embedded_slice(&mut code, doc, const_name, rel_dir, &manifest_dir);
+    }
 
     fs::write(&out_file, code)
         .unwrap_or_else(|err| panic!("failed to write `{}`: {err}", out_file.display()));
