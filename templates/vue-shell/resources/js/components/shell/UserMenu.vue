@@ -1,14 +1,12 @@
 <script setup lang="ts">
 import { computed } from 'vue';
 import { router } from '@inertiajs/vue3';
-import { ChevronDown, CircleAlert } from 'lucide-vue-next';
-import Button from '@/components/ui/Button.vue';
+import { CircleAlert, MoreHorizontal } from 'lucide-vue-next';
 import DropdownMenu from '@/components/ui/DropdownMenu.vue';
 import Separator from '@/components/ui/Separator.vue';
 import type { DropdownMenuAction } from '@/components/ui/types';
 import { useI18n } from '@/composables/useI18n';
 import { useShell } from '@/composables/useShell';
-import { useTheme } from '@/composables/useTheme';
 
 const props = withDefaults(
   defineProps<{
@@ -29,7 +27,6 @@ const props = withDefaults(
 
 const { user } = useShell();
 const { t } = useI18n();
-const { resolvedTheme, toggleTheme } = useTheme();
 
 const initials = computed(() => {
   const name = user.value?.name.trim() ?? '';
@@ -44,20 +41,10 @@ const initials = computed(() => {
   return email === '' ? '?' : email.slice(0, 2).toUpperCase();
 });
 
-const themeLabel = computed(() =>
-  resolvedTheme.value === 'dark' ? t('common.theme.dark') : t('common.theme.light'),
-);
-
 const actions = computed<DropdownMenuAction[]>(() => [
   { id: 'profile', label: t('user.profile'), href: props.profileUrl },
   { id: 'security', label: t('user.security'), href: props.securityUrl },
   { id: 'appearance', label: t('user.appearance'), href: props.appearanceUrl },
-  {
-    id: 'theme',
-    label: t('common.theme.toggle'),
-    description: themeLabel.value,
-    separatorBefore: true,
-  },
   {
     id: 'logout',
     label: t('user.signOut'),
@@ -71,10 +58,6 @@ const actions = computed<DropdownMenuAction[]>(() => [
 function onSelect(id: string): void {
   const action = actions.value.find((entry) => entry.id === id);
   if (!action) {
-    return;
-  }
-  if (action.id === 'theme') {
-    toggleTheme();
     return;
   }
   if (action.href === undefined) {
@@ -92,21 +75,33 @@ function onSelect(id: string): void {
   <DropdownMenu
     v-if="user"
     :items="actions"
-    align="end"
+    side="top"
+    align="start"
     :content-class="props.class"
     @select="onSelect"
   >
     <template #trigger>
-      <Button variant="ghost" class="gap-2 px-2" :aria-label="t('user.menuLabel')">
+      <button
+        type="button"
+        class="flex min-h-11 w-full min-w-0 items-center gap-2.5 rounded-lg px-2 py-1.5 text-start transition-colors hover:bg-sidebar-accent/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        :aria-label="t('user.menuLabel')"
+      >
         <span
-          class="flex size-8 shrink-0 items-center justify-center rounded-full bg-secondary text-sm font-semibold text-secondary-foreground"
+          class="flex size-8 shrink-0 items-center justify-center rounded-full border border-sidebar-border bg-sidebar-accent text-sm font-semibold text-sidebar-accent-foreground"
           aria-hidden="true"
         >
           {{ initials }}
         </span>
-        <span class="hidden max-w-40 truncate text-sm font-medium sm:inline">{{ user.name }}</span>
-        <ChevronDown class="size-4 shrink-0 opacity-70" aria-hidden="true" />
-      </Button>
+        <span class="flex min-w-0 flex-1 flex-col text-start leading-tight">
+          <span class="truncate text-sm font-medium text-sidebar-foreground">
+            {{ user.name }}
+          </span>
+          <span class="truncate text-xs text-muted-foreground">
+            {{ user.email }}
+          </span>
+        </span>
+        <MoreHorizontal class="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+      </button>
     </template>
 
     <template #header>

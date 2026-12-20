@@ -1,31 +1,25 @@
 <script setup lang="ts">
 import { computed, type Component } from 'vue';
-import { Link } from '@inertiajs/vue3';
+import { Head, Link } from '@inertiajs/vue3';
 import {
+  ArrowRight,
   Building2,
-  Check,
   CircleAlert,
   CircleCheck,
   CreditCard,
   Info,
-  Palette,
   ShieldCheck,
   TriangleAlert,
   UserRound,
+  Users,
 } from 'lucide-vue-next';
 import AppLayout from '@/layouts/AppLayout.vue';
 import Alert from '@/components/ui/Alert.vue';
 import AlertDescription from '@/components/ui/AlertDescription.vue';
 import AlertTitle from '@/components/ui/AlertTitle.vue';
-import Badge from '@/components/ui/Badge.vue';
-import Card from '@/components/ui/Card.vue';
-import CardContent from '@/components/ui/CardContent.vue';
-import CardDescription from '@/components/ui/CardDescription.vue';
-import CardHeader from '@/components/ui/CardHeader.vue';
-import CardTitle from '@/components/ui/CardTitle.vue';
 import { useI18n } from '@/composables/useI18n';
 import { useShell } from '@/composables/useShell';
-import type { AccountMode, AccountRole, FlashLevel } from '@/types/generated';
+import type { AccountRole, FlashLevel } from '@/types/generated';
 import type {
   DashboardAnnouncementDto,
   DashboardPageProps,
@@ -43,31 +37,23 @@ interface AnnouncementView extends DashboardAnnouncementDto {
   publishedLabel: string;
 }
 
-interface QuickLink {
+interface DestinationCard {
+  href: string;
+  title: string;
+  description: string;
+  icon: Component;
+}
+
+interface PrimaryAction {
   href: string;
   label: string;
-  description: string;
   icon: Component;
 }
 
 const props = defineProps<DashboardPageProps>();
 
-const { shell, user, activeAccount, accounts } = useShell();
-const { t, formatDate, formatNumber } = useI18n();
-
-const ACCOUNT_MODE_LABELS: Record<AccountMode, string> = {
-  personal_only: 'Personal accounts only',
-  organizations_only: 'Organization accounts only',
-  both: 'Personal and organization accounts',
-};
-
-const ACCOUNT_MODE_HELP: Record<AccountMode, string> = {
-  personal_only:
-    'This application uses personal accounts only, so organization management is hidden.',
-  organizations_only:
-    'This application uses organization accounts only. Switch organizations from the header menu.',
-  both: 'This application supports both personal and organization accounts. Switch between them from the header menu.',
-};
+const { shell, user, activeAccount, hasModule, hasPermission, sortedNavigation } = useShell();
+const { t, formatDate } = useI18n();
 
 const ANNOUNCEMENT_APPEARANCE: Record<FlashLevel, AnnouncementAppearance> = {
   info: {
@@ -96,9 +82,6 @@ const ANNOUNCEMENT_APPEARANCE: Record<FlashLevel, AnnouncementAppearance> = {
   },
 };
 
-const accountModeLabel = computed(() => ACCOUNT_MODE_LABELS[shell.value.accountMode]);
-const accountModeHelp = computed(() => ACCOUNT_MODE_HELP[shell.value.accountMode]);
-
 const accountKindLabel = computed(() =>
   activeAccount.value?.kind === 'organization'
     ? t('account.organization')
@@ -118,65 +101,118 @@ function roleLabel(role: AccountRole): string {
   }
 }
 
-const announcementViews = computed<AnnouncementView[]>(() =>
-  (props.announcements ?? []).map((announcement) => ({
+const announcementViews = computed<AnnouncementView[]>(() => {
+  const views = (props.announcements ?? []).map((announcement) => ({
     ...announcement,
     appearance: ANNOUNCEMENT_APPEARANCE[announcement.level],
     publishedLabel: formatDate(announcement.publishedAt),
-  })),
+  }));
+  const needsAction = views.filter((view) => view.actionHref && view.actionLabel);
+  const informational = views.filter((view) => !(view.actionHref && view.actionLabel));
+  return [...needsAction, ...informational];
+});
+
+const primaryAction = computed<PrimaryAction>(() => {
+  if (props.canAccessBilling) {
+    return {
+      href: '/billing/plans',
+      label: t('dashboard.action.billing'),
+      icon: CreditCard,
+    };
+  }
+  if (props.canAccessOrganizationSettings && shell.value.accountMode !== 'personal_only') {
+    return {
+      href: '/organizations/settings',
+      label: t('dashboard.action.organization'),
+      icon: Building2,
+    };
+  }
+  return {
+    href: '/settings/profile',
+    label: t('dashboard.action.profile'),
+    icon: UserRound,
+  };
+});
+
+const canAccessMembers = computed(
+  () =>
+    shell.value.accountMode !== 'personal_only' &&
+    hasModule('tenancy') &&
+    (hasPermission('tenancy.members.read') ||
+      sortedNavigation.value.some((item) => {
+        const path = item.href.split('?')[0]?.replace(/\/+$/, '') ?? '';
+        return path === '/settings/members' || path === '/organizations/members';
+      })),
 );
 
-const quickLinks = computed<QuickLink[]>(() => {
-  const links: QuickLink[] = [
-    {
-      href: '/settings/profile',
-      label: t('nav.profile'),
-      description: t('settings.profile.description'),
-      icon: UserRound,
-    },
-    {
-      href: '/settings/security',
-      label: t('nav.security'),
-      description: t('settings.security.description'),
-      icon: ShieldCheck,
-    },
-    {
-      href: '/settings/appearance',
-      label: t('nav.appearance'),
-      description: t('settings.appearance.description'),
-      icon: Palette,
-    },
-  ];
+const canAccessSecurity = computed(
+  () =>
+    hasModule('auth') &&
+    (hasPermission('auth.sessions.manage') ||
+      sortedNavigation.value.some((item) => {
+        const path = item.href.split('?')[0]?.replace(/\/+$/, '') ?? '';
+        return path === '/settings/security';
+      })),
+);
+
+const destinations = computed<DestinationCard[]>(() => {
+  const cards: DestinationCard[] = [];
   if (props.canAccessOrganizationSettings && shell.value.accountMode !== 'personal_only') {
-    links.push({
+    cards.push({
       href: '/organizations/settings',
-      label: t('org.settings.title'),
+      title: t('org.settings.title'),
       description: t('org.settings.description'),
       icon: Building2,
     });
   }
+  if (canAccessMembers.value) {
+    cards.push({
+      href: '/settings/members',
+      title: t('org.members.title'),
+      description: t('org.members.description'),
+      icon: Users,
+    });
+  }
   if (props.canAccessBilling) {
-    links.push({
-      href: '/billing/plans',
-      label: t('billing.plans.title'),
-      description: t('billing.plans.description'),
+    cards.push({
+      href: '/billing',
+      title: t('billing.overview.title'),
+      description: t('billing.overview.description'),
       icon: CreditCard,
     });
   }
-  return links;
+  if (canAccessSecurity.value) {
+    cards.push({
+      href: '/settings/security',
+      title: t('nav.security'),
+      description: t('settings.security.description'),
+      icon: ShieldCheck,
+    });
+  }
+  return cards;
 });
 </script>
 
 <template>
   <AppLayout>
+    <Head :title="t('nav.dashboard')" />
     <div class="grid gap-6">
-      <header class="grid gap-1">
-        <h1 class="text-2xl font-semibold tracking-tight text-foreground">
-          {{ t('nav.dashboard') }}
-        </h1>
-        <p v-if="user" class="text-sm text-muted-foreground">
-          Welcome back, {{ user.name }}.
-        </p>
+      <header class="flex flex-wrap items-start justify-between gap-4">
+        <div class="grid gap-1">
+          <h1 class="text-2xl font-semibold tracking-tight text-foreground">
+            {{ user ? t('dashboard.welcome', { name: user.name }) : t('nav.dashboard') }}
+          </h1>
+          <p v-if="activeAccount" class="text-sm text-muted-foreground">
+            {{ activeAccount.name }}<span aria-hidden="true"> · </span>{{ roleLabel(activeAccount.role) }}
+          </p>
+        </div>
+        <Link
+          :href="primaryAction.href"
+          class="inline-flex min-h-10 items-center justify-center gap-2 self-start whitespace-nowrap rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground transition-colors hover:bg-primary/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
+        >
+          <component :is="primaryAction.icon" class="size-4" aria-hidden="true" />
+          {{ primaryAction.label }}
+        </Link>
       </header>
 
       <section
@@ -184,8 +220,11 @@ const quickLinks = computed<QuickLink[]>(() => {
         aria-labelledby="dashboard-announcements-heading"
         class="grid gap-3"
       >
-        <h2 id="dashboard-announcements-heading" class="text-lg font-semibold tracking-tight">
-          Announcements
+        <h2
+          id="dashboard-announcements-heading"
+          class="text-sm font-semibold tracking-tight text-foreground"
+        >
+          {{ t('dashboard.announcements') }}
         </h2>
         <Alert
           v-for="announcement in announcementViews"
@@ -224,121 +263,67 @@ const quickLinks = computed<QuickLink[]>(() => {
         </Alert>
       </section>
 
-      <Card>
-        <CardHeader>
-          <CardTitle as="h2" class="text-lg">Active account</CardTitle>
-        </CardHeader>
-        <CardContent class="grid gap-4">
-          <div
-            v-if="activeAccount"
-            class="flex flex-wrap items-start justify-between gap-3"
-          >
-            <div class="flex min-w-0 items-center gap-3">
+      <section
+        v-if="destinations.length > 0"
+        aria-labelledby="dashboard-next-steps-heading"
+        class="grid gap-3"
+      >
+        <h2
+          id="dashboard-next-steps-heading"
+          class="text-sm font-semibold tracking-tight text-foreground"
+        >
+          {{ t('dashboard.nextSteps') }}
+        </h2>
+        <ul class="grid gap-3 sm:grid-cols-2">
+          <li v-for="card in destinations" :key="card.href">
+            <Link
+              :href="card.href"
+              class="group flex h-full min-h-24 items-start gap-3 rounded-xl border border-border bg-card p-4 transition-colors hover:bg-accent/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
+            >
               <span
-                class="flex size-10 shrink-0 items-center justify-center rounded-lg bg-secondary text-secondary-foreground"
+                class="flex size-9 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary"
                 aria-hidden="true"
               >
-                <Building2
-                  v-if="activeAccount.kind === 'organization'"
-                  class="size-5"
-                  aria-hidden="true"
-                />
-                <UserRound v-else class="size-5" aria-hidden="true" />
+                <component :is="card.icon" class="size-4" />
               </span>
-              <div class="grid min-w-0 gap-1">
-                <h3 class="truncate text-base font-semibold text-foreground">
-                  {{ activeAccount.name }}
-                </h3>
-                <p class="truncate text-sm text-muted-foreground">
-                  <code class="tabular-nums">{{ activeAccount.slug }}</code>
-                </p>
-              </div>
-            </div>
-            <div class="flex flex-wrap items-center gap-2">
-              <Badge variant="outline">
-                <Building2
-                  v-if="activeAccount.kind === 'organization'"
-                  class="size-3"
-                  aria-hidden="true"
-                />
-                <UserRound v-else class="size-3" aria-hidden="true" />
-                {{ accountKindLabel }}
-              </Badge>
-              <Badge variant="secondary">
-                <ShieldCheck class="size-3" aria-hidden="true" />
-                {{ roleLabel(activeAccount.role) }}
-              </Badge>
-            </div>
-          </div>
-          <p v-else class="text-sm text-muted-foreground">
-            No active account is selected for this session.
-          </p>
-
-          <dl class="grid gap-2 text-sm sm:grid-cols-2">
-            <div
-              class="flex flex-wrap items-center justify-between gap-2 rounded-md border border-border bg-muted/30 px-3 py-2"
-            >
-              <dt class="text-muted-foreground">Account mode</dt>
-              <dd class="font-medium text-foreground">{{ accountModeLabel }}</dd>
-            </div>
-            <div
-              v-if="shell.accountMode !== 'personal_only'"
-              class="flex flex-wrap items-center justify-between gap-2 rounded-md border border-border bg-muted/30 px-3 py-2"
-            >
-              <dt class="text-muted-foreground">Accounts</dt>
-              <dd class="font-medium tabular-nums text-foreground">
-                {{ formatNumber(accounts.length) }}
-              </dd>
-            </div>
-          </dl>
-          <p class="text-sm text-muted-foreground">{{ accountModeHelp }}</p>
-        </CardContent>
-      </Card>
-
-      <Card>
-        <CardHeader>
-          <CardTitle as="h2" class="text-lg">Installed modules</CardTitle>
-        </CardHeader>
-        <CardContent>
-          <ul v-if="shell.installedModules.length > 0" class="flex flex-wrap gap-2">
-            <li v-for="moduleId in shell.installedModules" :key="moduleId">
-              <Badge variant="outline">
-                <Check class="size-3" aria-hidden="true" />
-                {{ moduleId }}
-              </Badge>
-            </li>
-          </ul>
-          <p v-else class="text-sm text-muted-foreground">{{ t('common.empty') }}</p>
-        </CardContent>
-      </Card>
-
-      <section aria-labelledby="dashboard-links-heading" class="grid gap-3">
-        <h2 id="dashboard-links-heading" class="text-lg font-semibold tracking-tight">
-          Quick links
-        </h2>
-        <ul class="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-          <li v-for="link in quickLinks" :key="link.href">
-            <Link
-              :href="link.href"
-              class="group block h-full rounded-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
-            >
-              <Card class="h-full transition-colors group-hover:bg-accent/40">
-                <CardHeader>
-                  <div class="flex items-center gap-2">
-                    <component
-                      :is="link.icon"
-                      class="size-4 shrink-0 text-primary"
-                      aria-hidden="true"
-                    />
-                    <CardTitle as="h3" class="text-base">{{ link.label }}</CardTitle>
-                  </div>
-                  <CardDescription>{{ link.description }}</CardDescription>
-                </CardHeader>
-              </Card>
+              <span class="grid min-w-0 flex-1 gap-1">
+                <span class="text-sm font-semibold text-foreground">{{ card.title }}</span>
+                <span class="text-sm leading-snug text-muted-foreground">
+                  {{ card.description }}
+                </span>
+              </span>
+              <ArrowRight
+                class="mt-0.5 size-4 shrink-0 text-muted-foreground transition-transform group-hover:translate-x-0.5"
+                aria-hidden="true"
+              />
             </Link>
           </li>
         </ul>
       </section>
+
+      <dl
+        v-if="activeAccount || shell.installedModules.length > 0"
+        class="flex flex-wrap gap-x-6 gap-y-2 border-t border-border/60 pt-4 text-xs text-muted-foreground"
+      >
+        <div v-if="activeAccount" class="flex items-center gap-1.5">
+          <dt>{{ t('dashboard.meta.slug') }}</dt>
+          <dd class="font-medium text-foreground">
+            <code class="tabular-nums">{{ activeAccount.slug }}</code>
+          </dd>
+        </div>
+        <div v-if="activeAccount" class="flex items-center gap-1.5">
+          <dt>{{ t('dashboard.meta.kind') }}</dt>
+          <dd class="font-medium text-foreground">{{ accountKindLabel }}</dd>
+        </div>
+        <div v-if="activeAccount" class="flex items-center gap-1.5">
+          <dt>{{ t('dashboard.meta.role') }}</dt>
+          <dd class="font-medium text-foreground">{{ roleLabel(activeAccount.role) }}</dd>
+        </div>
+        <div v-if="shell.installedModules.length > 0" class="flex items-center gap-1.5">
+          <dt>{{ t('dashboard.meta.modules') }}</dt>
+          <dd class="font-medium text-foreground">{{ shell.installedModules.join(', ') }}</dd>
+        </div>
+      </dl>
     </div>
   </AppLayout>
 </template>

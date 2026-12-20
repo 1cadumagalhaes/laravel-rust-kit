@@ -15,12 +15,14 @@ const props = withDefaults(
   defineProps<{
     items?: DropdownMenuAction[];
     label?: string;
+    side?: 'top' | 'right' | 'bottom' | 'left';
     align?: 'start' | 'center' | 'end';
     contentClass?: string;
   }>(),
   {
     items: () => [],
     label: undefined,
+    side: 'bottom',
     align: 'end',
     contentClass: undefined,
   },
@@ -49,6 +51,7 @@ function onSelect(id: string): void {
     </DropdownMenuTrigger>
     <DropdownMenuPortal>
       <DropdownMenuContent
+        :side="props.side"
         :align="props.align"
         :side-offset="6"
         :collision-padding="8"

@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { computed } from 'vue';
-import { useForm } from '@inertiajs/vue3';
+import { computed, nextTick } from 'vue';
+import { Head, useForm } from '@inertiajs/vue3';
 import {
   CircleAlert,
   CircleCheck,
@@ -17,7 +17,6 @@ import Badge from '@/components/ui/Badge.vue';
 import Button from '@/components/ui/Button.vue';
 import Card from '@/components/ui/Card.vue';
 import CardContent from '@/components/ui/CardContent.vue';
-import CardDescription from '@/components/ui/CardDescription.vue';
 import CardHeader from '@/components/ui/CardHeader.vue';
 import CardTitle from '@/components/ui/CardTitle.vue';
 import Input from '@/components/ui/Input.vue';
@@ -47,8 +46,23 @@ const emailDescribedBy = computed(() => {
   return ids.length > 0 ? ids.join(' ') : undefined;
 });
 
+function focusFirstInvalidField(): void {
+  if (form.errors.name) {
+    document.getElementById('profile-name')?.focus();
+    return;
+  }
+  if (form.errors.email) {
+    document.getElementById('profile-email')?.focus();
+  }
+}
+
 function save(): void {
-  form.post('/settings/profile', { preserveScroll: true });
+  form.post('/settings/profile', {
+    preserveScroll: true,
+    onError: () => {
+      void nextTick(() => focusFirstInvalidField());
+    },
+  });
 }
 
 function resendVerification(): void {
@@ -58,6 +72,7 @@ function resendVerification(): void {
 
 <template>
   <SettingsLayout>
+    <Head :title="t('settings.profile.title')" />
     <div class="grid gap-6">
       <header class="grid gap-1">
         <h1 class="text-2xl font-semibold tracking-tight text-foreground">
@@ -80,8 +95,7 @@ function resendVerification(): void {
           <div class="grid gap-1">
             <AlertTitle>{{ t('user.emailUnverified') }}</AlertTitle>
             <AlertDescription class="text-foreground/90">
-              Verify your e-mail address to unlock every account feature. Check your inbox for the
-              verification link.
+              {{ t('settings.profile.verifyEmailDescription') }}
             </AlertDescription>
           </div>
           <div>
@@ -105,8 +119,9 @@ function resendVerification(): void {
 
       <Card>
         <CardHeader>
-          <CardTitle as="h2" class="text-lg">Account details</CardTitle>
-          <CardDescription>{{ t('settings.profile.description') }}</CardDescription>
+          <CardTitle as="h2" class="text-lg">
+            {{ t('settings.profile.accountDetails') }}
+          </CardTitle>
         </CardHeader>
         <CardContent>
           <form class="grid gap-4" novalidate @submit.prevent="save">
@@ -160,7 +175,7 @@ function resendVerification(): void {
                 id="profile-email-hint"
                 class="text-sm text-muted-foreground"
               >
-                Your e-mail address cannot be changed for this account.
+                {{ t('settings.profile.emailDisabledHint') }}
               </p>
               <p
                 v-if="form.errors.email"
@@ -180,7 +195,7 @@ function resendVerification(): void {
                   aria-hidden="true"
                 />
                 <CircleCheck v-else class="size-3" aria-hidden="true" />
-                {{ emailUnverified ? t('user.emailUnverified') : 'E-mail verified' }}
+                {{ emailUnverified ? t('user.emailUnverified') : t('settings.profile.emailVerified') }}
               </Badge>
               <span v-if="verifiedLabel" class="text-muted-foreground tabular-nums">
                 {{ verifiedLabel }}

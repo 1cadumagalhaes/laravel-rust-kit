@@ -1,17 +1,189 @@
 import { computed, ref } from 'vue';
-import type { ThemePreference } from '@/types/pages';
+import type { ThemePreference, ThemePreset } from '@/types/pages';
 
-export type { ThemePreference } from '@/types/pages';
+export type { ThemePreference, ThemePreset } from '@/types/pages';
+
+export interface ThemePresetSwatches {
+  primary: string;
+  primaryForeground: string;
+  sidebar: string;
+  sidebarBorder: string;
+  sidebarAccent: string;
+  background: string;
+  card: string;
+  foreground: string;
+  mutedForeground: string;
+}
+
+export interface ThemePresetMeta {
+  id: ThemePreset;
+  labelKey: string;
+  descriptionKey: string;
+  light: ThemePresetSwatches;
+  dark: ThemePresetSwatches;
+}
+
+const DEFAULT_THEME_PRESET: ThemePresetMeta = {
+  id: 'default',
+  labelKey: 'theme.preset.default',
+  descriptionKey: 'theme.preset.defaultDesc',
+  light: {
+    primary: '#3730a3',
+    primaryForeground: '#ffffff',
+    sidebar: '#f1f5f9',
+    sidebarBorder: '#d4dce7',
+    sidebarAccent: '#e2e8f0',
+    background: '#f8fafc',
+    card: '#ffffff',
+    foreground: '#0f172a',
+    mutedForeground: '#475569',
+  },
+  dark: {
+    primary: '#818cf8',
+    primaryForeground: '#0b1120',
+    sidebar: '#080d1a',
+    sidebarBorder: '#1e293b',
+    sidebarAccent: '#172136',
+    background: '#0b1120',
+    card: '#101829',
+    foreground: '#f1f5f9',
+    mutedForeground: '#cbd5e1',
+  },
+};
+
+export const THEME_PRESETS: readonly ThemePresetMeta[] = [
+  DEFAULT_THEME_PRESET,
+  {
+    id: 'zinc',
+    labelKey: 'theme.preset.zinc',
+    descriptionKey: 'theme.preset.zincDesc',
+    light: {
+      primary: '#18181b',
+      primaryForeground: '#fafafa',
+      sidebar: '#f4f4f5',
+      sidebarBorder: '#d4d4d8',
+      sidebarAccent: '#e4e4e7',
+      background: '#fafafa',
+      card: '#ffffff',
+      foreground: '#09090b',
+      mutedForeground: '#52525b',
+    },
+    dark: {
+      primary: '#fafafa',
+      primaryForeground: '#09090b',
+      sidebar: '#0c0c0e',
+      sidebarBorder: '#27272a',
+      sidebarAccent: '#27272a',
+      background: '#09090b',
+      card: '#111113',
+      foreground: '#fafafa',
+      mutedForeground: '#a1a1aa',
+    },
+  },
+  {
+    id: 'emerald',
+    labelKey: 'theme.preset.emerald',
+    descriptionKey: 'theme.preset.emeraldDesc',
+    light: {
+      primary: '#03694d',
+      primaryForeground: '#ffffff',
+      sidebar: '#edf5f1',
+      sidebarBorder: '#c5dad0',
+      sidebarAccent: '#d9eae1',
+      background: '#f6faf8',
+      card: '#ffffff',
+      foreground: '#0c1f19',
+      mutedForeground: '#3b574c',
+    },
+    dark: {
+      primary: '#34d399',
+      primaryForeground: '#062018',
+      sidebar: '#050e0b',
+      sidebarBorder: '#19362c',
+      sidebarAccent: '#143026',
+      background: '#07130f',
+      card: '#0c1d17',
+      foreground: '#ecf5f1',
+      mutedForeground: '#b4cdc2',
+    },
+  },
+  {
+    id: 'amber',
+    labelKey: 'theme.preset.amber',
+    descriptionKey: 'theme.preset.amberDesc',
+    light: {
+      primary: '#9a4708',
+      primaryForeground: '#ffffff',
+      sidebar: '#f3efe8',
+      sidebarBorder: '#d8d0c3',
+      sidebarAccent: '#e7dfd2',
+      background: '#faf9f7',
+      card: '#ffffff',
+      foreground: '#1c1917',
+      mutedForeground: '#57534e',
+    },
+    dark: {
+      primary: '#fbbf24',
+      primaryForeground: '#1c1306',
+      sidebar: '#0d0b09',
+      sidebarBorder: '#2b241d',
+      sidebarAccent: '#29221a',
+      background: '#110f0c',
+      card: '#1a1612',
+      foreground: '#f5f2ed',
+      mutedForeground: '#d6cec2',
+    },
+  },
+  {
+    id: 'rose',
+    labelKey: 'theme.preset.rose',
+    descriptionKey: 'theme.preset.roseDesc',
+    light: {
+      primary: '#be123c',
+      primaryForeground: '#ffffff',
+      sidebar: '#f5eff1',
+      sidebarBorder: '#ddd0d5',
+      sidebarAccent: '#eadde2',
+      background: '#fbf9fa',
+      card: '#ffffff',
+      foreground: '#1c1317',
+      mutedForeground: '#5b474f',
+    },
+    dark: {
+      primary: '#fb7185',
+      primaryForeground: '#240710',
+      sidebar: '#0e090c',
+      sidebarBorder: '#2e1e26',
+      sidebarAccent: '#2e1d25',
+      background: '#130c10',
+      card: '#1c1217',
+      foreground: '#f7eef2',
+      mutedForeground: '#d9c4cd',
+    },
+  },
+] as const;
 
 const STORAGE_KEY = 'vue-shell:theme';
+const STORAGE_PRESET_KEY = 'vue-shell:theme-preset';
 
 const preference = ref<ThemePreference>('system');
+const presetState = ref<ThemePreset>('default');
 const systemPrefersDark = ref(false);
 let mediaQuery: MediaQueryList | null = null;
 let initialized = false;
 
-function isThemePreference(value: string | null): value is ThemePreference {
+function isThemePreference(value: string | null | undefined): value is ThemePreference {
   return value === 'light' || value === 'dark' || value === 'system';
+}
+
+export function isThemePreset(value: string | null | undefined): value is ThemePreset {
+  return (
+    value === 'default' ||
+    value === 'zinc' ||
+    value === 'emerald' ||
+    value === 'amber' ||
+    value === 'rose'
+  );
 }
 
 function hasStorage(): boolean {
@@ -41,6 +213,53 @@ function writeStoredPreference(value: ThemePreference): void {
   }
 }
 
+function readStoredPreset(): ThemePreset {
+  if (!hasStorage()) {
+    return 'default';
+  }
+  try {
+    const stored = window.localStorage.getItem(STORAGE_PRESET_KEY);
+    return isThemePreset(stored) ? stored : 'default';
+  } catch {
+    return 'default';
+  }
+}
+
+function writeStoredPreset(value: ThemePreset): void {
+  if (!hasStorage()) {
+    return;
+  }
+  try {
+    window.localStorage.setItem(STORAGE_PRESET_KEY, value);
+  } catch {
+    // Storage can be blocked (private mode, quota); the in-memory choice still applies.
+  }
+}
+
+/** Whether an explicit, valid theme choice exists in localStorage. */
+export function hasStoredTheme(): boolean {
+  if (!hasStorage()) {
+    return false;
+  }
+  try {
+    return isThemePreference(window.localStorage.getItem(STORAGE_KEY));
+  } catch {
+    return false;
+  }
+}
+
+/** Whether an explicit, valid preset choice exists in localStorage. */
+export function hasStoredPreset(): boolean {
+  if (!hasStorage()) {
+    return false;
+  }
+  try {
+    return isThemePreset(window.localStorage.getItem(STORAGE_PRESET_KEY));
+  } catch {
+    return false;
+  }
+}
+
 function resolveActiveTheme(): 'light' | 'dark' {
   if (preference.value === 'system') {
     return systemPrefersDark.value ? 'dark' : 'light';
@@ -59,9 +278,17 @@ function applyThemeToDocument(): void {
   root.style.colorScheme = resolved;
 }
 
+function applyPresetToDocument(): void {
+  if (typeof document === 'undefined') {
+    return;
+  }
+  document.documentElement.dataset.theme = presetState.value;
+}
+
 /**
- * Read the stored preference, sync `.dark`/`.light` on `<html>`, and follow
- * system changes while the preference is `system`. Safe to call repeatedly.
+ * Read the stored preferences, sync `.dark`/`.light` and `data-theme` on
+ * `<html>`, and follow system changes while the preference is `system`. Safe
+ * to call repeatedly.
  */
 export function initTheme(): void {
   if (initialized || typeof window === 'undefined') {
@@ -69,6 +296,7 @@ export function initTheme(): void {
   }
   initialized = true;
   preference.value = readStoredPreference();
+  presetState.value = readStoredPreset();
   mediaQuery =
     typeof window.matchMedia === 'function'
       ? window.matchMedia('(prefers-color-scheme: dark)')
@@ -79,13 +307,43 @@ export function initTheme(): void {
     applyThemeToDocument();
   });
   applyThemeToDocument();
+  applyPresetToDocument();
 }
 
-/** Persist and apply a theme preference. */
+/**
+ * Apply server-session theme values only when the visitor has no explicit
+ * local choice stored. This keeps a quick choice in localStorage from being
+ * overwritten by a stale session prop on mount.
+ */
+export function hydrateThemeFromServer(
+  serverTheme?: ThemePreference | null,
+  serverPreset?: ThemePreset | null,
+): void {
+  if (!initialized) {
+    initTheme();
+  }
+  if (serverTheme && isThemePreference(serverTheme) && !hasStoredTheme()) {
+    preference.value = serverTheme;
+    applyThemeToDocument();
+  }
+  if (serverPreset && isThemePreset(serverPreset) && !hasStoredPreset()) {
+    presetState.value = serverPreset;
+    applyPresetToDocument();
+  }
+}
+
+/** Persist and apply a light/dark/system preference. */
 export function setTheme(next: ThemePreference): void {
   preference.value = next;
   writeStoredPreference(next);
   applyThemeToDocument();
+}
+
+/** Persist and apply a curated color-theme preset. */
+export function setPreset(next: ThemePreset): void {
+  presetState.value = next;
+  writeStoredPreset(next);
+  applyPresetToDocument();
 }
 
 /** Flip between light and dark based on the currently resolved theme. */
@@ -93,24 +351,32 @@ export function toggleTheme(): void {
   setTheme(resolveActiveTheme() === 'dark' ? 'light' : 'dark');
 }
 
-/** Reactive access to the theme preference shared across the shell. */
+/** Reactive access to the theme preference and preset shared across the shell. */
 export function useTheme() {
   if (!initialized) {
     initTheme();
   }
   const theme = computed<ThemePreference>(() => preference.value);
+  const preset = computed<ThemePreset>(() => presetState.value);
   const resolvedTheme = computed<'light' | 'dark'>(() => {
     if (preference.value === 'system') {
       return systemPrefersDark.value ? 'dark' : 'light';
     }
     return preference.value;
   });
+  const activePresetMeta = computed<ThemePresetMeta>(
+    () => THEME_PRESETS.find((entry) => entry.id === presetState.value) ?? DEFAULT_THEME_PRESET,
+  );
   const isSystem = computed(() => preference.value === 'system');
   return {
     theme,
+    preset,
     resolvedTheme,
+    activePresetMeta,
     isSystem,
+    presets: THEME_PRESETS,
     setTheme,
+    setPreset,
     toggleTheme,
     initTheme,
   };

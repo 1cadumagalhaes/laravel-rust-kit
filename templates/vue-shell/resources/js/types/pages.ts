@@ -48,6 +48,9 @@ export type {
 /** Theme preference accepted by `useTheme` and the appearance settings page. */
 export type ThemePreference = 'light' | 'dark' | 'system';
 
+/** Curated color-theme preset identifier applied via `data-theme` on `<html>`. */
+export type ThemePreset = 'default' | 'zinc' | 'emerald' | 'amber' | 'rose';
+
 /** Pagination metadata shared by list pages. */
 export interface PaginationMetaDto {
   currentPage: number;
@@ -89,10 +92,15 @@ export interface DashboardPageProps {
 }
 
 export interface ErrorPageProps {
-  /** HTTP status code of the rendered error. */
-  status: number;
-  /** Human-readable message for the visitor. */
-  message: string;
+  /** Nested error payload emitted by the Inertia error handler. */
+  error?: {
+    status: number;
+    message: string;
+  };
+  /** HTTP status code of the rendered error (top-level fallback). */
+  status?: number;
+  /** Human-readable message for the visitor (top-level fallback). */
+  message?: string;
 }
 
 /* -------------------------------------------------------------------------- */
@@ -115,6 +123,8 @@ export interface AppearanceSettingsPageProps {
   availableTimezones: string[];
   /** Theme stored for the actor, when persisted server-side. */
   currentTheme?: ThemePreference | null;
+  /** Color theme preset stored for the actor, when persisted server-side. */
+  currentThemePreset?: ThemePreset | null;
   /** One-request status message. */
   status?: string | null;
 }

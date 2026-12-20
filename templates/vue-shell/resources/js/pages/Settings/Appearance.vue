@@ -1,6 +1,7 @@
 <script setup lang="ts">
-import { computed, type Component } from 'vue';
-import { useForm } from '@inertiajs/vue3';
+import { computed, watch, type Component } from 'vue';
+import { Head, useForm } from '@inertiajs/vue3';
+import { RadioGroupItem, RadioGroupRoot } from 'reka-ui';
 import {
   Check,
   CircleCheck,
@@ -23,14 +24,19 @@ import CardHeader from '@/components/ui/CardHeader.vue';
 import CardTitle from '@/components/ui/CardTitle.vue';
 import { useI18n } from '@/composables/useI18n';
 import { useShell } from '@/composables/useShell';
-import { useTheme } from '@/composables/useTheme';
+import {
+  hydrateThemeFromServer,
+  isThemePreset,
+  useTheme,
+  type ThemePresetMeta,
+} from '@/composables/useTheme';
 import {
   formatDate as formatDateWithLocale,
   formatMoney as formatMoneyWithLocale,
   formatNumber as formatNumberWithLocale,
 } from '@/lib/i18n';
 import type { LocaleDto, Money } from '@/types/generated';
-import type { AppearanceSettingsPageProps, ThemePreference } from '@/types/pages';
+import type { AppearanceSettingsPageProps, ThemePreference, ThemePreset } from '@/types/pages';
 
 interface ThemeOption {
   value: ThemePreference;
@@ -42,7 +48,9 @@ const props = defineProps<AppearanceSettingsPageProps>();
 
 const { shell } = useShell();
 const { t, locale, formatDate, formatNumber, formatMoney } = useI18n();
-const { theme, resolvedTheme, setTheme } = useTheme();
+const { theme, preset, presets, resolvedTheme, setTheme, setPreset } = useTheme();
+
+hydrateThemeFromServer(props.currentTheme, props.currentThemePreset);
 
 const initialLocale = props.availableLocales.includes(shell.value.locale.locale)
   ? shell.value.locale.locale
@@ -50,11 +58,18 @@ const initialLocale = props.availableLocales.includes(shell.value.locale.locale)
 const initialTimezone = props.availableTimezones.includes(shell.value.locale.timezone)
   ? shell.value.locale.timezone
   : (props.availableTimezones[0] ?? shell.value.locale.timezone);
+const initialPreset: ThemePreset = isThemePreset(preset.value) ? preset.value : 'default';
 
 const form = useForm({
-  theme: props.currentTheme ?? theme.value,
+  theme: theme.value,
+  themePreset: initialPreset,
   locale: initialLocale,
   timezone: initialTimezone,
+});
+
+watch([theme, preset], ([nextTheme, nextPreset]) => {
+  form.theme = nextTheme;
+  form.themePreset = nextPreset;
 });
 
 const themeOptions = computed<ThemeOption[]>(() => [
@@ -121,19 +136,55 @@ const previewMoney = computed(() =>
 const selectClass =
   'flex min-h-10 w-full rounded-md border border-input bg-background px-3 py-2 text-base text-foreground shadow-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background disabled:cursor-not-allowed disabled:opacity-50 aria-[invalid=true]:border-destructive md:text-sm';
 
+function swatchesFor(entry: ThemePresetMeta) {
+  return resolvedTheme.value === 'dark' ? entry.dark : entry.light;
+}
+
+function localeLabel(code: string): string {
+  try {
+    const displayNames = new Intl.DisplayNames([code], { type: 'language' });
+    const label = displayNames.of(code);
+    if (label !== undefined && label !== '') {
+      return label.charAt(0).toUpperCase() + label.slice(1);
+    }
+  } catch {
+    // Fall through to the raw locale tag when Intl.DisplayNames is unavailable.
+  }
+  return code;
+}
+
 function chooseTheme(value: ThemePreference): void {
   form.theme = value;
   setTheme(value);
 }
 
+function onThemeChange(value: unknown): void {
+  if (value === 'light' || value === 'dark' || value === 'system') {
+    chooseTheme(value);
+  }
+}
+
+function choosePreset(value: ThemePreset): void {
+  form.themePreset = value;
+  setPreset(value);
+}
+
+function onPresetChange(value: unknown): void {
+  if (typeof value === 'string' && isThemePreset(value)) {
+    choosePreset(value);
+  }
+}
+
 function save(): void {
   setTheme(form.theme);
+  setPreset(form.themePreset);
   form.post('/settings/appearance', { preserveScroll: true });
 }
 </script>
 
 <template>
   <SettingsLayout>
+    <Head :title="t('settings.appearance.title')" />
     <div class="grid gap-6">
       <header class="grid gap-1">
         <h1 class="text-2xl font-semibold tracking-tight text-foreground">
@@ -154,40 +205,40 @@ function save(): void {
 
       <Card>
         <CardHeader>
-          <CardTitle as="h2" class="text-lg">{{ t('settings.appearance.theme') }}</CardTitle>
-          <CardDescription>
-            Choose a light, dark, or system-following theme. Changes apply immediately.
-          </CardDescription>
+          <CardTitle as="h2" class="text-lg">{{ t('theme.preset.modeLabel') }}</CardTitle>
+          <CardDescription>{{ t('theme.preset.modeDescription') }}</CardDescription>
         </CardHeader>
         <CardContent class="grid gap-4">
-          <div
-            role="group"
-            :aria-label="t('settings.appearance.theme')"
+          <RadioGroupRoot
+            :model-value="theme"
+            :aria-label="t('theme.preset.modeLabel')"
             class="grid gap-2 sm:grid-cols-3"
+            @update:model-value="onThemeChange"
           >
-            <button
+            <RadioGroupItem
               v-for="option in themeOptions"
               :key="option.value"
-              type="button"
-              :aria-pressed="theme === option.value"
+              :value="option.value"
               :class="[
-                'inline-flex min-h-10 items-center gap-2 rounded-md border px-3 py-2 text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background',
+                'inline-flex min-h-10 items-center gap-2 rounded-md border px-3 py-2 text-start text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background',
                 theme === option.value
                   ? 'border-primary bg-primary/10 text-foreground'
                   : 'border-input bg-background text-foreground hover:bg-accent hover:text-accent-foreground',
               ]"
-              @click="chooseTheme(option.value)"
             >
-              <component :is="option.icon" class="size-4" aria-hidden="true" />
+              <component :is="option.icon" class="size-4 shrink-0" aria-hidden="true" />
               <span>{{ option.label }}</span>
               <Check
                 v-if="theme === option.value"
-                class="ms-auto size-4"
+                class="ms-auto size-4 shrink-0"
                 aria-hidden="true"
               />
-            </button>
-          </div>
-          <p class="flex items-center gap-2 text-sm text-muted-foreground">
+            </RadioGroupItem>
+          </RadioGroupRoot>
+          <p
+            v-if="theme === 'system'"
+            class="flex items-center gap-2 text-sm text-muted-foreground"
+          >
             <component
               :is="resolvedTheme === 'dark' ? Moon : Sun"
               class="size-4 shrink-0"
@@ -198,13 +249,143 @@ function save(): void {
         </CardContent>
       </Card>
 
+      <Card>
+        <CardHeader>
+          <CardTitle as="h2" class="text-lg">{{ t('theme.preset.title') }}</CardTitle>
+          <CardDescription>{{ t('theme.preset.description') }}</CardDescription>
+        </CardHeader>
+        <CardContent>
+          <div class="preset-preview-container">
+            <RadioGroupRoot
+              :model-value="preset"
+              :aria-label="t('theme.preset.title')"
+              class="preset-preview-grid"
+              @update:model-value="onPresetChange"
+            >
+              <RadioGroupItem
+                v-for="entry in presets"
+                :key="entry.id"
+                :value="entry.id"
+                :aria-label="t(entry.labelKey)"
+                :class="[
+                  'group relative flex min-h-10 flex-col overflow-hidden rounded-xl border text-start transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background',
+                  preset === entry.id
+                    ? 'border-primary ring-1 ring-primary'
+                    : 'border-border hover:border-input',
+                ]"
+              >
+                <span
+                  class="block p-2"
+                  :style="{ backgroundColor: swatchesFor(entry).background }"
+                  aria-hidden="true"
+                >
+                  <span
+                    class="flex h-24 overflow-hidden rounded-lg border"
+                    :style="{
+                      borderColor: swatchesFor(entry).sidebarBorder,
+                      backgroundColor: swatchesFor(entry).background,
+                    }"
+                  >
+                    <span
+                      class="flex w-12 shrink-0 flex-col gap-1 border-e p-1.5"
+                      :style="{
+                        backgroundColor: swatchesFor(entry).sidebar,
+                        borderColor: swatchesFor(entry).sidebarBorder,
+                      }"
+                    >
+                      <span
+                        class="h-2.5 w-7 rounded-sm"
+                        :style="{ backgroundColor: swatchesFor(entry).primary }"
+                      />
+                      <span
+                        class="mt-1 h-2 w-8 rounded-sm"
+                        :style="{ backgroundColor: swatchesFor(entry).sidebarAccent }"
+                      />
+                      <span class="flex items-center gap-1">
+                        <span
+                          class="size-1.5 shrink-0 rounded-full"
+                          :style="{ backgroundColor: swatchesFor(entry).primary }"
+                        />
+                        <span
+                          class="h-1.5 w-4 rounded-sm"
+                          :style="{
+                            backgroundColor: swatchesFor(entry).mutedForeground,
+                            opacity: 0.7,
+                          }"
+                        />
+                      </span>
+                      <span
+                        class="h-1.5 w-5 rounded-sm"
+                        :style="{
+                          backgroundColor: swatchesFor(entry).mutedForeground,
+                          opacity: 0.4,
+                        }"
+                      />
+                    </span>
+                    <span class="flex min-w-0 flex-1 flex-col gap-1.5 p-1.5">
+                      <span
+                        class="h-1.5 w-9 rounded-sm"
+                        :style="{
+                          backgroundColor: swatchesFor(entry).foreground,
+                          opacity: 0.7,
+                        }"
+                      />
+                      <span
+                        class="flex flex-1 flex-col gap-1 rounded-md border p-1.5"
+                        :style="{
+                          backgroundColor: swatchesFor(entry).card,
+                          borderColor: swatchesFor(entry).sidebarBorder,
+                        }"
+                      >
+                        <span
+                          class="h-1.5 w-7 rounded-sm"
+                          :style="{
+                            backgroundColor: swatchesFor(entry).foreground,
+                            opacity: 0.45,
+                          }"
+                        />
+                        <span
+                          class="h-2 w-9 rounded-sm"
+                          :style="{ backgroundColor: swatchesFor(entry).primary }"
+                        />
+                        <span
+                          class="mt-auto h-1.5 w-10 rounded-sm"
+                          :style="{
+                            backgroundColor: swatchesFor(entry).mutedForeground,
+                            opacity: 0.35,
+                          }"
+                        />
+                      </span>
+                    </span>
+                  </span>
+                </span>
+                <span class="flex items-start gap-2 border-t border-border p-2.5">
+                  <span class="grid min-w-0 flex-1 gap-0.5">
+                    <span class="text-sm font-semibold leading-tight text-foreground">
+                      {{ t(entry.labelKey) }}
+                    </span>
+                    <span class="text-xs leading-snug text-muted-foreground">
+                      {{ t(entry.descriptionKey) }}
+                    </span>
+                  </span>
+                </span>
+                <span
+                  v-if="preset === entry.id"
+                  class="absolute end-3 top-3 flex size-5 items-center justify-center rounded-full bg-primary text-primary-foreground shadow-sm"
+                >
+                  <Check class="size-3" aria-hidden="true" />
+                </span>
+              </RadioGroupItem>
+            </RadioGroupRoot>
+          </div>
+        </CardContent>
+      </Card>
+
       <form class="grid gap-6" novalidate @submit.prevent="save">
         <Card>
           <CardHeader>
-            <CardTitle as="h2" class="text-lg">Locale and timezone</CardTitle>
-            <CardDescription>
-              These settings control how dates, numbers, and currency are formatted.
-            </CardDescription>
+            <CardTitle as="h2" class="text-lg">{{ t('settings.appearance.localeSection') }}</CardTitle>
+            <CardDescription>{{ t('settings.appearance.localeDescription') }}</CardDescription>
           </CardHeader>
           <CardContent class="grid gap-4">
             <div class="grid gap-2">
@@ -225,7 +406,7 @@ function save(): void {
                 "
               >
                 <option v-for="code in localeOptions" :key="code" :value="code">
-                  {{ code }}
+                  {{ localeLabel(code) }}
                 </option>
               </select>
               <p
@@ -284,21 +465,21 @@ function save(): void {
 
       <Card>
         <CardHeader>
-          <CardTitle as="h2" class="text-lg">Preview</CardTitle>
-          <CardDescription>Sample formatting for the active locale and timezone.</CardDescription>
+          <CardTitle as="h2" class="text-lg">{{ t('settings.appearance.previewTitle') }}</CardTitle>
+          <CardDescription>{{ t('settings.appearance.previewDescription') }}</CardDescription>
         </CardHeader>
         <CardContent class="grid gap-3">
           <dl class="grid gap-3 text-sm sm:grid-cols-3">
-            <div class="grid gap-1 rounded-lg border border-border bg-muted/30 p-3">
-              <dt class="text-muted-foreground">Date</dt>
+            <div class="grid gap-1 rounded-lg border border-border bg-surface-subtle p-3">
+              <dt class="text-muted-foreground">{{ t('settings.appearance.previewDate') }}</dt>
               <dd class="font-medium tabular-nums text-foreground">{{ previewDate }}</dd>
             </div>
-            <div class="grid gap-1 rounded-lg border border-border bg-muted/30 p-3">
-              <dt class="text-muted-foreground">Number</dt>
+            <div class="grid gap-1 rounded-lg border border-border bg-surface-subtle p-3">
+              <dt class="text-muted-foreground">{{ t('settings.appearance.previewNumber') }}</dt>
               <dd class="font-medium tabular-nums text-foreground">{{ previewNumber }}</dd>
             </div>
-            <div class="grid gap-1 rounded-lg border border-border bg-muted/30 p-3">
-              <dt class="text-muted-foreground">Currency</dt>
+            <div class="grid gap-1 rounded-lg border border-border bg-surface-subtle p-3">
+              <dt class="text-muted-foreground">{{ t('settings.appearance.previewCurrency') }}</dt>
               <dd class="font-medium tabular-nums text-foreground">{{ previewMoney }}</dd>
             </div>
           </dl>

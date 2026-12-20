@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue';
-import { router, useForm } from '@inertiajs/vue3';
+import { computed, nextTick, ref } from 'vue';
+import { Head, router, useForm } from '@inertiajs/vue3';
 import {
   CircleAlert,
   CircleCheck,
@@ -58,11 +58,13 @@ const passwordForm = useForm({
 });
 const passkeyName = ref('');
 const totpConfirmCode = ref('');
+const totpConfirmError = ref<string | null>(null);
 
 const totpSetup = ref<TotpSetupPayload | null>(null);
 const freshRecoveryCodes = ref<string[]>([]);
 const totpBusy = ref(false);
 const totpError = ref<string | null>(null);
+const disableTotpError = ref<string | null>(null);
 
 const passkeyBusy = ref(false);
 const passkeyError = ref<string | null>(null);
@@ -94,18 +96,39 @@ const totpNeedsConfirmation = computed(
 const totpActive = computed(() => props.totpEnabled && props.totpConfirmed);
 const totpStatusLabel = computed(() => {
   if (totpActive.value) {
-    return 'Enabled';
+    return t('settings.security.totp.statusEnabled');
   }
   if (totpNeedsConfirmation.value) {
-    return 'Pending confirmation';
+    return t('settings.security.totp.statusPending');
   }
-  return 'Disabled';
+  return t('settings.security.totp.statusDisabled');
 });
-const removePasskeyDescription = computed(() => {
-  const name = passkeyToRemove.value?.name ?? 'this passkey';
-  return `Removing “${name}” will immediately sign it out on every device where it is registered.`;
-});
+const removePasskeyDescription = computed(() =>
+  t('settings.security.passkeys.removeDescription', {
+    name: passkeyToRemove.value?.name ?? t('settings.security.passkeys.thisPasskey'),
+  }),
+);
 const bannerStatus = computed(() => actionStatus.value ?? props.status);
+
+function focusById(id: string): void {
+  void nextTick(() => {
+    document.getElementById(id)?.focus();
+  });
+}
+
+function focusFirstPasswordError(): void {
+  if (passwordForm.errors.current_password) {
+    focusById('security-current-password');
+    return;
+  }
+  if (passwordForm.errors.password) {
+    focusById('security-password');
+    return;
+  }
+  if (passwordForm.errors.password_confirmation) {
+    focusById('security-password-confirmation');
+  }
+}
 
 function formattedDate(iso: string | null): string {
   const formatted = formatDate(iso);
@@ -124,11 +147,18 @@ function savePassword(): void {
   passwordForm.put('/user/password', {
     preserveScroll: true,
     onSuccess: () => passwordForm.reset(),
+    onError: () => focusFirstPasswordError(),
   });
+}
+
+function openDisableTotpDialog(): void {
+  disableTotpError.value = null;
+  disableTotpOpen.value = true;
 }
 
 async function beginTotpSetup(): Promise<void> {
   totpError.value = null;
+  totpConfirmError.value = null;
   actionStatus.value = null;
   totpBusy.value = true;
   try {
@@ -140,7 +170,10 @@ async function beginTotpSetup(): Promise<void> {
     });
     const payload: unknown = await response.json().catch(() => null);
     if (!response.ok || typeof payload !== 'object' || payload === null) {
-      totpError.value = extractErrorMessage(payload, 'Could not start two-factor setup.');
+      totpError.value = extractErrorMessage(
+        payload,
+        t('settings.security.errors.startTotp'),
+      );
       return;
     }
     const record = payload as Record<string, unknown>;
@@ -156,15 +189,21 @@ async function beginTotpSetup(): Promise<void> {
     router.reload();
   } catch (error) {
     totpError.value =
-      error instanceof Error ? error.message : 'Could not start two-factor setup.';
+      error instanceof Error ? error.message : t('settings.security.errors.startTotp');
   } finally {
     totpBusy.value = false;
   }
 }
 
 async function confirmTotp(): Promise<void> {
+  totpConfirmError.value = null;
   totpError.value = null;
   actionStatus.value = null;
+  if (totpConfirmCode.value.trim() === '') {
+    totpConfirmError.value = t('settings.security.errors.totpCodeRequired');
+    focusById('totp-confirm-code');
+    return;
+  }
   totpBusy.value = true;
   try {
     const response = await fetch('/user/confirmed-two-factor-authentication', {
@@ -175,22 +214,27 @@ async function confirmTotp(): Promise<void> {
     });
     const payload: unknown = await response.json().catch(() => null);
     if (!response.ok) {
-      totpError.value = extractErrorMessage(payload, 'Invalid confirmation code.');
+      totpConfirmError.value = extractErrorMessage(
+        payload,
+        t('settings.security.errors.invalidCode'),
+      );
+      focusById('totp-confirm-code');
       return;
     }
     totpConfirmCode.value = '';
     totpSetup.value = null;
-    actionStatus.value = 'Two-factor authentication is enabled.';
+    actionStatus.value = t('settings.security.status.totpEnabled');
     router.reload();
   } catch (error) {
     totpError.value =
-      error instanceof Error ? error.message : 'Could not confirm two-factor authentication.';
+      error instanceof Error ? error.message : t('settings.security.errors.confirmTotp');
   } finally {
     totpBusy.value = false;
   }
 }
 
 async function disableTotp(): Promise<void> {
+  disableTotpError.value = null;
   totpError.value = null;
   actionStatus.value = null;
   totpBusy.value = true;
@@ -202,17 +246,22 @@ async function disableTotp(): Promise<void> {
     });
     const payload: unknown = await response.json().catch(() => null);
     if (!response.ok) {
-      totpError.value = extractErrorMessage(payload, 'Could not disable two-factor authentication.');
+      disableTotpError.value = extractErrorMessage(
+        payload,
+        t('settings.security.errors.disableTotp'),
+      );
+      focusById('disable-totp-error');
       return;
     }
     totpSetup.value = null;
     freshRecoveryCodes.value = [];
     disableTotpOpen.value = false;
-    actionStatus.value = 'Two-factor authentication has been disabled.';
+    actionStatus.value = t('settings.security.status.totpDisabled');
     router.reload();
   } catch (error) {
-    totpError.value =
-      error instanceof Error ? error.message : 'Could not disable two-factor authentication.';
+    disableTotpError.value =
+      error instanceof Error ? error.message : t('settings.security.errors.disableTotp');
+    focusById('disable-totp-error');
   } finally {
     totpBusy.value = false;
   }
@@ -231,18 +280,23 @@ async function regenerateRecoveryCodes(): Promise<void> {
     });
     const payload: unknown = await response.json().catch(() => null);
     if (!response.ok || typeof payload !== 'object' || payload === null) {
-      totpError.value = extractErrorMessage(payload, 'Could not regenerate recovery codes.');
+      totpError.value = extractErrorMessage(
+        payload,
+        t('settings.security.errors.regenerateRecoveryCodes'),
+      );
       return;
     }
     const record = payload as Record<string, unknown>;
     freshRecoveryCodes.value = Array.isArray(record.recoveryCodes)
       ? record.recoveryCodes.filter((code): code is string => typeof code === 'string')
       : [];
-    actionStatus.value = 'Recovery codes regenerated.';
+    actionStatus.value = t('settings.security.status.recoveryCodesRegenerated');
     router.reload();
   } catch (error) {
     totpError.value =
-      error instanceof Error ? error.message : 'Could not regenerate recovery codes.';
+      error instanceof Error
+        ? error.message
+        : t('settings.security.errors.regenerateRecoveryCodes');
   } finally {
     totpBusy.value = false;
   }
@@ -253,11 +307,12 @@ async function registerPasskey(): Promise<void> {
   actionStatus.value = null;
   const trimmedName = passkeyName.value.trim();
   if (trimmedName === '') {
-    passkeyError.value = 'Please enter a name for this passkey.';
+    passkeyError.value = t('settings.security.errors.passkeyNameRequired');
+    focusById('passkey-name');
     return;
   }
   if (!isWebAuthnSupported()) {
-    passkeyError.value = 'Passkeys are not supported in this browser.';
+    passkeyError.value = t('settings.security.errors.passkeysUnsupported');
     return;
   }
 
@@ -273,7 +328,7 @@ async function registerPasskey(): Promise<void> {
     if (!optionsResponse.ok) {
       passkeyError.value = extractErrorMessage(
         optionsPayload,
-        'Could not start passkey registration.',
+        t('settings.security.errors.startPasskey'),
       );
       return;
     }
@@ -282,7 +337,7 @@ async function registerPasskey(): Promise<void> {
       publicKey: toCreationOptions(optionsPayload),
     });
     if (!(credential instanceof PublicKeyCredential)) {
-      passkeyError.value = 'Passkey registration was canceled.';
+      passkeyError.value = t('settings.security.errors.passkeyCanceled');
       return;
     }
 
@@ -297,16 +352,19 @@ async function registerPasskey(): Promise<void> {
     });
     const storePayload: unknown = await storeResponse.json().catch(() => null);
     if (!storeResponse.ok) {
-      passkeyError.value = extractErrorMessage(storePayload, 'Could not register passkey.');
+      passkeyError.value = extractErrorMessage(
+        storePayload,
+        t('settings.security.errors.registerPasskey'),
+      );
       return;
     }
 
     passkeyName.value = '';
-    actionStatus.value = 'Passkey registered.';
+    actionStatus.value = t('settings.security.status.passkeyRegistered');
     router.reload();
   } catch (error) {
     passkeyError.value =
-      error instanceof Error ? error.message : 'Passkey registration failed.';
+      error instanceof Error ? error.message : t('settings.security.errors.passkeyFailed');
   } finally {
     passkeyBusy.value = false;
   }
@@ -337,15 +395,18 @@ async function confirmRemovePasskey(): Promise<void> {
     });
     if (!response.ok) {
       const payload: unknown = await response.json().catch(() => null);
-      passkeyError.value = extractErrorMessage(payload, 'Could not remove passkey.');
+      passkeyError.value = extractErrorMessage(
+        payload,
+        t('settings.security.errors.removePasskey'),
+      );
       return;
     }
     closeRemovePasskey();
-    actionStatus.value = 'Passkey removed.';
+    actionStatus.value = t('settings.security.status.passkeyRemoved');
     router.reload();
   } catch (error) {
     passkeyError.value =
-      error instanceof Error ? error.message : 'Could not remove passkey.';
+      error instanceof Error ? error.message : t('settings.security.errors.removePasskey');
   } finally {
     removePasskeyBusy.value = false;
   }
@@ -362,14 +423,17 @@ async function revokeSession(sessionId: string): Promise<void> {
     });
     if (!response.ok) {
       const payload: unknown = await response.json().catch(() => null);
-      sessionError.value = extractErrorMessage(payload, 'Could not revoke session.');
+      sessionError.value = extractErrorMessage(
+        payload,
+        t('settings.security.errors.revokeSession'),
+      );
       return;
     }
-    actionStatus.value = 'Session revoked.';
+    actionStatus.value = t('settings.security.status.sessionRevoked');
     router.reload();
   } catch (error) {
     sessionError.value =
-      error instanceof Error ? error.message : 'Could not revoke session.';
+      error instanceof Error ? error.message : t('settings.security.errors.revokeSession');
   } finally {
     revokingSessionId.value = null;
   }
@@ -386,14 +450,19 @@ async function revokeOtherSessions(): Promise<void> {
     });
     if (!response.ok) {
       const payload: unknown = await response.json().catch(() => null);
-      sessionError.value = extractErrorMessage(payload, 'Could not revoke other sessions.');
+      sessionError.value = extractErrorMessage(
+        payload,
+        t('settings.security.errors.revokeOtherSessions'),
+      );
       return;
     }
-    actionStatus.value = 'Other sessions revoked.';
+    actionStatus.value = t('settings.security.status.otherSessionsRevoked');
     router.reload();
   } catch (error) {
     sessionError.value =
-      error instanceof Error ? error.message : 'Could not revoke other sessions.';
+      error instanceof Error
+        ? error.message
+        : t('settings.security.errors.revokeOtherSessions');
   } finally {
     revokingOthers.value = false;
   }
@@ -410,14 +479,17 @@ async function unlinkSocialProvider(providerId: string): Promise<void> {
     });
     if (!response.ok) {
       const payload: unknown = await response.json().catch(() => null);
-      socialError.value = extractErrorMessage(payload, 'Could not unlink provider.');
+      socialError.value = extractErrorMessage(
+        payload,
+        t('settings.security.errors.unlinkProvider'),
+      );
       return;
     }
-    actionStatus.value = 'Social provider disconnected.';
+    actionStatus.value = t('settings.security.status.socialDisconnected');
     router.reload();
   } catch (error) {
     socialError.value =
-      error instanceof Error ? error.message : 'Could not unlink provider.';
+      error instanceof Error ? error.message : t('settings.security.errors.unlinkProvider');
   } finally {
     unlinkingProviderId.value = null;
   }
@@ -426,6 +498,7 @@ async function unlinkSocialProvider(providerId: string): Promise<void> {
 
 <template>
   <SettingsLayout>
+    <Head :title="t('settings.security.title')" />
     <div class="grid gap-6">
       <header class="flex flex-wrap items-start justify-between gap-3">
         <div class="grid gap-1">
@@ -437,7 +510,7 @@ async function unlinkSocialProvider(providerId: string): Promise<void> {
         <Badge :variant="props.emailVerified ? 'success' : 'warning'">
           <CircleCheck v-if="props.emailVerified" class="size-3" aria-hidden="true" />
           <TriangleAlert v-else class="size-3" aria-hidden="true" />
-          {{ props.emailVerified ? 'E-mail verified' : t('user.emailUnverified') }}
+          {{ props.emailVerified ? t('settings.profile.emailVerified') : t('user.emailUnverified') }}
         </Badge>
       </header>
 
@@ -451,8 +524,12 @@ async function unlinkSocialProvider(providerId: string): Promise<void> {
 
       <Card>
         <CardHeader>
-          <CardTitle as="h2" class="text-lg">Update password</CardTitle>
-          <CardDescription>Use a long, unique password you do not use on other sites.</CardDescription>
+          <CardTitle as="h2" class="text-lg">
+            {{ t('settings.security.password.title') }}
+          </CardTitle>
+          <CardDescription>
+            {{ t('settings.security.password.description') }}
+          </CardDescription>
         </CardHeader>
         <CardContent>
           <form class="grid gap-4" novalidate @submit.prevent="savePassword">
@@ -461,7 +538,7 @@ async function unlinkSocialProvider(providerId: string): Promise<void> {
                 for="security-current-password"
                 class="text-sm font-medium leading-none text-foreground"
               >
-                Current password
+                {{ t('settings.security.password.current') }}
               </label>
               <Input
                 id="security-current-password"
@@ -557,7 +634,7 @@ async function unlinkSocialProvider(providerId: string): Promise<void> {
                   aria-hidden="true"
                 />
                 <Lock v-else class="size-4" aria-hidden="true" />
-                Update password
+                {{ t('settings.security.password.submit') }}
               </Button>
             </div>
           </form>
@@ -568,9 +645,11 @@ async function unlinkSocialProvider(providerId: string): Promise<void> {
         <CardHeader>
           <div class="flex flex-wrap items-start justify-between gap-3">
             <div class="grid gap-1.5">
-              <CardTitle as="h2" class="text-lg">Two-factor authentication</CardTitle>
+              <CardTitle as="h2" class="text-lg">
+                {{ t('settings.security.totp.title') }}
+              </CardTitle>
               <CardDescription>
-                Require a time-based one-time code from an authenticator app when signing in.
+                {{ t('settings.security.totp.description') }}
               </CardDescription>
             </div>
             <Badge
@@ -593,10 +672,9 @@ async function unlinkSocialProvider(providerId: string): Promise<void> {
             <TriangleAlert class="mt-0.5 size-5 shrink-0 text-warning" aria-hidden="true" />
             <div class="grid gap-2">
               <div class="grid gap-1">
-                <AlertTitle>Recovery codes</AlertTitle>
+                <AlertTitle>{{ t('settings.security.recoveryCodes.title') }}</AlertTitle>
                 <AlertDescription class="text-foreground/90">
-                  Store these recovery codes in a safe place. Each code works once and they will
-                  not be shown again.
+                  {{ t('settings.security.recoveryCodes.description') }}
                 </AlertDescription>
               </div>
               <ul class="grid gap-2 sm:grid-cols-2">
@@ -619,11 +697,13 @@ async function unlinkSocialProvider(providerId: string): Promise<void> {
               <img
                 v-if="totpQrDataUrl"
                 :src="totpQrDataUrl"
-                alt="Authenticator setup QR code"
+                :alt="t('settings.security.totp.qrAlt')"
                 class="size-40 rounded-md border border-border bg-white p-2"
               />
               <div class="grid gap-2 text-sm">
-                <p class="font-medium text-foreground">Scan this QR code or enter the secret key:</p>
+                <p class="font-medium text-foreground">
+                  {{ t('settings.security.totp.scan') }}
+                </p>
                 <code
                   class="w-fit break-all rounded-md border border-border bg-background px-2 py-1 font-mono text-xs text-foreground"
                 >
@@ -633,8 +713,7 @@ async function unlinkSocialProvider(providerId: string): Promise<void> {
             </div>
 
             <p v-else class="text-sm text-muted-foreground">
-              Start setup to generate a new secret, add it to your authenticator app, then confirm
-              the 6-digit code below.
+              {{ t('settings.security.totp.startHint') }}
             </p>
 
             <div class="flex flex-wrap items-center gap-2">
@@ -646,20 +725,21 @@ async function unlinkSocialProvider(providerId: string): Promise<void> {
               >
                 <Loader2 v-if="totpBusy" class="size-4 animate-spin" aria-hidden="true" />
                 <ShieldCheck v-else class="size-4" aria-hidden="true" />
-                {{ totpNeedsConfirmation ? 'Restart setup' : 'Start setup' }}
+                {{ totpNeedsConfirmation ? t('settings.security.totp.restart') : t('settings.security.totp.start') }}
               </Button>
               <Button
                 v-if="totpNeedsConfirmation"
                 variant="ghost"
                 type="button"
                 :disabled="totpBusy"
-                @click="disableTotpOpen = true"
+                @click="openDisableTotpDialog"
               >
-                Cancel setup
+                {{ t('settings.security.totp.cancelSetup') }}
               </Button>
             </div>
 
             <form
+              v-if="totpSetup"
               class="grid gap-4 border-t border-border pt-5"
               novalidate
               @submit.prevent="confirmTotp"
@@ -669,7 +749,7 @@ async function unlinkSocialProvider(providerId: string): Promise<void> {
                   for="totp-confirm-code"
                   class="text-sm font-medium leading-none text-foreground"
                 >
-                  Confirmation code
+                  {{ t('settings.security.totp.codeLabel') }}
                 </label>
                 <Input
                   id="totp-confirm-code"
@@ -682,12 +762,25 @@ async function unlinkSocialProvider(providerId: string): Promise<void> {
                   name="code"
                   required
                   class="tabular-nums"
+                  :aria-invalid="totpConfirmError ? 'true' : undefined"
+                  :aria-describedby="
+                    totpConfirmError ? 'totp-confirm-code-error' : undefined
+                  "
+                  @update:model-value="totpConfirmError = null"
                 />
+                <p
+                  v-if="totpConfirmError"
+                  id="totp-confirm-code-error"
+                  role="alert"
+                  class="text-sm font-medium text-destructive"
+                >
+                  {{ totpConfirmError }}
+                </p>
               </div>
               <div>
                 <Button type="submit" :disabled="totpBusy">
                   <Loader2 v-if="totpBusy" class="size-4 animate-spin" aria-hidden="true" />
-                  Confirm and enable
+                  {{ t('settings.security.totp.confirm') }}
                 </Button>
               </div>
             </form>
@@ -695,7 +788,7 @@ async function unlinkSocialProvider(providerId: string): Promise<void> {
 
           <template v-else>
             <p class="text-sm text-muted-foreground">
-              Recovery codes remaining:
+              {{ t('settings.security.recoveryCodes.remaining') }}
               <span class="font-medium tabular-nums text-foreground">
                 {{ props.recoveryCodesRemaining }}
               </span>
@@ -709,11 +802,11 @@ async function unlinkSocialProvider(providerId: string): Promise<void> {
               >
                 <Loader2 v-if="totpBusy" class="size-4 animate-spin" aria-hidden="true" />
                 <RefreshCw v-else class="size-4" aria-hidden="true" />
-                Regenerate recovery codes
+                {{ t('settings.security.recoveryCodes.regenerate') }}
               </Button>
-              <Button variant="destructive" type="button" @click="disableTotpOpen = true">
+              <Button variant="destructive" type="button" @click="openDisableTotpDialog">
                 <ShieldOff class="size-4" aria-hidden="true" />
-                Disable two-factor authentication
+                {{ t('settings.security.totp.disable') }}
               </Button>
             </div>
           </template>
@@ -722,13 +815,15 @@ async function unlinkSocialProvider(providerId: string): Promise<void> {
 
       <Card>
         <CardHeader>
-          <CardTitle as="h2" class="text-lg">Passkeys</CardTitle>
+          <CardTitle as="h2" class="text-lg">
+            {{ t('settings.security.passkeys.title') }}
+          </CardTitle>
           <CardDescription>
-            Sign in with a passkey stored on your device instead of a password.
+            {{ t('settings.security.passkeys.description') }}
           </CardDescription>
         </CardHeader>
         <CardContent class="grid gap-5">
-          <Alert v-if="passkeyError" variant="destructive" role="alert">
+          <Alert v-if="passkeyError" id="passkey-error" variant="destructive" role="alert">
             <CircleAlert class="mt-0.5 size-5 shrink-0 text-destructive" aria-hidden="true" />
             <AlertDescription class="text-foreground/90">{{ passkeyError }}</AlertDescription>
           </Alert>
@@ -737,7 +832,7 @@ async function unlinkSocialProvider(providerId: string): Promise<void> {
             v-if="props.passkeys.length === 0"
             class="rounded-lg border border-dashed border-border p-4 text-sm text-muted-foreground"
           >
-            No passkeys registered yet.
+            {{ t('settings.security.passkeys.empty') }}
           </div>
           <ul v-else class="grid gap-3">
             <li
@@ -751,17 +846,17 @@ async function unlinkSocialProvider(providerId: string): Promise<void> {
                   <p class="break-words font-medium text-foreground">{{ passkey.name }}</p>
                 </div>
                 <p class="text-sm text-muted-foreground">
-                  Added
+                  {{ t('settings.security.passkeys.added') }}
                   <span class="tabular-nums">{{ formattedDate(passkey.createdAt) }}</span>
                   <template v-if="passkey.lastUsedAt">
-                    · Last used
+                    · {{ t('settings.security.passkeys.lastUsed') }}
                     <span class="tabular-nums">{{ formattedDate(passkey.lastUsedAt) }}</span>
                   </template>
                 </p>
               </div>
               <Button variant="outline" type="button" @click="openRemovePasskey(passkey)">
                 <Trash2 class="size-4" aria-hidden="true" />
-                Remove
+                {{ t('common.remove') }}
               </Button>
             </li>
           </ul>
@@ -776,7 +871,7 @@ async function unlinkSocialProvider(providerId: string): Promise<void> {
                 for="passkey-name"
                 class="text-sm font-medium leading-none text-foreground"
               >
-                Passkey name
+                {{ t('settings.security.passkeys.nameLabel') }}
               </label>
               <Input
                 id="passkey-name"
@@ -784,7 +879,9 @@ async function unlinkSocialProvider(providerId: string): Promise<void> {
                 type="text"
                 autocomplete="off"
                 name="name"
-                placeholder="e.g. Work laptop"
+                :placeholder="t('settings.security.passkeys.namePlaceholder')"
+                :aria-invalid="passkeyError ? 'true' : undefined"
+                :aria-describedby="passkeyError ? 'passkey-error' : undefined"
                 required
               />
             </div>
@@ -792,7 +889,7 @@ async function unlinkSocialProvider(providerId: string): Promise<void> {
               <Button type="submit" :disabled="passkeyBusy">
                 <Loader2 v-if="passkeyBusy" class="size-4 animate-spin" aria-hidden="true" />
                 <KeyRound v-else class="size-4" aria-hidden="true" />
-                Register passkey
+                {{ t('settings.security.passkeys.register') }}
               </Button>
             </div>
           </form>
@@ -801,9 +898,11 @@ async function unlinkSocialProvider(providerId: string): Promise<void> {
 
       <Card v-if="props.socialProviders.length > 0">
         <CardHeader>
-          <CardTitle as="h2" class="text-lg">Connected social accounts</CardTitle>
+          <CardTitle as="h2" class="text-lg">
+            {{ t('settings.security.social.title') }}
+          </CardTitle>
           <CardDescription>
-            Link or disconnect third-party sign-in providers for this account.
+            {{ t('settings.security.social.description') }}
           </CardDescription>
         </CardHeader>
         <CardContent class="grid gap-3">
@@ -822,9 +921,11 @@ async function unlinkSocialProvider(providerId: string): Promise<void> {
                 <span class="font-medium text-foreground">{{ provider.label }}</span>
                 <Badge v-if="isSocialLinked(provider.id)" variant="success">
                   <CircleCheck class="size-3" aria-hidden="true" />
-                  Connected
+                  {{ t('settings.security.social.connected') }}
                 </Badge>
-                <Badge v-else variant="outline">Not connected</Badge>
+                <Badge v-else variant="outline">
+                  {{ t('settings.security.social.notConnected') }}
+                </Badge>
               </div>
               <Button
                 v-if="isSocialLinked(provider.id)"
@@ -839,7 +940,7 @@ async function unlinkSocialProvider(providerId: string): Promise<void> {
                   aria-hidden="true"
                 />
                 <Unlink v-else class="size-4" aria-hidden="true" />
-                Disconnect
+                {{ t('settings.security.social.disconnect') }}
               </Button>
               <a
                 v-else
@@ -847,7 +948,7 @@ async function unlinkSocialProvider(providerId: string): Promise<void> {
                 class="inline-flex min-h-10 items-center justify-center gap-2 rounded-md border border-input bg-background px-4 py-2 text-sm font-medium text-foreground transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
               >
                 <Link2 class="size-4" aria-hidden="true" />
-                Connect
+                {{ t('settings.security.social.connect') }}
               </a>
             </li>
           </ul>
@@ -858,9 +959,11 @@ async function unlinkSocialProvider(providerId: string): Promise<void> {
         <CardHeader>
           <div class="flex flex-wrap items-start justify-between gap-3">
             <div class="grid gap-1.5">
-              <CardTitle as="h2" class="text-lg">Active sessions</CardTitle>
+              <CardTitle as="h2" class="text-lg">
+                {{ t('settings.security.sessions.title') }}
+              </CardTitle>
               <CardDescription>
-                Devices currently signed in to your account. Revoke sessions you do not recognize.
+                {{ t('settings.security.sessions.description') }}
               </CardDescription>
             </div>
             <Button
@@ -872,7 +975,7 @@ async function unlinkSocialProvider(providerId: string): Promise<void> {
             >
               <Loader2 v-if="revokingOthers" class="size-4 animate-spin" aria-hidden="true" />
               <LogOut v-else class="size-4" aria-hidden="true" />
-              Revoke other sessions
+              {{ t('settings.security.sessions.revokeOthers') }}
             </Button>
           </div>
         </CardHeader>
@@ -882,13 +985,13 @@ async function unlinkSocialProvider(providerId: string): Promise<void> {
             <AlertDescription class="text-foreground/90">{{ sessionError }}</AlertDescription>
           </Alert>
 
-          <Table caption="Active sessions" table-class="min-w-[40rem]">
+          <Table :caption="t('settings.security.sessions.title')" table-class="min-w-[40rem]">
             <thead>
               <tr>
-                <th scope="col">IP address</th>
-                <th scope="col">Device</th>
-                <th scope="col">Last active</th>
-                <th scope="col"><span class="sr-only">Actions</span></th>
+                <th scope="col">{{ t('settings.security.sessions.ipAddress') }}</th>
+                <th scope="col">{{ t('settings.security.sessions.device') }}</th>
+                <th scope="col">{{ t('settings.security.sessions.lastActive') }}</th>
+                <th scope="col"><span class="sr-only">{{ t('common.actions') }}</span></th>
               </tr>
             </thead>
             <tbody>
@@ -896,10 +999,10 @@ async function unlinkSocialProvider(providerId: string): Promise<void> {
                 <td class="whitespace-nowrap tabular-nums">{{ session.ipAddress ?? '—' }}</td>
                 <td class="max-w-[16rem] break-words">
                   <div class="grid gap-1">
-                    <span>{{ session.userAgent ?? 'Unknown device' }}</span>
+                    <span>{{ session.userAgent ?? t('settings.security.sessions.unknownDevice') }}</span>
                     <Badge v-if="session.isCurrent" variant="success" class="w-fit">
                       <CircleCheck class="size-3" aria-hidden="true" />
-                      Current session
+                      {{ t('settings.security.sessions.current') }}
                     </Badge>
                   </div>
                 </td>
@@ -920,9 +1023,11 @@ async function unlinkSocialProvider(providerId: string): Promise<void> {
                       aria-hidden="true"
                     />
                     <Trash2 v-else class="size-4" aria-hidden="true" />
-                    Revoke
+                    {{ t('settings.security.sessions.revoke') }}
                   </Button>
-                  <span v-else class="text-xs text-muted-foreground">This device</span>
+                  <span v-else class="text-xs text-muted-foreground">
+                    {{ t('settings.security.sessions.thisDevice') }}
+                  </span>
                 </td>
               </tr>
             </tbody>
@@ -932,13 +1037,28 @@ async function unlinkSocialProvider(providerId: string): Promise<void> {
 
       <Dialog
         v-model:open="disableTotpOpen"
-        title="Disable two-factor authentication"
-        description="You will no longer be asked for a one-time code when signing in."
+        :title="t('settings.security.totp.disableDialogTitle')"
+        :description="t('settings.security.totp.disableDialogDescription')"
         :close-label="t('app.close')"
       >
-        <p class="text-sm text-muted-foreground">
-          Existing recovery codes will stop working immediately.
-        </p>
+        <div class="grid gap-3">
+          <p class="text-sm text-muted-foreground">
+            {{ t('settings.security.totp.disableDialogBody') }}
+          </p>
+          <Alert
+            v-if="disableTotpError"
+            id="disable-totp-error"
+            tabindex="-1"
+            variant="destructive"
+            role="alert"
+            class="focus-visible:outline-none"
+          >
+            <CircleAlert class="mt-0.5 size-5 shrink-0 text-destructive" aria-hidden="true" />
+            <AlertDescription class="text-foreground/90">
+              {{ disableTotpError }}
+            </AlertDescription>
+          </Alert>
+        </div>
         <template #footer>
           <Button variant="outline" type="button" @click="disableTotpOpen = false">
             {{ t('common.cancel') }}
@@ -950,19 +1070,19 @@ async function unlinkSocialProvider(providerId: string): Promise<void> {
             @click="disableTotp"
           >
             <Loader2 v-if="totpBusy" class="size-4 animate-spin" aria-hidden="true" />
-            Disable
+            {{ t('settings.security.totp.disableConfirm') }}
           </Button>
         </template>
       </Dialog>
 
       <Dialog
         v-model:open="removePasskeyOpen"
-        title="Remove passkey"
+        :title="t('settings.security.passkeys.removeDialogTitle')"
         :description="removePasskeyDescription"
         :close-label="t('app.close')"
       >
         <p class="text-sm text-muted-foreground">
-          You can register a new passkey later from this page.
+          {{ t('settings.security.passkeys.removeDialogBody') }}
         </p>
         <template #footer>
           <Button variant="outline" type="button" @click="closeRemovePasskey">
@@ -976,7 +1096,7 @@ async function unlinkSocialProvider(providerId: string): Promise<void> {
           >
             <Loader2 v-if="removePasskeyBusy" class="size-4 animate-spin" aria-hidden="true" />
             <Trash2 v-else class="size-4" aria-hidden="true" />
-            Remove passkey
+            {{ t('settings.security.passkeys.removeDialogConfirm') }}
           </Button>
         </template>
       </Dialog>

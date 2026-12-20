@@ -47,6 +47,14 @@ impl inertia::Middleware for HandleInertiaRequests {
             .ok()
             .and_then(|session| session.get::<FlashMessageDto>("flash"));
 
+        let mut available_locales = vec![kit::DEFAULT_LOCALE.to_owned()];
+        if !available_locales
+            .iter()
+            .any(|locale| locale.eq_ignore_ascii_case("pt-BR"))
+        {
+            available_locales.push("pt-BR".to_owned());
+        }
+
         ShellProps {
             app_name: laravel::config().app.name.clone(),
             account_mode: kit::ACCOUNT_MODE,
@@ -59,7 +67,7 @@ impl inertia::Middleware for HandleInertiaRequests {
                 locale: actor.locale.locale.clone(),
                 fallback_locale: actor.locale.fallback_locale.clone(),
                 timezone: actor.locale.timezone.clone(),
-                available_locales: vec![kit::DEFAULT_LOCALE.to_owned()],
+                available_locales,
             },
             installed_modules,
         }

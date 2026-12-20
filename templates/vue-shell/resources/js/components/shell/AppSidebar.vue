@@ -1,31 +1,42 @@
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, ref, watch, type Component } from 'vue';
+import { computed, defineComponent, h, ref, watch, type Component, type PropType } from 'vue';
 import { Link } from '@inertiajs/vue3';
 import {
-  Bell,
   Building2,
-  ClipboardList,
   CreditCard,
   Globe,
   Home,
   KeyRound,
   LayoutDashboard,
   LayoutGrid,
-  Lock,
   Mail,
   Menu,
+  Moon,
   Palette,
   Receipt,
   Settings,
   ShieldCheck,
+  Sun,
   User,
   Users,
   X,
 } from 'lucide-vue-next';
-import Button from '@/components/ui/Button.vue';
+import {
+  DialogClose,
+  DialogContent,
+  DialogDescription,
+  DialogOverlay,
+  DialogPortal,
+  DialogRoot,
+  DialogTitle,
+} from 'reka-ui';
+import AccountSwitcher from '@/components/shell/AccountSwitcher.vue';
+import UserMenu from '@/components/shell/UserMenu.vue';
 import { useI18n } from '@/composables/useI18n';
 import { useShell } from '@/composables/useShell';
+import { useTheme } from '@/composables/useTheme';
 import { cn } from '@/lib/utils';
+import type { NavItemDto } from '@/types/generated';
 
 const ICONS: Record<string, Component> = {
   home: Home,
@@ -47,10 +58,44 @@ const ICONS: Record<string, Component> = {
   key: KeyRound,
   'key-round': KeyRound,
   globe: Globe,
-  bell: Bell,
-  lock: Lock,
-  clipboard: ClipboardList,
 };
+
+const KNOWN_LABELS_BY_PATH: Readonly<Record<string, string>> = {
+  '/dashboard': 'nav.dashboard',
+  '/settings/profile': 'nav.profile',
+  '/settings/security': 'nav.security',
+  '/settings/appearance': 'nav.appearance',
+  '/organizations/settings': 'nav.workspaceSettings',
+  '/settings/account': 'nav.workspaceSettings',
+  '/organizations/members': 'nav.members',
+  '/settings/members': 'nav.members',
+  '/organizations/invitations': 'nav.invitations',
+  '/billing': 'nav.billing',
+  '/billing/plans': 'nav.plans',
+  '/billing/subscription': 'nav.subscription',
+  '/billing/payments': 'nav.payments',
+};
+
+const PERSONAL_SETTINGS_PATHS: readonly string[] = [
+  '/settings/profile',
+  '/settings/security',
+  '/settings/appearance',
+];
+const WORKSPACE_SETTINGS_PATHS: readonly string[] = ['/organizations/settings', '/settings/account'];
+const MEMBERS_PATHS: readonly string[] = ['/organizations/members', '/settings/members'];
+
+interface NavLinkItem {
+  id: string;
+  href: string;
+  label: string;
+  icon: Component;
+}
+
+interface NavSection {
+  id: string;
+  label?: string;
+  items: NavLinkItem[];
+}
 
 const props = withDefaults(
   defineProps<{
@@ -61,10 +106,19 @@ const props = withDefaults(
 
 const FALLBACK_ICON: Component = LayoutGrid;
 
-const { page, shell, sortedNavigation } = useShell();
+const { page, shell, user, activeAccount, showAccountSwitcher, sortedNavigation } = useShell();
 const { t } = useI18n();
+const { resolvedTheme, toggleTheme } = useTheme();
 
 const mobileOpen = ref(false);
+const menuButton = ref<HTMLButtonElement | null>(null);
+
+const brandHref = computed(() => (user.value ? '/dashboard' : '/'));
+
+const brandInitial = computed(() => {
+  const letter = shell.value.appName.trim().charAt(0);
+  return letter === '' ? 'K' : letter.toUpperCase();
+});
 
 function resolveIcon(name: string): Component {
   const key = name.trim().toLowerCase();
@@ -77,113 +131,353 @@ function normalizePath(rawUrl: string): string {
   return trimmed === '' ? '/' : trimmed;
 }
 
-function isActive(href: string): boolean {
-  const current = normalizePath(page.url ?? '/');
-  const target = normalizePath(href);
+function resolveItemLabel(item: NavItemDto): string {
+  const path = normalizePath(item.href);
+  const labelKey = KNOWN_LABELS_BY_PATH[path];
+  return labelKey ? t(labelKey) : item.label;
+}
+
+function pathMatches(current: string, target: string): boolean {
   return current === target || (target !== '/' && current.startsWith(`${target}/`));
 }
 
-function closeDrawer(): void {
-  mobileOpen.value = false;
+const hasStandaloneInvitations = computed(() =>
+  sortedNavigation.value.some((item) => {
+    const path = normalizePath(item.href);
+    const id = item.id.toLowerCase();
+    return path.startsWith('/organizations/invitations') || id.includes('invitation');
+  }),
+);
+
+function isActive(href: string): boolean {
+  const current = normalizePath(page.url ?? '/');
+  const target = normalizePath(href);
+  if (target === '/billing') {
+    return pathMatches(current, '/billing');
+  }
+  if (WORKSPACE_SETTINGS_PATHS.includes(target)) {
+    return WORKSPACE_SETTINGS_PATHS.some((path) => pathMatches(current, path));
+  }
+  if (MEMBERS_PATHS.includes(target)) {
+    if (MEMBERS_PATHS.some((path) => pathMatches(current, path))) {
+      return true;
+    }
+    return !hasStandaloneInvitations.value && pathMatches(current, '/organizations/invitations');
+  }
+  return pathMatches(current, target);
 }
 
-function onKeydown(event: KeyboardEvent): void {
-  if (event.key === 'Escape' && mobileOpen.value) {
-    closeDrawer();
-  }
+function navLinkClass(active: boolean): string {
+  return cn(
+    'relative flex min-h-11 items-center gap-2.5 rounded-lg px-3 py-2 text-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring md:min-h-10',
+    active
+      ? 'bg-sidebar-accent font-semibold text-sidebar-accent-foreground'
+      : 'font-medium text-muted-foreground hover:bg-sidebar-accent/60 hover:text-sidebar-accent-foreground',
+  );
 }
+
+const primaryNav = computed<NavLinkItem[]>(() => {
+  const items: NavLinkItem[] = [];
+  const navigation = sortedNavigation.value;
+  const dashboardItem = navigation.find(
+    (item) => normalizePath(item.href) === '/dashboard' || item.id.toLowerCase() === 'dashboard',
+  );
+
+  if (dashboardItem) {
+    items.push({
+      id: dashboardItem.id,
+      href: dashboardItem.href,
+      label: resolveItemLabel(dashboardItem),
+      icon: resolveIcon(dashboardItem.icon),
+    });
+  } else {
+    items.push({
+      id: 'dashboard',
+      href: '/dashboard',
+      label: t('nav.dashboard'),
+      icon: LayoutDashboard,
+    });
+  }
+
+  for (const item of navigation) {
+    if (dashboardItem && item.id === dashboardItem.id) {
+      continue;
+    }
+    if (
+      !dashboardItem &&
+      (normalizePath(item.href) === '/dashboard' || item.id.toLowerCase() === 'dashboard')
+    ) {
+      continue;
+    }
+    const path = normalizePath(item.href);
+    if (PERSONAL_SETTINGS_PATHS.includes(path) || path === '/settings') {
+      continue;
+    }
+    items.push({
+      id: item.id,
+      href: item.href,
+      label: resolveItemLabel(item),
+      icon: resolveIcon(item.icon),
+    });
+  }
+
+  return items;
+});
+
+const settingsNav = computed<NavLinkItem[]>(() => {
+  if (!user.value) {
+    return [];
+  }
+  const items: NavLinkItem[] = [
+    {
+      id: 'settings-profile',
+      href: '/settings/profile',
+      label: t('nav.profile'),
+      icon: User,
+    },
+  ];
+  const securityItem = sortedNavigation.value.find(
+    (item) =>
+      normalizePath(item.href) === '/settings/security' ||
+      item.id.toLowerCase().includes('security'),
+  );
+  if (securityItem) {
+    items.push({
+      id: 'settings-security',
+      href: securityItem.href,
+      label: resolveItemLabel(securityItem),
+      icon: resolveIcon(securityItem.icon),
+    });
+  }
+  items.push({
+    id: 'settings-appearance',
+    href: '/settings/appearance',
+    label: t('nav.appearance'),
+    icon: Palette,
+  });
+  return items;
+});
+
+const navSections = computed<NavSection[]>(() => {
+  const sections: NavSection[] = [{ id: 'primary', items: primaryNav.value }];
+  if (settingsNav.value.length > 0) {
+    sections.push({ id: 'settings', label: t('nav.settings'), items: settingsNav.value });
+  }
+  return sections;
+});
 
 watch(
   () => page.url,
   () => {
-    closeDrawer();
+    mobileOpen.value = false;
   },
 );
 
-onMounted(() => {
-  window.addEventListener('keydown', onKeydown);
+const MobileDrawer = defineComponent({
+  name: 'AppSidebarMobileDrawer',
+  props: {
+    open: { type: Boolean, default: false },
+    contentId: { type: String, default: 'app-sidebar' },
+    title: { type: String, default: '' },
+    description: { type: String, default: '' },
+    onUpdateOpen: {
+      type: Function as PropType<(value: boolean) => void>,
+      default: undefined,
+    },
+    onRestoreFocus: {
+      type: Function as PropType<() => void>,
+      default: undefined,
+    },
+  },
+  setup(drawerProps, { slots }) {
+    return () =>
+      h(
+        DialogRoot,
+        {
+          open: drawerProps.open,
+          'onUpdate:open': (value: boolean) => drawerProps.onUpdateOpen?.(value),
+        },
+        () =>
+          h(DialogPortal, null, () => [
+            h(DialogOverlay, { class: 'fixed inset-0 z-50 bg-overlay' }),
+            h(
+              DialogContent,
+              {
+                id: drawerProps.contentId,
+                class:
+                  'fixed inset-y-0 start-0 z-50 flex w-[min(18rem,86vw)] flex-col border-e border-sidebar-border bg-sidebar text-sidebar-foreground shadow-lg focus:outline-none',
+                onCloseAutoFocus: (event: Event) => {
+                  if (drawerProps.onRestoreFocus) {
+                    event.preventDefault();
+                    drawerProps.onRestoreFocus();
+                  }
+                },
+              },
+              () => [
+                h(DialogTitle, { class: 'sr-only' }, () => drawerProps.title),
+                h(DialogDescription, { class: 'sr-only' }, () => drawerProps.description),
+                slots.default?.(),
+              ],
+            ),
+          ]),
+      );
+  },
 });
 
-onBeforeUnmount(() => {
-  window.removeEventListener('keydown', onKeydown);
-});
+const surfaces = computed<
+  Array<{
+    id: string;
+    component: string | Component;
+    props: Record<string, unknown>;
+  }>
+>(() => [
+  {
+    id: 'desktop',
+    component: 'aside',
+    props: {
+      class: cn(
+        'hidden bg-sidebar text-sidebar-foreground md:sticky md:top-0 md:flex md:h-dvh md:w-64 md:shrink-0 md:flex-col',
+        props.class,
+      ),
+    },
+  },
+  {
+    id: 'mobile',
+    component: MobileDrawer,
+    props: {
+      open: mobileOpen.value,
+      contentId: 'app-sidebar',
+      title: shell.value.appName,
+      description: t('app.primaryNavigation'),
+      onUpdateOpen: (value: boolean) => {
+        mobileOpen.value = value;
+      },
+      onRestoreFocus: () => {
+        menuButton.value?.focus();
+      },
+    },
+  },
+]);
 </script>
 
 <template>
   <div
-    class="flex items-center justify-between gap-3 border-b border-border bg-card px-4 py-2 md:hidden"
+    class="sticky top-0 z-20 flex min-h-14 items-center justify-between gap-3 border-b border-sidebar-border/80 bg-sidebar px-3 text-sidebar-foreground md:hidden"
   >
-    <Link href="/" class="truncate text-base font-semibold tracking-tight text-foreground">
-      {{ shell.appName }}
+    <Link
+      :href="brandHref"
+      class="inline-flex min-h-11 min-w-0 items-center gap-2 rounded-lg px-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+    >
+      <span
+        class="flex size-7 shrink-0 items-center justify-center rounded-lg bg-primary text-xs font-semibold text-primary-foreground"
+        aria-hidden="true"
+      >
+        {{ brandInitial }}
+      </span>
+      <span class="truncate text-sm font-semibold tracking-tight text-sidebar-foreground">
+        {{ shell.appName }}
+      </span>
     </Link>
-    <Button
-      variant="outline"
-      size="icon"
+    <button
+      ref="menuButton"
+      type="button"
+      class="inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center rounded-lg text-sidebar-foreground transition-colors hover:bg-sidebar-accent/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
       :aria-expanded="mobileOpen"
       aria-controls="app-sidebar"
-      :aria-label="mobileOpen ? t('app.closeNavigation') : t('app.toggleNavigation')"
-      @click="mobileOpen = !mobileOpen"
+      :aria-label="t('app.toggleNavigation')"
+      @click="mobileOpen = true"
     >
-      <X v-if="mobileOpen" class="size-5" aria-hidden="true" />
-      <Menu v-else class="size-5" aria-hidden="true" />
-    </Button>
+      <Menu class="size-5" aria-hidden="true" />
+    </button>
   </div>
 
-  <div
-    v-if="mobileOpen"
-    class="fixed inset-0 z-30 bg-overlay md:hidden"
-    aria-hidden="true"
-    @click="closeDrawer"
-  />
-
-  <aside
-    id="app-sidebar"
-    :class="
-      cn(
-        'fixed inset-y-0 start-0 z-40 flex w-64 max-w-[85vw] flex-col border-e border-border bg-card transition-transform duration-200 md:static md:z-auto md:visible md:w-64 md:translate-x-0 md:shrink-0',
-        mobileOpen ? 'visible translate-x-0' : 'invisible -translate-x-full rtl:translate-x-full',
-        props.class,
-      )
-    "
-  >
-    <div class="flex min-h-16 items-center justify-between gap-2 border-b border-border px-4">
-      <Link
-        href="/"
-        class="truncate rounded-md text-base font-semibold tracking-tight text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
-      >
-        {{ shell.appName }}
-      </Link>
-      <Button
-        variant="ghost"
-        size="icon"
-        class="md:hidden"
-        :aria-label="t('app.closeNavigation')"
-        @click="closeDrawer"
-      >
-        <X class="size-5" aria-hidden="true" />
-      </Button>
-    </div>
-
-    <nav class="flex-1 overflow-y-auto px-3 py-4" :aria-label="t('app.primaryNavigation')">
-      <ul class="grid gap-1">
-        <li v-for="item in sortedNavigation" :key="item.id">
-          <Link
-            :href="item.href"
-            :aria-current="isActive(item.href) ? 'page' : undefined"
-            :class="
-              cn(
-                'flex min-h-10 items-center gap-3 rounded-md px-3 py-2 text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background',
-                isActive(item.href)
-                  ? 'bg-primary/10 text-primary'
-                  : 'text-muted-foreground hover:bg-accent hover:text-accent-foreground',
-              )
-            "
+  <template v-for="surface in surfaces" :key="surface.id">
+    <component :is="surface.component" v-bind="surface.props">
+      <div class="flex min-h-14 items-center justify-between gap-2 px-3 pt-2.5 pb-1.5">
+        <Link
+          :href="brandHref"
+          class="inline-flex min-h-10 min-w-0 flex-1 items-center gap-2.5 rounded-lg px-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        >
+          <span
+            class="flex size-7 shrink-0 items-center justify-center rounded-lg bg-primary text-xs font-semibold text-primary-foreground shadow-2xs"
+            aria-hidden="true"
           >
-            <component :is="resolveIcon(item.icon)" class="size-4 shrink-0" aria-hidden="true" />
-            <span class="truncate">{{ item.label }}</span>
-          </Link>
-        </li>
-      </ul>
-    </nav>
-  </aside>
+            {{ brandInitial }}
+          </span>
+          <span class="truncate text-sm font-semibold tracking-tight text-sidebar-foreground">
+            {{ shell.appName }}
+          </span>
+        </Link>
+        <div class="flex shrink-0 items-center gap-1">
+          <button
+            type="button"
+            class="inline-flex min-h-10 min-w-10 shrink-0 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-sidebar-accent/70 hover:text-sidebar-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring md:min-h-8 md:min-w-8"
+            :aria-label="t('common.theme.toggle')"
+            :title="resolvedTheme === 'dark' ? t('common.theme.light') : t('common.theme.dark')"
+            @click="toggleTheme"
+          >
+            <Sun v-if="resolvedTheme === 'dark'" class="size-4" aria-hidden="true" />
+            <Moon v-else class="size-4" aria-hidden="true" />
+          </button>
+          <DialogClose
+            v-if="surface.id === 'mobile'"
+            class="-me-0.5 inline-flex size-11 shrink-0 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-sidebar-accent/60 hover:text-sidebar-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            :aria-label="t('app.closeNavigation')"
+          >
+            <X class="size-4" aria-hidden="true" />
+          </DialogClose>
+        </div>
+      </div>
+
+      <div v-if="showAccountSwitcher && activeAccount" class="px-2.5 pt-1 pb-2">
+        <AccountSwitcher />
+      </div>
+
+      <nav
+        class="min-h-0 flex-1 overflow-y-auto px-3 py-3"
+        :aria-label="t('app.primaryNavigation')"
+      >
+        <div class="grid gap-5">
+          <div v-for="section in navSections" :key="section.id" class="grid gap-1">
+            <p
+              v-if="section.label"
+              class="px-2.5 pb-1 text-xs font-medium text-muted-foreground"
+            >
+              {{ section.label }}
+            </p>
+            <ul class="grid gap-0.5">
+              <li v-for="item in section.items" :key="item.id">
+                <Link
+                  :href="item.href"
+                  :aria-current="isActive(item.href) ? 'page' : undefined"
+                  :class="navLinkClass(isActive(item.href))"
+                >
+                  <span
+                    v-if="isActive(item.href)"
+                    class="absolute inset-y-2.5 start-0.5 w-[2.5px] rounded-full bg-primary"
+                    aria-hidden="true"
+                  />
+                  <component
+                    :is="item.icon"
+                    :class="
+                      cn(
+                        'size-4 shrink-0',
+                        isActive(item.href) ? 'text-primary' : 'text-muted-foreground',
+                      )
+                    "
+                    aria-hidden="true"
+                  />
+                  <span class="truncate">{{ item.label }}</span>
+                </Link>
+              </li>
+            </ul>
+          </div>
+        </div>
+      </nav>
+
+      <div v-if="user" class="border-t border-sidebar-border/80 p-2.5">
+        <UserMenu />
+      </div>
+    </component>
+  </template>
 </template>
