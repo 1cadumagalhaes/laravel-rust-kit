@@ -19,6 +19,7 @@ import {
   ListChecks,
   Mail,
   Menu,
+  MessageSquare,
   Moon,
   Palette,
   Receipt,
@@ -44,6 +45,7 @@ import UserMenu from '@/components/shell/UserMenu.vue';
 import { useI18n } from '@/composables/useI18n';
 import { useShell } from '@/composables/useShell';
 import { useTheme } from '@/composables/useTheme';
+import { translateChat } from '@/lib/i18n-chat';
 import { cn } from '@/lib/utils';
 import type { NavItemDto } from '@/types/generated';
 
@@ -76,6 +78,9 @@ const ICONS: Record<string, Component> = {
   flag: Flag,
   'scroll-text': ScrollText,
   'list-checks': ListChecks,
+  chat: MessageSquare,
+  'message-square': MessageSquare,
+  'message-circle': MessageSquare,
 };
 
 const KNOWN_LABELS_BY_PATH: Readonly<Record<string, string>> = {
@@ -187,6 +192,9 @@ function normalizePath(rawUrl: string): string {
 
 function resolveItemLabel(item: NavItemDto): string {
   const path = normalizePath(item.href);
+  if (path === '/chat') {
+    return translateChat(shell.value.locale, 'chat.navLabel') || item.label;
+  }
   const labelKey = KNOWN_LABELS_BY_PATH[path];
   return labelKey ? t(labelKey) : item.label;
 }
