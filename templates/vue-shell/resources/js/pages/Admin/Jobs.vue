@@ -27,7 +27,6 @@ import Table from '@/components/ui/Table.vue';
 import Tabs from '@/components/ui/Tabs.vue';
 import type { TabItem } from '@/components/ui';
 import AppLayout from '@/layouts/AppLayout.vue';
-import '@/lib/i18n-admin';
 import { useI18n } from '@/composables/useI18n';
 import type {
   AdminFailedJobDto,

@@ -21,7 +21,6 @@ import CardHeader from '@/components/ui/CardHeader.vue';
 import CardTitle from '@/components/ui/CardTitle.vue';
 import Table from '@/components/ui/Table.vue';
 import AppLayout from '@/layouts/AppLayout.vue';
-import '@/lib/i18n-admin';
 import { useI18n } from '@/composables/useI18n';
 import type { AdminDashboardPageProps } from '@/types/admin';
 

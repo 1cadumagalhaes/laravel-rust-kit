@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { computed, ref, type Component } from 'vue';
-import { Head, Link, useForm } from '@inertiajs/vue3';
+import { computed, reactive, ref, type Component } from 'vue';
+import { Head, Link, router } from '@inertiajs/vue3';
 import {
   Building2,
   CalendarClock,
@@ -32,6 +32,7 @@ import Label from '@/components/ui/Label.vue';
 import Select from '@/components/ui/Select.vue';
 import AppLayout from '@/layouts/AppLayout.vue';
 import { useI18n } from '@/composables/useI18n';
+import { csrfHeaders, extractErrorMessage } from '@/lib/webauthn';
 import type { SelectOption } from '@/components/ui';
 import type {
   BillingIntervalDto,
@@ -243,13 +244,15 @@ function isCurrentPlan(plan: PlanDto): boolean {
 }
 
 const checkoutOpen = ref(false);
+const checkoutProcessing = ref(false);
+const checkoutError = ref<string | null>(null);
 const selectedPlan = ref<PlanDto | null>(null);
 
 const selectedPrice = computed<PlanPriceDto | null>(() =>
   selectedPlan.value ? priceFor(selectedPlan.value) : null,
 );
 
-const checkoutForm = useForm({
+const checkoutForm = reactive({
   planKey: '',
   provider: '',
   environment: '',
@@ -270,6 +273,23 @@ const checkoutForm = useForm({
   },
 });
 
+function safeRedirectUrl(raw: string): string | null {
+  const trimmed = raw.trim();
+  if (trimmed === '' || trimmed.includes('\\') || trimmed.startsWith('//')) {
+    return null;
+  }
+  try {
+    const origin = typeof window !== 'undefined' ? window.location.origin : 'http://localhost';
+    const parsed = new URL(trimmed, origin);
+    if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+      return parsed.toString();
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
 function setTaxIdType(value: string | undefined): void {
   if (value === 'cpf' || value === 'cnpj') {
     checkoutForm.payer.taxIdType = value;
@@ -285,7 +305,7 @@ function openCheckout(plan: PlanDto): void {
   const baseUrl =
     typeof window !== 'undefined' ? window.location.origin : '';
   selectedPlan.value = plan;
-  checkoutForm.clearErrors();
+  checkoutError.value = null;
   checkoutForm.planKey = plan.planKey;
   checkoutForm.provider = provider.provider;
   checkoutForm.environment = provider.environment;
@@ -310,13 +330,68 @@ function openCheckout(plan: PlanDto): void {
   checkoutOpen.value = true;
 }
 
-function submitCheckout(): void {
-  checkoutForm.post('/billing/checkout', {
-    preserveScroll: true,
-    onSuccess: () => {
-      checkoutOpen.value = false;
-    },
-  });
+async function submitCheckout(): Promise<void> {
+  if (checkoutProcessing.value) {
+    return;
+  }
+  checkoutError.value = null;
+  checkoutProcessing.value = true;
+  try {
+    const response = await fetch('/billing/checkout', {
+      method: 'POST',
+      headers: csrfHeaders(),
+      credentials: 'same-origin',
+      body: JSON.stringify({
+        planKey: checkoutForm.planKey,
+        provider: checkoutForm.provider,
+        environment: checkoutForm.environment,
+        providerPriceId: checkoutForm.providerPriceId,
+        interval: checkoutForm.interval,
+        amount: {
+          minorUnits: checkoutForm.amount.minorUnits,
+          currency: checkoutForm.amount.currency,
+        },
+        paymentMethod: checkoutForm.paymentMethod,
+        successUrl: checkoutForm.successUrl,
+        cancelUrl: checkoutForm.cancelUrl,
+        payer: {
+          email: checkoutForm.payer.email,
+          name: checkoutForm.payer.name,
+          taxId: checkoutForm.payer.taxId,
+          taxIdType: checkoutForm.payer.taxIdType,
+          phone: checkoutForm.payer.phone,
+          zipCode: checkoutForm.payer.zipCode,
+          country: checkoutForm.payer.country,
+        },
+      }),
+    });
+    const payload: unknown = await response.json().catch(() => null);
+    if (!response.ok) {
+      checkoutError.value = extractErrorMessage(payload, t('billing.plans.checkoutError'));
+      return;
+    }
+    const rawUrl =
+      typeof payload === 'object' &&
+      payload !== null &&
+      typeof (payload as { url?: unknown }).url === 'string'
+        ? (payload as { url: string }).url.trim()
+        : '';
+    if (rawUrl !== '') {
+      const targetUrl = safeRedirectUrl(rawUrl);
+      if (!targetUrl) {
+        checkoutError.value = t('billing.plans.checkoutError');
+        return;
+      }
+      window.location.assign(targetUrl);
+      return;
+    }
+    checkoutOpen.value = false;
+    router.reload();
+  } catch {
+    checkoutError.value = t('billing.plans.checkoutError');
+  } finally {
+    checkoutProcessing.value = false;
+  }
 }
 </script>
 
@@ -516,16 +591,8 @@ function submitCheckout(): void {
               name="payment_method"
               :options="paymentMethodOptions"
               placeholder="Select a payment method"
-              :aria-invalid="checkoutForm.errors.paymentMethod ? 'true' : undefined"
-              :disabled="checkoutForm.processing || paymentMethodOptions.length === 0"
+              :disabled="checkoutProcessing || paymentMethodOptions.length === 0"
             />
-            <p
-              v-if="checkoutForm.errors.paymentMethod"
-              role="alert"
-              class="text-sm font-medium text-destructive"
-            >
-              {{ checkoutForm.errors.paymentMethod }}
-            </p>
           </div>
 
           <div class="grid gap-2">
@@ -581,7 +648,7 @@ function submitCheckout(): void {
                   :model-value="checkoutForm.payer.taxIdType ?? 'cpf'"
                   name="tax_id_type"
                   :options="TAX_ID_TYPE_OPTIONS"
-                  :disabled="checkoutForm.processing"
+                  :disabled="checkoutProcessing"
                   @update:model-value="setTaxIdType"
                 />
               </div>
@@ -644,18 +711,18 @@ function submitCheckout(): void {
           </fieldset>
 
           <p
-            v-if="checkoutForm.errors.provider || checkoutForm.errors.planKey"
+            v-if="checkoutError"
             class="text-sm font-medium text-destructive"
             role="alert"
           >
-            {{ checkoutForm.errors.provider || checkoutForm.errors.planKey }}
+            {{ checkoutError }}
           </p>
 
           <div class="flex flex-wrap justify-end gap-2">
             <Button variant="outline" @click="checkoutOpen = false">{{ t('common.cancel') }}</Button>
             <Button
               type="submit"
-              :disabled="checkoutForm.processing || !canCheckout || checkoutForm.paymentMethod === ''"
+              :disabled="checkoutProcessing || !canCheckout || checkoutForm.paymentMethod === ''"
             >
               Continue to payment
             </Button>

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, type Component } from 'vue';
-import { Head, Link, useForm } from '@inertiajs/vue3';
+import { Head, Link, router } from '@inertiajs/vue3';
 import {
   Ban,
   CalendarClock,
@@ -27,6 +27,7 @@ import Dialog from '@/components/ui/Dialog.vue';
 import Table from '@/components/ui/Table.vue';
 import AppLayout from '@/layouts/AppLayout.vue';
 import { useI18n } from '@/composables/useI18n';
+import { csrfHeaders, extractErrorMessage } from '@/lib/webauthn';
 import type {
   BillingIntervalDto,
   BillingOverviewPageProps,
@@ -91,19 +92,29 @@ const ACTIVE_SUBSCRIPTION_STATUSES = new Set<SubscriptionStatusDto>([
 const props = defineProps<BillingOverviewPageProps>();
 const { t, formatDate, formatMoney } = useI18n();
 
-const cancelForm = useForm({
-  provider: '',
-  environment: '',
-  providerSubscriptionId: '',
-  atPeriodEnd: true,
-});
-const portalForm = useForm({
-  provider: '',
-  environment: '',
-  returnUrl: '',
-});
+const cancelProcessing = ref(false);
+const cancelError = ref<string | null>(null);
+const portalProcessing = ref(false);
+const portalError = ref<string | null>(null);
 const cancelOpen = ref(false);
 const cancelAtPeriodEndChoice = ref(true);
+
+function safeRedirectUrl(raw: string): string | null {
+  const trimmed = raw.trim();
+  if (trimmed === '' || trimmed.includes('\\') || trimmed.startsWith('//')) {
+    return null;
+  }
+  try {
+    const origin = typeof window !== 'undefined' ? window.location.origin : 'http://localhost';
+    const parsed = new URL(trimmed, origin);
+    if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+      return parsed.toString();
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
 
 const subscription = computed<SubscriptionDto | null>(() => {
   const preferred = props.subscriptions.find((sub) =>
@@ -145,38 +156,86 @@ function intervalLabel(interval: BillingIntervalDto): string {
 }
 
 function openCancelDialog(): void {
-  cancelForm.clearErrors();
+  cancelError.value = null;
   cancelAtPeriodEndChoice.value = canCancelAtPeriodEnd.value;
   cancelOpen.value = true;
 }
 
-function confirmCancel(): void {
+async function confirmCancel(): Promise<void> {
   const current = subscription.value;
-  if (!current) {
+  if (!current || cancelProcessing.value) {
     return;
   }
-  cancelForm.provider = current.provider;
-  cancelForm.environment = current.environment;
-  cancelForm.providerSubscriptionId = current.providerSubscriptionId;
-  cancelForm.atPeriodEnd = canCancelAtPeriodEnd.value ? cancelAtPeriodEndChoice.value : false;
-  cancelForm.post('/billing/subscription/cancel', {
-    preserveScroll: true,
-    onSuccess: () => {
-      cancelOpen.value = false;
-    },
-  });
+  cancelError.value = null;
+  cancelProcessing.value = true;
+  try {
+    const response = await fetch('/billing/subscription/cancel', {
+      method: 'POST',
+      headers: csrfHeaders(),
+      credentials: 'same-origin',
+      body: JSON.stringify({
+        provider: current.provider,
+        environment: current.environment,
+        providerSubscriptionId: current.providerSubscriptionId,
+        atPeriodEnd: canCancelAtPeriodEnd.value ? cancelAtPeriodEndChoice.value : false,
+      }),
+    });
+    const payload: unknown = await response.json().catch(() => null);
+    if (!response.ok) {
+      cancelError.value = extractErrorMessage(payload, t('billing.subscription.cancelError'));
+      return;
+    }
+    cancelOpen.value = false;
+    router.reload();
+  } catch {
+    cancelError.value = t('billing.subscription.cancelError');
+  } finally {
+    cancelProcessing.value = false;
+  }
 }
 
-function openCustomerPortal(): void {
+async function openCustomerPortal(): Promise<void> {
   const current = subscription.value;
-  if (!current) {
+  if (!current || portalProcessing.value) {
     return;
   }
-  portalForm.provider = current.provider;
-  portalForm.environment = current.environment;
-  portalForm.returnUrl =
-    typeof window !== 'undefined' ? window.location.href : '/billing/subscription';
-  portalForm.post('/billing/portal', { preserveScroll: true });
+  portalError.value = null;
+  portalProcessing.value = true;
+  try {
+    const returnUrl =
+      typeof window !== 'undefined' ? window.location.href : '/billing/subscription';
+    const response = await fetch('/billing/portal', {
+      method: 'POST',
+      headers: csrfHeaders(),
+      credentials: 'same-origin',
+      body: JSON.stringify({
+        provider: current.provider,
+        environment: current.environment,
+        returnUrl,
+      }),
+    });
+    const payload: unknown = await response.json().catch(() => null);
+    if (!response.ok) {
+      portalError.value = extractErrorMessage(payload, t('billing.subscription.portalError'));
+      return;
+    }
+    const rawUrl =
+      typeof payload === 'object' &&
+      payload !== null &&
+      typeof (payload as { url?: unknown }).url === 'string'
+        ? (payload as { url: string }).url.trim()
+        : '';
+    const targetUrl = safeRedirectUrl(rawUrl);
+    if (!targetUrl) {
+      portalError.value = t('billing.subscription.portalError');
+      return;
+    }
+    window.location.assign(targetUrl);
+  } catch {
+    portalError.value = t('billing.subscription.portalError');
+  } finally {
+    portalProcessing.value = false;
+  }
 }
 
 function entitlementSourceLabel(source: EntitlementSourceTypeDto): string {
@@ -290,7 +349,7 @@ function entitlementState(entitlement: EntitlementDto): 'revoked' | 'expired' | 
           <Button
             v-if="hasCustomerPortal"
             variant="outline"
-            :disabled="portalForm.processing"
+            :disabled="portalProcessing"
             @click="openCustomerPortal"
           >
             <ExternalLink class="size-4" aria-hidden="true" />
@@ -300,7 +359,7 @@ function entitlementState(entitlement: EntitlementDto): 'revoked' | 'expired' | 
           <Button
             v-if="canCancel"
             variant="destructive"
-            :disabled="cancelForm.processing"
+            :disabled="cancelProcessing"
             @click="openCancelDialog"
           >
             {{
@@ -318,11 +377,11 @@ function entitlementState(entitlement: EntitlementDto): 'revoked' | 'expired' | 
             support to change the subscription.
           </p>
           <p
-            v-if="portalForm.hasErrors"
+            v-if="portalError"
             class="text-sm font-medium text-destructive"
             role="alert"
           >
-            The customer portal is unavailable right now. Try again later.
+            {{ portalError }}
           </p>
         </CardFooter>
       </Card>
@@ -457,13 +516,13 @@ function entitlementState(entitlement: EntitlementDto): 'revoked' | 'expired' | 
             </AlertDescription>
           </Alert>
 
-          <p v-if="cancelForm.hasErrors" class="text-sm font-medium text-destructive" role="alert">
-            {{ t('billing.subscription.cancelError') }}
+          <p v-if="cancelError" class="text-sm font-medium text-destructive" role="alert">
+            {{ cancelError }}
           </p>
         </div>
         <template #footer>
           <Button variant="outline" @click="cancelOpen = false">{{ t('common.cancel') }}</Button>
-          <Button variant="destructive" :disabled="cancelForm.processing" @click="confirmCancel">
+          <Button variant="destructive" :disabled="cancelProcessing" @click="confirmCancel">
             {{
               canCancelAtPeriodEnd && cancelAtPeriodEndChoice
                 ? t('billing.subscription.cancelAction')

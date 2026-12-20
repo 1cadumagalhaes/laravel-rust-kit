@@ -434,6 +434,8 @@ export const defaultMessages: Readonly<Record<string, string>> = {
   'billing.subscription.cancelImmediateWarning':
     'Immediate cancellation takes effect right now and cannot be undone. You can resubscribe later from the plans page.',
   'billing.subscription.cancelError': 'The subscription could not be canceled. Try again.',
+  'billing.subscription.portalError': 'The customer portal is unavailable right now. Try again later.',
+  'billing.plans.checkoutError': 'Could not start checkout. Try again.',
 
   // Projects (replaceable sample module)
   'projects.title': 'Projects',
@@ -558,6 +560,11 @@ export const defaultMessages: Readonly<Record<string, string>> = {
   'privacy.exports.columns.size': 'Size',
   'privacy.exports.columns.redacted': 'Redacted fields',
   'privacy.exports.columns.created': 'Requested',
+  'privacy.exports.status.pending': 'Pending',
+  'privacy.exports.status.processing': 'Processing',
+  'privacy.exports.status.completed': 'Completed',
+  'privacy.exports.status.failed': 'Failed',
+  'privacy.exports.status.expired': 'Expired',
   'privacy.consents.title': 'Consents',
   'privacy.consents.description': 'Record or withdraw explicit privacy consents.',
   'privacy.consents.purposeLabel': 'Purpose',
@@ -572,6 +579,8 @@ export const defaultMessages: Readonly<Record<string, string>> = {
   'privacy.consents.columns.version': 'Version',
   'privacy.consents.columns.status': 'Status',
   'privacy.consents.columns.grantedAt': 'Granted',
+  'privacy.consents.status.granted': 'Granted',
+  'privacy.consents.status.withdrawn': 'Withdrawn',
   'privacy.deletion.title': 'Deletion & anonymization',
   'privacy.deletion.description':
     'Request removal or anonymization of your personal data.',
@@ -580,6 +589,12 @@ export const defaultMessages: Readonly<Record<string, string>> = {
   'privacy.deletion.modeLabel': 'Mode',
   'privacy.deletion.mode.delete': 'Delete data',
   'privacy.deletion.mode.anonymize': 'Anonymize in place',
+  'privacy.deletion.status.pending': 'Pending',
+  'privacy.deletion.status.processing': 'Processing',
+  'privacy.deletion.status.completed': 'Completed',
+  'privacy.deletion.status.retained': 'Retained',
+  'privacy.deletion.status.blocked_sole_owner': 'Blocked (sole owner)',
+  'privacy.deletion.status.failed': 'Failed',
   'privacy.deletion.reasonLabel': 'Reason (optional)',
   'privacy.deletion.reasonPlaceholder': 'Optional note for the audit log',
   'privacy.deletion.requestAction': 'Request deletion',
@@ -608,6 +623,10 @@ export const defaultMessages: Readonly<Record<string, string>> = {
   // OAuth Connections
   'connections.title': 'Connections',
   'connections.description': 'Manage external OAuth integrations for this workspace.',
+  'connections.status.active': 'Active',
+  'connections.status.expired': 'Expired',
+  'connections.status.revoked': 'Revoked',
+  'connections.status.error': 'Error',
   'connections.providers.title': 'Available providers',
   'connections.providers.description':
     'Authorize third-party services without exposing tokens to the browser.',
@@ -1113,6 +1132,10 @@ export const ptBrMessages: Readonly<Record<string, string>> = {
     'O cancelamento imediato entra em vigor agora e não pode ser desfeito. Você pode assinar novamente depois na página de planos.',
   'billing.subscription.cancelError':
     'Não foi possível cancelar a assinatura. Tente novamente.',
+  'billing.subscription.portalError':
+    'O portal do cliente está indisponível no momento. Tente novamente mais tarde.',
+  'billing.plans.checkoutError':
+    'Não foi possível iniciar o checkout. Tente novamente.',
 
   // Projects (replaceable sample module)
   'projects.title': 'Projetos',
@@ -1239,6 +1262,11 @@ export const ptBrMessages: Readonly<Record<string, string>> = {
   'privacy.exports.columns.size': 'Tamanho',
   'privacy.exports.columns.redacted': 'Campos ocultados',
   'privacy.exports.columns.created': 'Solicitado em',
+  'privacy.exports.status.pending': 'Pendente',
+  'privacy.exports.status.processing': 'Processando',
+  'privacy.exports.status.completed': 'Concluída',
+  'privacy.exports.status.failed': 'Falhou',
+  'privacy.exports.status.expired': 'Expirada',
   'privacy.consents.title': 'Consentimentos',
   'privacy.consents.description': 'Registre ou revogue consentimentos explícitos de privacidade.',
   'privacy.consents.purposeLabel': 'Finalidade',
@@ -1253,6 +1281,8 @@ export const ptBrMessages: Readonly<Record<string, string>> = {
   'privacy.consents.columns.version': 'Versão',
   'privacy.consents.columns.status': 'Status',
   'privacy.consents.columns.grantedAt': 'Concedido em',
+  'privacy.consents.status.granted': 'Concedido',
+  'privacy.consents.status.withdrawn': 'Revogado',
   'privacy.deletion.title': 'Exclusão e anonimização',
   'privacy.deletion.description':
     'Solicite a remoção ou anonimização dos seus dados pessoais.',
@@ -1261,6 +1291,12 @@ export const ptBrMessages: Readonly<Record<string, string>> = {
   'privacy.deletion.modeLabel': 'Modo',
   'privacy.deletion.mode.delete': 'Excluir dados',
   'privacy.deletion.mode.anonymize': 'Anonimizar no local',
+  'privacy.deletion.status.pending': 'Pendente',
+  'privacy.deletion.status.processing': 'Processando',
+  'privacy.deletion.status.completed': 'Concluída',
+  'privacy.deletion.status.retained': 'Retida',
+  'privacy.deletion.status.blocked_sole_owner': 'Bloqueada (proprietário único)',
+  'privacy.deletion.status.failed': 'Falhou',
   'privacy.deletion.reasonLabel': 'Motivo (opcional)',
   'privacy.deletion.reasonPlaceholder': 'Observação opcional para a auditoria',
   'privacy.deletion.requestAction': 'Solicitar exclusão',
@@ -1290,6 +1326,10 @@ export const ptBrMessages: Readonly<Record<string, string>> = {
   // OAuth Connections
   'connections.title': 'Conexões',
   'connections.description': 'Gerencie integrações OAuth externas deste workspace.',
+  'connections.status.active': 'Ativa',
+  'connections.status.expired': 'Expirada',
+  'connections.status.revoked': 'Revogada',
+  'connections.status.error': 'Erro',
   'connections.providers.title': 'Provedores disponíveis',
   'connections.providers.description':
     'Autorize serviços de terceiros sem expor tokens ao navegador.',

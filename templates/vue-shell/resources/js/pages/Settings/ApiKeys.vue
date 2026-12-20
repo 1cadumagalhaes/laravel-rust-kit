@@ -128,7 +128,7 @@ async function createKey(): Promise<void> {
   let expiresAt: string | null = null;
   if (expiresAtInput.value.trim() !== '') {
     const parsedDate = new Date(expiresAtInput.value);
-    if (Number.isNaN(parsedDate.getTime())) {
+    if (Number.isNaN(parsedDate.getTime()) || parsedDate.getTime() <= Date.now()) {
       errorMessage.value = t('apiKeys.errors.invalidExpiry');
       return;
     }

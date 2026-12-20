@@ -31,6 +31,7 @@ import { csrfHeaders, extractErrorMessage } from '@/lib/webauthn';
 import type { SelectOption } from '@/components/ui';
 import type {
   PrivacyConsentDto,
+  PrivacyConsentStatusDto,
   PrivacyDeletionModeDto,
   PrivacyDeletionRequestDto,
   PrivacyDeletionScopeDto,
@@ -134,14 +135,71 @@ function formatBytes(bytes: number | null): string {
   return `${formatNumber(value, { maximumFractionDigits: 1 })} ${units[index]}`;
 }
 
+function exportStatusLabel(status: PrivacyExportStatusDto): string {
+  switch (status) {
+    case 'pending':
+      return t('privacy.exports.status.pending');
+    case 'processing':
+      return t('privacy.exports.status.processing');
+    case 'completed':
+      return t('privacy.exports.status.completed');
+    case 'failed':
+      return t('privacy.exports.status.failed');
+    case 'expired':
+      return t('privacy.exports.status.expired');
+  }
+}
+
+function consentStatusLabel(status: PrivacyConsentStatusDto): string {
+  switch (status) {
+    case 'granted':
+      return t('privacy.consents.status.granted');
+    case 'withdrawn':
+      return t('privacy.consents.status.withdrawn');
+  }
+}
+
+function deletionModeLabel(mode: PrivacyDeletionModeDto): string {
+  switch (mode) {
+    case 'delete':
+      return t('privacy.deletion.mode.delete');
+    case 'anonymize':
+      return t('privacy.deletion.mode.anonymize');
+  }
+}
+
+function deletionStatusLabel(status: PrivacyDeletionStatusDto): string {
+  switch (status) {
+    case 'pending':
+      return t('privacy.deletion.status.pending');
+    case 'processing':
+      return t('privacy.deletion.status.processing');
+    case 'completed':
+      return t('privacy.deletion.status.completed');
+    case 'retained':
+      return t('privacy.deletion.status.retained');
+    case 'blocked_sole_owner':
+      return t('privacy.deletion.status.blocked_sole_owner');
+    case 'failed':
+      return t('privacy.deletion.status.failed');
+  }
+}
+
 function isSafeUrl(raw: string): boolean {
   const trimmed = raw.trim();
-  if (trimmed.startsWith('/') && !trimmed.startsWith('//')) {
-    return true;
+  if (trimmed === '' || trimmed.includes('\\') || trimmed.startsWith('//')) {
+    return false;
   }
   try {
-    const parsed = new URL(trimmed);
-    return parsed.protocol === 'http:' || parsed.protocol === 'https:';
+    const origin = typeof window !== 'undefined' ? window.location.origin : 'http://localhost';
+    const parsed = new URL(trimmed, origin);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+      return false;
+    }
+    if (trimmed.startsWith('/')) {
+      return parsed.origin === origin;
+    }
+    return true;
   } catch {
     return false;
   }
@@ -328,7 +386,8 @@ async function submitDeletion(): Promise<void> {
     if (response.status === 409) {
       const conflict = payload as { error?: string; blocks?: SoleOwnerBlockPayload[] } | null;
       soleOwnerBlocks.value = Array.isArray(conflict?.blocks) ? conflict.blocks : [];
-      errorMessage.value = extractErrorMessage(payload, t('privacy.deletion.blockedTitle'));
+      errorMessage.value =
+        soleOwnerBlocks.value.length > 0 ? null : t('privacy.deletion.blockedTitle');
       deletionDialogOpen.value = false;
       return;
     }
@@ -446,7 +505,7 @@ async function submitDeletion(): Promise<void> {
                 <td class="capitalize">{{ row.scope }}</td>
                 <td>
                   <Badge :variant="exportStatusVariant(row.status)">
-                    {{ row.status }}
+                    {{ exportStatusLabel(row.status) }}
                   </Badge>
                 </td>
                 <td class="whitespace-nowrap tabular-nums">
@@ -543,7 +602,7 @@ async function submitDeletion(): Promise<void> {
                 <td class="font-mono text-xs tabular-nums">{{ consent.policyVersion }}</td>
                 <td>
                   <Badge :variant="consent.status === 'granted' ? 'success' : 'outline'">
-                    {{ consent.status }}
+                    {{ consentStatusLabel(consent.status) }}
                   </Badge>
                 </td>
                 <td class="whitespace-nowrap text-xs text-muted-foreground tabular-nums">
@@ -643,11 +702,11 @@ async function submitDeletion(): Promise<void> {
               </thead>
               <tbody>
                 <tr v-for="item in deletionsList" :key="item.id">
-                  <td class="capitalize">{{ item.mode }}</td>
+                  <td>{{ deletionModeLabel(item.mode) }}</td>
                   <td class="capitalize">{{ item.scope }}</td>
                   <td>
                     <Badge :variant="deletionStatusVariant(item.status)">
-                      {{ item.status }}
+                      {{ deletionStatusLabel(item.status) }}
                     </Badge>
                   </td>
                   <td class="whitespace-nowrap text-xs text-muted-foreground tabular-nums">

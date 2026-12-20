@@ -124,6 +124,9 @@ function markAsRead(id: string): void {
     {},
     {
       preserveScroll: true,
+      onSuccess: () => {
+        applyFilters();
+      },
       onError: () => {
         actionError.value = t('notifications.errors.markRead');
       },
@@ -146,6 +149,9 @@ function markAllRead(): void {
       : {};
   router.post('/notifications/read-all', payload, {
     preserveScroll: true,
+    onSuccess: () => {
+      applyFilters();
+    },
     onError: () => {
       actionError.value = t('notifications.errors.markAllRead');
     },
@@ -160,18 +166,27 @@ function safeActionUrl(raw: string | null): string | null {
     return null;
   }
   const trimmed = raw.trim();
-  if (trimmed.startsWith('/') && !trimmed.startsWith('//')) {
-    return trimmed;
+  if (trimmed === '' || trimmed.includes('\\') || trimmed.startsWith('//')) {
+    return null;
   }
   try {
-    const parsed = new URL(trimmed);
-    if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
-      return parsed.toString();
+    const origin = typeof window !== 'undefined' ? window.location.origin : 'http://localhost';
+    const parsed = new URL(trimmed, origin);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+      return null;
     }
+    if (trimmed.startsWith('/')) {
+      return parsed.origin === origin
+        ? `${parsed.pathname}${parsed.search}${parsed.hash}`
+        : null;
+    }
+    if (parsed.origin === origin && !/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(trimmed)) {
+      return `${parsed.pathname}${parsed.search}${parsed.hash}`;
+    }
+    return parsed.toString();
   } catch {
     return null;
   }
-  return null;
 }
 
 function isExternalUrl(url: string): boolean {
@@ -274,8 +289,9 @@ function isExternalUrl(url: string): boolean {
                   <span
                     v-if="item.readAt === null"
                     class="size-2 shrink-0 rounded-full bg-primary"
-                    :aria-label="t('notifications.status.unread')"
-                  />
+                  >
+                    <span class="sr-only">{{ t('notifications.status.unread') }}</span>
+                  </span>
                   <h3 class="text-sm font-semibold text-foreground">{{ item.title }}</h3>
                   <Badge variant="outline">
                     {{ categoryLabelByKey[item.category] ?? item.category }}

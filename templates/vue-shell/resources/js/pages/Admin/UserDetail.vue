@@ -20,7 +20,6 @@ import CardHeader from '@/components/ui/CardHeader.vue';
 import CardTitle from '@/components/ui/CardTitle.vue';
 import Dialog from '@/components/ui/Dialog.vue';
 import AppLayout from '@/layouts/AppLayout.vue';
-import '@/lib/i18n-admin';
 import { useI18n } from '@/composables/useI18n';
 import { useShell } from '@/composables/useShell';
 import type { AdminUserDetailPageProps } from '@/types/admin';

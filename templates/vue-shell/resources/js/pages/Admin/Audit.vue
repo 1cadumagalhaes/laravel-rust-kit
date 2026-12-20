@@ -13,7 +13,6 @@ import Input from '@/components/ui/Input.vue';
 import Label from '@/components/ui/Label.vue';
 import Table from '@/components/ui/Table.vue';
 import AppLayout from '@/layouts/AppLayout.vue';
-import '@/lib/i18n-admin';
 import { useI18n } from '@/composables/useI18n';
 import type { AdminAuditPageProps, AuditEventDto } from '@/types/admin';
 

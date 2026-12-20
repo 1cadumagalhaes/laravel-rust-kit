@@ -80,12 +80,19 @@ function arrayBufferToBase64(buffer: ArrayBuffer): string {
 
 function isSafeUrl(raw: string): boolean {
   const trimmed = raw.trim();
-  if (trimmed.startsWith('/') && !trimmed.startsWith('//')) {
-    return true;
+  if (trimmed === '' || trimmed.includes('\\') || trimmed.startsWith('//')) {
+    return false;
   }
   try {
-    const parsed = new URL(trimmed);
-    return parsed.protocol === 'http:' || parsed.protocol === 'https:';
+    const origin = typeof window !== 'undefined' ? window.location.origin : 'http://localhost';
+    const parsed = new URL(trimmed, origin);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+      return false;
+    }
+    if (trimmed.startsWith('/')) {
+      return parsed.origin === origin;
+    }
+    return true;
   } catch {
     return false;
   }
@@ -180,7 +187,9 @@ async function uploadSelectedFile(): Promise<void> {
       errorMessage.value = extractErrorMessage(payload, t('storage.errors.upload'));
       return;
     }
-    if (
+    if (prefixFilter.value.trim() !== '') {
+      await applyPrefixFilter();
+    } else if (
       typeof payload === 'object' &&
       payload !== null &&
       typeof (payload as { object?: unknown }).object === 'object' &&

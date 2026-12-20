@@ -22,7 +22,6 @@ import Label from '@/components/ui/Label.vue';
 import Switch from '@/components/ui/Switch.vue';
 import Table from '@/components/ui/Table.vue';
 import AppLayout from '@/layouts/AppLayout.vue';
-import '@/lib/i18n-admin';
 import { useI18n } from '@/composables/useI18n';
 import type { AdminUserDto, AdminUsersPageProps } from '@/types/admin';
 

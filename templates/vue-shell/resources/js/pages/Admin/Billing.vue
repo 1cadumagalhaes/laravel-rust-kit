@@ -26,7 +26,6 @@ import Select from '@/components/ui/Select.vue';
 import Table from '@/components/ui/Table.vue';
 import type { SelectOption } from '@/components/ui';
 import AppLayout from '@/layouts/AppLayout.vue';
-import '@/lib/i18n-admin';
 import { useI18n } from '@/composables/useI18n';
 import { useShell } from '@/composables/useShell';
 import type { AdminBillingPageProps, PaginationMeta } from '@/types/admin';

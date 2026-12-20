@@ -54,6 +54,19 @@ function statusVariant(status: OAuthConnectionStatusDto): BadgeVariant {
   }
 }
 
+function connectionStatusLabel(status: OAuthConnectionStatusDto): string {
+  switch (status) {
+    case 'active':
+      return t('connections.status.active');
+    case 'expired':
+      return t('connections.status.expired');
+    case 'revoked':
+      return t('connections.status.revoked');
+    case 'error':
+      return t('connections.status.error');
+  }
+}
+
 function isSafeHttpUrl(raw: string): boolean {
   try {
     const parsed = new URL(raw);
@@ -267,7 +280,7 @@ function confirmRevoke(): void {
                 </td>
                 <td>
                   <Badge :variant="statusVariant(connection.status)">
-                    {{ connection.status }}
+                    {{ connectionStatusLabel(connection.status) }}
                   </Badge>
                 </td>
                 <td class="font-mono text-xs text-muted-foreground">
