@@ -274,6 +274,13 @@ function isUnlockedPlan(plan: PlanDto): boolean {
   );
 }
 
+function isUnlockedOneTimePlan(card: PlanCard): boolean {
+  const isOneTime = card.price
+    ? card.price.interval === 'one_time'
+    : card.plan.prices.some((p) => p.interval === 'one_time');
+  return isOneTime && isUnlockedPlan(card.plan);
+}
+
 function isPwywPrice(price: PlanPriceDto | null): price is PlanPriceDto {
   return price !== null && price.pricingMode === 'pay_what_you_want';
 }
@@ -590,10 +597,11 @@ const pwywPresets = computed<number[]>(() => {
     return [];
   }
   const suggested = price.amount.minorUnits;
-  const raw =
-    price.presetAmountsMinor.length > 0
-      ? price.presetAmountsMinor
-      : [0, Math.round(suggested / 2), suggested, suggested * 2];
+  const isFallback = price.presetAmountsMinor.length === 0;
+  const floor = pwywMinPayableFloor.value;
+  const raw = isFallback
+    ? [0, Math.round(suggested / 2), suggested, suggested * 2]
+    : price.presetAmountsMinor;
   const seen = new Set<number>();
   const filtered: number[] = [];
   for (const candidate of raw) {
@@ -601,6 +609,9 @@ const pwywPresets = computed<number[]>(() => {
       continue;
     }
     if (price.maxAmountMinor !== null && candidate > price.maxAmountMinor) {
+      continue;
+    }
+    if (isFallback && candidate >= 1 && candidate < floor) {
       continue;
     }
     if (seen.has(candidate)) {
@@ -973,7 +984,7 @@ async function submitCheckout(): Promise<void> {
                   <CheckCircle2 class="size-3.5 shrink-0" aria-hidden="true" />
                   {{ t('billing.common.currentPlan') }}
                 </Badge>
-                <Badge v-if="isUnlockedPlan(card.plan)" variant="success">
+                <Badge v-if="isUnlockedOneTimePlan(card)" variant="success">
                   <CheckCircle2 class="size-3.5 shrink-0" aria-hidden="true" />
                   {{ tPwyw('billing.pwyw.unlockedBadge') }}
                 </Badge>
