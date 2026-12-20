@@ -154,8 +154,8 @@ async fn render_overview_page(
     request: &Request,
     component: Option<&'static str>,
 ) -> Response {
-    let tenant = match require_actor_and_tenant(request, PERMISSION_READ) {
-        Ok(tenant) => tenant,
+    let (_actor, tenant) = match require_actor_and_tenant(request, PERMISSION_READ) {
+        Ok(pair) => pair,
         Err(response) => return response,
     };
 
@@ -172,8 +172,8 @@ async fn list_entitlements(
     checker: Inject<PostgresEntitlementChecker>,
     request: Request,
 ) -> Response {
-    let tenant = match require_actor_and_tenant(&request, PERMISSION_READ) {
-        Ok(tenant) => tenant,
+    let (_actor, tenant) = match require_actor_and_tenant(&request, PERMISSION_READ) {
+        Ok(pair) => pair,
         Err(response) => return response,
     };
 
@@ -191,8 +191,8 @@ async fn create_checkout(
     config: Inject<BillingConfig>,
     request: Request,
 ) -> Response {
-    let tenant = match require_actor_and_tenant(&request, PERMISSION_MANAGE) {
-        Ok(tenant) => tenant,
+    let (actor, tenant) = match require_actor_and_tenant(&request, PERMISSION_MANAGE) {
+        Ok(pair) => pair,
         Err(response) => return response,
     };
 
@@ -201,11 +201,26 @@ async fn create_checkout(
         Err(response) => return response,
     };
 
-    let (provider, environment, checkout_req) =
+    let (provider, environment, mut checkout_req) =
         match parse_checkout_request(&input, tenant.account_id, config.default_environment) {
             Ok(parsed) => parsed,
             Err(message) => return error_json(StatusCode::BAD_REQUEST, message),
         };
+
+    if checkout_req.amount.minor_units == 0 {
+        match checkout_req.payer {
+            None => {
+                checkout_req.payer = Some(PayerMetadata {
+                    email: actor.email.clone(),
+                    ..Default::default()
+                });
+            }
+            Some(ref mut payer) if payer.email.trim().is_empty() => {
+                payer.email = actor.email.clone();
+            }
+            Some(_) => {}
+        }
+    }
 
     match service
         .create_checkout(provider, environment, checkout_req)
@@ -221,8 +236,8 @@ async fn cancel_subscription(
     config: Inject<BillingConfig>,
     request: Request,
 ) -> Response {
-    let tenant = match require_actor_and_tenant(&request, PERMISSION_MANAGE) {
-        Ok(tenant) => tenant,
+    let (_actor, tenant) = match require_actor_and_tenant(&request, PERMISSION_MANAGE) {
+        Ok(pair) => pair,
         Err(response) => return response,
     };
 
@@ -251,8 +266,8 @@ async fn create_portal_session(
     config: Inject<BillingConfig>,
     request: Request,
 ) -> Response {
-    let tenant = match require_actor_and_tenant(&request, PERMISSION_MANAGE) {
-        Ok(tenant) => tenant,
+    let (_actor, tenant) = match require_actor_and_tenant(&request, PERMISSION_MANAGE) {
+        Ok(pair) => pair,
         Err(response) => return response,
     };
 
@@ -370,7 +385,10 @@ async fn handle_webhook(
 // Auth, tenant, and error mapping helpers
 // ---------------------------------------------------------------------------
 
-fn require_actor_and_tenant(request: &Request, permission: &str) -> Result<TenantContext, Response> {
+fn require_actor_and_tenant(
+    request: &Request,
+    permission: &str,
+) -> Result<(ActorContext, TenantContext), Response> {
     let Some(actor) = request.extension::<ActorContext>() else {
         return Err(error_json(
             StatusCode::UNAUTHORIZED,
@@ -389,7 +407,7 @@ fn require_actor_and_tenant(request: &Request, permission: &str) -> Result<Tenan
     if !actor.has_permission(permission) {
         return Err(error_json(StatusCode::FORBIDDEN, "forbidden"));
     }
-    Ok(tenant.clone())
+    Ok((actor.clone(), tenant.clone()))
 }
 
 fn error_json(status: StatusCode, message: &'static str) -> Response {
@@ -490,17 +508,30 @@ fn parse_checkout_request(
     )?;
     let interval = required_enum::<BillingInterval>(input, &["interval"], "invalid interval")?;
     let amount = parse_amount(input)?;
-    let payment_method = required_enum::<PaymentMethodKind>(
-        input,
-        &["payment_method", "paymentMethod"],
-        "invalid payment_method",
-    )?;
+    let is_zero = amount.minor_units == 0;
+    let payment_method = if is_zero {
+        match first_value(input, &["payment_method", "paymentMethod"]) {
+            None | Some(Value::Null) => PaymentMethodKind::Other,
+            Some(Value::String(s)) if s.trim().is_empty() => PaymentMethodKind::Other,
+            Some(_) => required_enum::<PaymentMethodKind>(
+                input,
+                &["payment_method", "paymentMethod"],
+                "invalid payment_method",
+            )?,
+        }
+    } else {
+        required_enum::<PaymentMethodKind>(
+            input,
+            &["payment_method", "paymentMethod"],
+            "invalid payment_method",
+        )?
+    };
     let success_url =
         required_http_url(input, &["success_url", "successUrl"], "invalid success_url")?;
     let cancel_url = required_http_url(input, &["cancel_url", "cancelUrl"], "invalid cancel_url")?;
     let trial_days = optional_u32(input, &["trial_days", "trialDays"], "invalid trial_days")?;
     let correlation_id = optional_non_empty(input, &["correlation_id", "correlationId"]);
-    let payer = parse_optional_payer(input)?;
+    let payer = parse_optional_payer(input, is_zero)?;
     let metadata = parse_optional_metadata(input);
 
     Ok((
@@ -607,13 +638,16 @@ fn parse_amount(input: &Map<String, Value>) -> Result<Money, &'static str> {
             (minor, curr)
         }
     };
-    if minor_units <= 0 || minor_units > MAX_SAFE_MINOR_UNITS {
+    if !(0..=MAX_SAFE_MINOR_UNITS).contains(&minor_units) {
         return Err("invalid amount");
     }
     Ok(Money::new(minor_units, currency))
 }
 
-fn parse_optional_payer(input: &Map<String, Value>) -> Result<Option<PayerMetadata>, &'static str> {
+fn parse_optional_payer(
+    input: &Map<String, Value>,
+    allow_empty_email: bool,
+) -> Result<Option<PayerMetadata>, &'static str> {
     let Some(value) = input.get("payer") else {
         return Ok(None);
     };
@@ -623,7 +657,11 @@ fn parse_optional_payer(input: &Map<String, Value>) -> Result<Option<PayerMetada
     let Some(obj) = value.as_object() else {
         return Err("invalid payer metadata");
     };
-    let email = required_non_empty(obj, &["email"], "invalid payer email")?;
+    let email = if allow_empty_email {
+        optional_non_empty(obj, &["email"]).unwrap_or_default()
+    } else {
+        required_non_empty(obj, &["email"], "invalid payer email")?
+    };
     let name = optional_non_empty(obj, &["name"]);
     let tax_id = optional_non_empty(obj, &["tax_id", "taxId"]);
     let tax_id_type = optional_non_empty(obj, &["tax_id_type", "taxIdType"]);
@@ -1192,5 +1230,137 @@ mod tests {
         assert_eq!(p_env, BillingEnvironment::Sandbox);
         assert_eq!(p_customer, None);
         assert_eq!(p_return, "https://app.example.test/billing");
+    }
+
+    #[test]
+    fn parse_checkout_pwyw_zero_and_nonzero_validation() {
+        let account_id = AccountId::new();
+
+        // Zero amount with omitted paymentMethod and omitted payer defaults to Other + None.
+        let zero_omitted: Map<String, Value> = serde_json::from_value(json!({
+            "provider": "stripe",
+            "planKey": "ebook",
+            "providerPriceId": "price_ebook_pwyw",
+            "interval": "one_time",
+            "amountMinor": 0,
+            "currency": "BRL",
+            "successUrl": "https://app.example.test/billing/ok",
+            "cancelUrl": "https://app.example.test/billing/cancel"
+        }))
+        .unwrap();
+        let (_, _, req) =
+            parse_checkout_request(&zero_omitted, account_id, BillingEnvironment::Sandbox).unwrap();
+        assert_eq!(req.amount, Money::new(0, CurrencyCode::BRL));
+        assert_eq!(req.payment_method, PaymentMethodKind::Other);
+        assert!(req.payer.is_none());
+
+        // Zero amount with empty/whitespace paymentMethod and empty payer email is accepted.
+        let zero_empty: Map<String, Value> = serde_json::from_value(json!({
+            "provider": "stripe",
+            "planKey": "ebook",
+            "providerPriceId": "price_ebook_pwyw",
+            "interval": "one_time",
+            "amount": { "minorUnits": 0, "currency": "BRL" },
+            "paymentMethod": "   ",
+            "successUrl": "https://app.example.test/billing/ok",
+            "cancelUrl": "https://app.example.test/billing/cancel",
+            "payer": { "email": "  ", "name": "Ada" }
+        }))
+        .unwrap();
+        let (_, _, req) =
+            parse_checkout_request(&zero_empty, account_id, BillingEnvironment::Sandbox).unwrap();
+        assert_eq!(req.payment_method, PaymentMethodKind::Other);
+        let payer = req.payer.unwrap();
+        assert_eq!(payer.email, "");
+        assert_eq!(payer.name.as_deref(), Some("Ada"));
+
+        // Zero amount with null paymentMethod also defaults to Other.
+        let zero_null: Map<String, Value> = serde_json::from_value(json!({
+            "provider": "stripe",
+            "planKey": "ebook",
+            "providerPriceId": "price_ebook_pwyw",
+            "interval": "one_time",
+            "amountMinor": 0,
+            "currency": "BRL",
+            "paymentMethod": null,
+            "successUrl": "https://app.example.test/billing/ok",
+            "cancelUrl": "https://app.example.test/billing/cancel"
+        }))
+        .unwrap();
+        let (_, _, req) =
+            parse_checkout_request(&zero_null, account_id, BillingEnvironment::Sandbox).unwrap();
+        assert_eq!(req.payment_method, PaymentMethodKind::Other);
+
+        // Zero amount with explicit paymentMethod still validates and preserves it.
+        let zero_card: Map<String, Value> = serde_json::from_value(json!({
+            "provider": "stripe",
+            "planKey": "ebook",
+            "providerPriceId": "price_ebook_pwyw",
+            "interval": "one_time",
+            "amountMinor": 0,
+            "currency": "BRL",
+            "paymentMethod": "card",
+            "successUrl": "https://app.example.test/billing/ok",
+            "cancelUrl": "https://app.example.test/billing/cancel"
+        }))
+        .unwrap();
+        let (_, _, req) =
+            parse_checkout_request(&zero_card, account_id, BillingEnvironment::Sandbox).unwrap();
+        assert_eq!(req.payment_method, PaymentMethodKind::Card);
+
+        // Negative amount rejected.
+        let negative: Map<String, Value> = serde_json::from_value(json!({
+            "provider": "stripe",
+            "planKey": "ebook",
+            "providerPriceId": "price_ebook_pwyw",
+            "interval": "one_time",
+            "amountMinor": -1,
+            "currency": "BRL",
+            "paymentMethod": "card",
+            "successUrl": "https://app.example.test/billing/ok",
+            "cancelUrl": "https://app.example.test/billing/cancel"
+        }))
+        .unwrap();
+        assert_eq!(
+            parse_checkout_request(&negative, account_id, BillingEnvironment::Sandbox).unwrap_err(),
+            "invalid amount"
+        );
+
+        // Non-zero amount still rejects missing paymentMethod and empty payer email.
+        let nonzero_no_method: Map<String, Value> = serde_json::from_value(json!({
+            "provider": "stripe",
+            "planKey": "ebook",
+            "providerPriceId": "price_ebook_pwyw",
+            "interval": "one_time",
+            "amountMinor": 1500,
+            "currency": "BRL",
+            "successUrl": "https://app.example.test/billing/ok",
+            "cancelUrl": "https://app.example.test/billing/cancel"
+        }))
+        .unwrap();
+        assert_eq!(
+            parse_checkout_request(&nonzero_no_method, account_id, BillingEnvironment::Sandbox)
+                .unwrap_err(),
+            "invalid payment_method"
+        );
+
+        let nonzero_empty_email: Map<String, Value> = serde_json::from_value(json!({
+            "provider": "stripe",
+            "planKey": "ebook",
+            "providerPriceId": "price_ebook_pwyw",
+            "interval": "one_time",
+            "amountMinor": 1500,
+            "currency": "BRL",
+            "paymentMethod": "card",
+            "successUrl": "https://app.example.test/billing/ok",
+            "cancelUrl": "https://app.example.test/billing/cancel",
+            "payer": { "email": "" }
+        }))
+        .unwrap();
+        assert_eq!(
+            parse_checkout_request(&nonzero_empty_email, account_id, BillingEnvironment::Sandbox)
+                .unwrap_err(),
+            "invalid payer email"
+        );
     }
 }

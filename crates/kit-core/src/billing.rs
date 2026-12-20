@@ -110,6 +110,46 @@ impl FromStr for BillingEnvironment {
     }
 }
 
+/// Pricing mode for a billing plan price.
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PricingMode {
+    /// Fixed catalog price charged exactly as configured.
+    #[default]
+    Fixed,
+    /// Customer-chosen one-time amount bounded by `min_amount_minor` and optional `max_amount_minor`.
+    PayWhatYouWant,
+}
+
+impl PricingMode {
+    /// The flat string representation.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Fixed => "fixed",
+            Self::PayWhatYouWant => "pay_what_you_want",
+        }
+    }
+}
+
+impl fmt::Display for PricingMode {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+impl FromStr for PricingMode {
+    type Err = String;
+
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        match value {
+            "fixed" => Ok(Self::Fixed),
+            "pay_what_you_want" => Ok(Self::PayWhatYouWant),
+            other => Err(format!("unknown pricing mode `{other}`")),
+        }
+    }
+}
+
 /// Whether a provider requires, accepts, or forbids a tax identifier for Pix.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, TS)]
 #[serde(rename_all = "snake_case")]
@@ -1479,5 +1519,35 @@ mod tests {
         assert_eq!(BillingEnvironment::Sandbox.as_str(), "sandbox");
         assert_eq!("live".parse::<BillingEnvironment>().unwrap(), BillingEnvironment::Live);
         assert!("prod".parse::<BillingEnvironment>().is_err());
+    }
+
+    #[test]
+    fn pricing_mode_default_serde_display_and_parse() {
+        assert_eq!(PricingMode::default(), PricingMode::Fixed);
+        assert_eq!(PricingMode::Fixed.as_str(), "fixed");
+        assert_eq!(PricingMode::PayWhatYouWant.as_str(), "pay_what_you_want");
+        assert_eq!(PricingMode::Fixed.to_string(), "fixed");
+        assert_eq!(PricingMode::PayWhatYouWant.to_string(), "pay_what_you_want");
+
+        let fixed_json = serde_json::to_string(&PricingMode::Fixed).unwrap();
+        let pwyw_json = serde_json::to_string(&PricingMode::PayWhatYouWant).unwrap();
+        assert_eq!(fixed_json, "\"fixed\"");
+        assert_eq!(pwyw_json, "\"pay_what_you_want\"");
+        assert_eq!(
+            serde_json::from_str::<PricingMode>(&fixed_json).unwrap(),
+            PricingMode::Fixed
+        );
+        assert_eq!(
+            serde_json::from_str::<PricingMode>(&pwyw_json).unwrap(),
+            PricingMode::PayWhatYouWant
+        );
+
+        assert_eq!("fixed".parse::<PricingMode>().unwrap(), PricingMode::Fixed);
+        assert_eq!(
+            "pay_what_you_want".parse::<PricingMode>().unwrap(),
+            PricingMode::PayWhatYouWant
+        );
+        assert!("pwyw".parse::<PricingMode>().is_err());
+        assert!("".parse::<PricingMode>().is_err());
     }
 }

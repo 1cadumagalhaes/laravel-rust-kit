@@ -22,7 +22,7 @@ use {
     kit_core::billing::{
         CancelSubscriptionRequest, CanonicalPayment, CanonicalRefund, CanonicalSubscription,
         CheckoutSession, CreateCheckoutRequest, CurrencyCode, Money, PayerMetadata, PortalRequest,
-        PortalSession, RefundRequest, TaxIdPolicy,
+        PortalSession, PricingMode, RefundRequest, TaxIdPolicy,
     },
     kit_core::tenancy::with_tenant_tx,
     laravel::db,
@@ -340,6 +340,18 @@ fn billing_interval_as_str(value: BillingInterval) -> &'static str {
 }
 
 #[cfg(feature = "postgres")]
+fn pricing_mode_as_str(value: PricingMode) -> &'static str {
+    value.as_str()
+}
+
+#[cfg(feature = "postgres")]
+fn parse_pricing_mode(value: &str) -> Result<PricingMode, BillingServiceError> {
+    value.parse::<PricingMode>().map_err(|_| {
+        BillingServiceError::Database(format!("unknown pricing mode `{value}`"))
+    })
+}
+
+#[cfg(feature = "postgres")]
 fn parse_billing_interval(value: &str) -> Result<BillingInterval, BillingServiceError> {
     match value {
         "one_time" => Ok(BillingInterval::OneTime),
@@ -525,8 +537,16 @@ pub struct UpsertPlanPriceInput {
     pub provider_price_id: String,
     /// Billing interval.
     pub interval: BillingInterval,
-    /// Amount in minor units plus currency.
+    /// Amount in minor units plus currency (exact price for `fixed`, suggested amount for `pay_what_you_want`).
     pub amount: Money,
+    /// Pricing mode (`fixed` or `pay_what_you_want`).
+    pub pricing_mode: PricingMode,
+    /// Minimum allowed amount in minor units (used for `pay_what_you_want`).
+    pub min_amount_minor: i64,
+    /// Optional maximum allowed amount in minor units (used for `pay_what_you_want`).
+    pub max_amount_minor: Option<i64>,
+    /// Suggested preset amounts in minor units for `pay_what_you_want` UIs.
+    pub preset_amounts_minor: Vec<i64>,
     /// Whether the price is active.
     pub active: bool,
     /// Extra metadata JSON.
@@ -596,6 +616,10 @@ struct PlanPriceRow {
     interval: String,
     amount_minor: i64,
     currency: String,
+    pricing_mode: String,
+    min_amount_minor: i64,
+    max_amount_minor: Option<i64>,
+    preset_amounts_minor: serde_json::Value,
     active: bool,
 }
 
@@ -629,6 +653,20 @@ struct CatalogCheckoutPriceRow {
     amount_minor: i64,
     currency: String,
     is_free: bool,
+    pricing_mode: String,
+    min_amount_minor: i64,
+    max_amount_minor: Option<i64>,
+}
+
+#[cfg(feature = "postgres")]
+#[derive(Debug, db::FromRow)]
+struct ExistingZeroPaymentRow {
+    id: Uuid,
+    provider_payment_id: String,
+    plan_key: Option<String>,
+    status: String,
+    amount_minor: i64,
+    currency: String,
 }
 
 #[cfg(feature = "postgres")]
@@ -799,10 +837,55 @@ impl BillingService {
         &self,
         input: UpsertPlanPriceInput,
     ) -> Result<Uuid, BillingServiceError> {
-        if input.amount.is_negative() {
-            return Err(BillingServiceError::InvalidRequest(
-                "plan price amount_minor must be non-negative".to_owned(),
-            ));
+        if !(0..=MAX_SAFE_MINOR_UNITS).contains(&input.amount.minor_units) {
+            return Err(BillingServiceError::InvalidRequest(format!(
+                "plan price amount_minor must be between 0 and {MAX_SAFE_MINOR_UNITS}"
+            )));
+        }
+        if !(0..=MAX_SAFE_MINOR_UNITS).contains(&input.min_amount_minor) {
+            return Err(BillingServiceError::InvalidRequest(format!(
+                "plan price min_amount_minor must be between 0 and {MAX_SAFE_MINOR_UNITS}"
+            )));
+        }
+        if input
+            .max_amount_minor
+            .is_some_and(|m| m < input.min_amount_minor || m > MAX_SAFE_MINOR_UNITS)
+        {
+            return Err(BillingServiceError::InvalidRequest(format!(
+                "plan price max_amount_minor must be between min_amount_minor and {MAX_SAFE_MINOR_UNITS}"
+            )));
+        }
+        if input
+            .preset_amounts_minor
+            .iter()
+            .any(|v| !(0..=MAX_SAFE_MINOR_UNITS).contains(v))
+        {
+            return Err(BillingServiceError::InvalidRequest(format!(
+                "plan price preset_amounts_minor entries must be between 0 and {MAX_SAFE_MINOR_UNITS}"
+            )));
+        }
+        if input.pricing_mode == PricingMode::PayWhatYouWant {
+            if input.interval != BillingInterval::OneTime {
+                return Err(BillingServiceError::InvalidRequest(
+                    "pay_what_you_want pricing_mode is only supported for one_time prices"
+                        .to_owned(),
+                ));
+            }
+            if input.amount.minor_units < input.min_amount_minor {
+                return Err(BillingServiceError::InvalidRequest(
+                    "pay_what_you_want suggested amount_minor must be >= min_amount_minor"
+                        .to_owned(),
+                ));
+            }
+            if input
+                .max_amount_minor
+                .is_some_and(|max| input.amount.minor_units > max)
+            {
+                return Err(BillingServiceError::InvalidRequest(
+                    "pay_what_you_want suggested amount_minor must be <= max_amount_minor"
+                        .to_owned(),
+                ));
+            }
         }
         let id = Uuid::now_v7();
         let billing_plan_id = input.billing_plan_id;
@@ -813,17 +896,26 @@ impl BillingService {
         let interval = billing_interval_as_str(input.interval).to_owned();
         let amount_minor = input.amount.minor_units;
         let currency = input.amount.currency.as_str().to_owned();
+        let pricing_mode = pricing_mode_as_str(input.pricing_mode).to_owned();
+        let min_amount_minor = input.min_amount_minor;
+        let max_amount_minor = input.max_amount_minor;
+        let preset_amounts_minor =
+            serde_json::to_value(&input.preset_amounts_minor).map_err(|e| {
+                BillingServiceError::InvalidRequest(format!("invalid preset_amounts_minor: {e}"))
+            })?;
         let active = input.active;
         let metadata = input.metadata;
 
         let saved_id = db::query!(
             "INSERT INTO billing_plan_prices (
                 id, billing_plan_id, provider, environment, provider_product_id, provider_price_id,
-                interval, amount_minor, currency, active, metadata
+                interval, amount_minor, currency, pricing_mode, min_amount_minor, max_amount_minor,
+                preset_amounts_minor, active, metadata
             )
             VALUES (
                 {id}, {billing_plan_id}, {provider}, {environment}, {provider_product_id}, {provider_price_id},
-                {interval}, {amount_minor}, {currency}, {active}, {metadata}
+                {interval}, {amount_minor}, {currency}, {pricing_mode}, {min_amount_minor}, {max_amount_minor},
+                {preset_amounts_minor}, {active}, {metadata}
             )
             ON CONFLICT (provider, environment, provider_price_id) DO UPDATE SET
                 billing_plan_id = EXCLUDED.billing_plan_id,
@@ -831,6 +923,10 @@ impl BillingService {
                 interval = EXCLUDED.interval,
                 amount_minor = EXCLUDED.amount_minor,
                 currency = EXCLUDED.currency,
+                pricing_mode = EXCLUDED.pricing_mode,
+                min_amount_minor = EXCLUDED.min_amount_minor,
+                max_amount_minor = EXCLUDED.max_amount_minor,
+                preset_amounts_minor = EXCLUDED.preset_amounts_minor,
                 active = EXCLUDED.active,
                 metadata = EXCLUDED.metadata,
                 updated_at = now()
@@ -862,7 +958,8 @@ impl BillingService {
 
         let prices = db::query!(
             "SELECT id, billing_plan_id, provider, environment, provider_product_id, provider_price_id,
-                    interval, amount_minor, currency, active
+                    interval, amount_minor, currency, pricing_mode, min_amount_minor,
+                    max_amount_minor, preset_amounts_minor, active
             FROM billing_plan_prices
             WHERE active = true
             ORDER BY provider ASC, environment ASC, amount_minor ASC"
@@ -883,6 +980,11 @@ impl BillingService {
             let interval = parse_billing_interval(&p.interval)?;
             let currency = CurrencyCode::new(p.currency.trim())
                 .map_err(|e| BillingServiceError::Database(e.to_owned()))?;
+            let pricing_mode = parse_pricing_mode(&p.pricing_mode)?;
+            let preset_amounts_minor =
+                serde_json::from_value::<Vec<i64>>(p.preset_amounts_minor).map_err(|e| {
+                    BillingServiceError::Database(format!("invalid preset_amounts_minor JSON: {e}"))
+                })?;
             price_dtos.push(PlanPriceDto {
                 id: p.id.to_string(),
                 billing_plan_id: p.billing_plan_id.to_string(),
@@ -892,6 +994,10 @@ impl BillingService {
                 provider_price_id: p.provider_price_id,
                 interval: interval.into(),
                 amount: Money::new(p.amount_minor, currency),
+                pricing_mode: pricing_mode.into(),
+                min_amount_minor: p.min_amount_minor,
+                max_amount_minor: p.max_amount_minor,
+                preset_amounts_minor,
                 active: p.active,
             });
         }
@@ -1017,12 +1123,12 @@ impl BillingService {
     ///
     /// Returns [`BillingServiceError`] if the provider is missing, lacks the
     /// required capability, rejects the tax-id policy, or returns an error.
-    pub async fn create_checkout(
+    fn validate_provider_and_policy(
         &self,
         provider_id: BillingProviderId,
         environment: BillingEnvironment,
-        mut req: CreateCheckoutRequest,
-    ) -> Result<CheckoutSession, BillingServiceError> {
+        req: &CreateCheckoutRequest,
+    ) -> Result<Arc<dyn kit_core::billing::BillingProvider>, BillingServiceError> {
         let provider = self.require_provider(provider_id, environment)?;
         let caps = provider.capabilities_for_method(req.payment_method);
 
@@ -1072,27 +1178,52 @@ impl BillingService {
             }
         }
 
-        if req.amount.minor_units < 0 || req.amount.minor_units > MAX_SAFE_MINOR_UNITS {
+        Ok(provider)
+    }
+
+    /// Create a checkout session after catalog validation, capability checks,
+    /// and tax-id policy checks.
+    ///
+    /// For one-time `pay_what_you_want` prices with `$0`, skips PSP calls and
+    /// atomically records a succeeded `pwyw_zero` payment and grants the plan's
+    /// entitlements. For paid one-time checkouts, records a pending payment row
+    /// and never grants entitlements until verified webhook reconciliation.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BillingServiceError`] if the provider is missing, lacks the
+    /// required capability, rejects the tax-id policy, fails catalog/amount
+    /// validation, or returns an error.
+    pub async fn create_checkout(
+        &self,
+        provider_id: BillingProviderId,
+        environment: BillingEnvironment,
+        mut req: CreateCheckoutRequest,
+    ) -> Result<CheckoutSession, BillingServiceError> {
+        if !(0..=MAX_SAFE_MINOR_UNITS).contains(&req.amount.minor_units) {
             return Err(BillingServiceError::InvalidRequest(format!(
                 "checkout amount must be between 0 and {MAX_SAFE_MINOR_UNITS} minor units"
             )));
         }
 
-        // Server-authoritative catalog validation: the requested plan/interval/
-        // amount/currency must match an active catalog price row, and the
-        // authoritative `plan_key` from the database overwrites the request.
+        // Server-authoritative catalog validation: look up the active catalog
+        // price row before invoking any PSP so `$0` PWYW can short-circuit
+        // without requiring a registered PSP adapter or payer tax ID.
         let provider_s = provider_id.as_str().to_owned();
         let env_s = environment.as_str().to_owned();
         let provider_price_id = req.provider_price_id.trim().to_owned();
         let requested_plan_key = req.plan_key.clone();
         let requested_interval_s = billing_interval_as_str(req.interval).to_owned();
-        let catalog = if provider_price_id.is_empty() {
+        let catalog_opt = if provider_price_id.is_empty() {
             db::query!(
                 "SELECT p.plan_key AS plan_key,
                         bpp.interval AS interval,
                         bpp.amount_minor AS amount_minor,
                         bpp.currency AS currency,
-                        p.is_free AS is_free
+                        p.is_free AS is_free,
+                        bpp.pricing_mode AS pricing_mode,
+                        bpp.min_amount_minor AS min_amount_minor,
+                        bpp.max_amount_minor AS max_amount_minor
                  FROM billing_plan_prices bpp
                  JOIN billing_plans p ON p.id = bpp.billing_plan_id
                  WHERE p.plan_key = {requested_plan_key}
@@ -1112,7 +1243,10 @@ impl BillingService {
                         bpp.interval AS interval,
                         bpp.amount_minor AS amount_minor,
                         bpp.currency AS currency,
-                        p.is_free AS is_free
+                        p.is_free AS is_free,
+                        bpp.pricing_mode AS pricing_mode,
+                        bpp.min_amount_minor AS min_amount_minor,
+                        bpp.max_amount_minor AS max_amount_minor
                  FROM billing_plan_prices bpp
                  JOIN billing_plans p ON p.id = bpp.billing_plan_id
                  WHERE bpp.provider = {provider_s}
@@ -1124,13 +1258,20 @@ impl BillingService {
             )
             .select_one_as::<CatalogCheckoutPriceRow>()
             .await?
-        }
-        .ok_or_else(|| {
-            BillingServiceError::InvalidRequest(format!(
+        };
+        let Some(catalog) = catalog_opt else {
+            // Preserve capability-gate errors (e.g. unsupported `free_trials`)
+            // when a paid checkout targets a registered provider even without a
+            // catalog row.
+            if req.amount.minor_units > 0 && self.providers.get(provider_id, environment).is_some()
+            {
+                self.validate_provider_and_policy(provider_id, environment, &req)?;
+            }
+            return Err(BillingServiceError::InvalidRequest(format!(
                 "no active catalog price matches checkout (`{}`, `{provider_s}`, `{env_s}`, `{requested_interval_s}`)",
                 req.plan_key
-            ))
-        })?;
+            )));
+        };
         if catalog.plan_key != req.plan_key {
             return Err(BillingServiceError::InvalidRequest(format!(
                 "checkout plan_key `{}` does not match catalog price plan `{}`",
@@ -1144,17 +1285,6 @@ impl BillingService {
                 catalog.interval
             )));
         }
-        if catalog.amount_minor != req.amount.minor_units {
-            return Err(BillingServiceError::InvalidRequest(format!(
-                "checkout amount {} does not match catalog price amount {}",
-                req.amount.minor_units, catalog.amount_minor
-            )));
-        }
-        if req.amount.minor_units == 0 && !catalog.is_free {
-            return Err(BillingServiceError::InvalidRequest(
-                "checkout amount must be greater than zero for a paid plan".to_owned(),
-            ));
-        }
         if catalog.currency.trim() != req.amount.currency.as_str() {
             return Err(BillingServiceError::InvalidRequest(format!(
                 "checkout currency `{}` does not match catalog price currency `{}`",
@@ -1163,6 +1293,274 @@ impl BillingService {
             )));
         }
         req.plan_key = catalog.plan_key;
+
+        let pricing_mode = parse_pricing_mode(&catalog.pricing_mode)?;
+        let provider = match pricing_mode {
+            PricingMode::Fixed => {
+                if catalog.amount_minor != req.amount.minor_units {
+                    return Err(BillingServiceError::InvalidRequest(format!(
+                        "checkout amount {} does not match catalog price amount {}",
+                        req.amount.minor_units, catalog.amount_minor
+                    )));
+                }
+                if req.amount.minor_units == 0 && !catalog.is_free {
+                    return Err(BillingServiceError::InvalidRequest(
+                        "checkout amount must be greater than zero for a paid plan".to_owned(),
+                    ));
+                }
+                self.validate_provider_and_policy(provider_id, environment, &req)?
+            }
+            PricingMode::PayWhatYouWant => {
+                if req.interval != BillingInterval::OneTime {
+                    return Err(BillingServiceError::InvalidRequest(
+                        "pay_what_you_want checkout is only supported for one_time interval"
+                            .to_owned(),
+                    ));
+                }
+                if req.amount.minor_units < catalog.min_amount_minor {
+                    return Err(BillingServiceError::InvalidRequest(format!(
+                        "checkout amount {} is below minimum allowed amount {}",
+                        req.amount.minor_units, catalog.min_amount_minor
+                    )));
+                }
+                if catalog
+                    .max_amount_minor
+                    .is_some_and(|max| req.amount.minor_units > max)
+                {
+                    return Err(BillingServiceError::InvalidRequest(format!(
+                        "checkout amount {} exceeds maximum allowed amount {}",
+                        req.amount.minor_units,
+                        catalog.max_amount_minor.unwrap_or_default()
+                    )));
+                }
+
+                if req.amount.minor_units == 0 {
+                    if catalog.min_amount_minor != 0 {
+                        return Err(BillingServiceError::InvalidRequest(
+                            "zero checkout amount is not allowed when min_amount_minor > 0"
+                                .to_owned(),
+                        ));
+                    }
+
+                    let account_id = req.account_id;
+                    let account_uuid = account_id.as_uuid();
+                    let plan_key = req.plan_key.clone();
+                    let currency = req.amount.currency.as_str().to_owned();
+                    let correlation_id = req.correlation_id.clone();
+                    let payer_email = req
+                        .payer
+                        .as_ref()
+                        .map(|p| p.email.clone())
+                        .unwrap_or_default();
+
+                    let external_id = with_tenant_tx(account_id, async move |tx| {
+                        if let Some(ref cid) = correlation_id {
+                            let cid_q = cid.clone();
+                            let existing = db::query!(
+                                tx,
+                                "SELECT id, provider_payment_id, plan_key, status, amount_minor, currency
+                                 FROM billing_payments
+                                 WHERE account_id = {account_uuid}
+                                   AND provider = {provider_s}
+                                   AND environment = {env_s}
+                                   AND correlation_id = {cid_q}
+                                 LIMIT 1"
+                            )
+                            .select_one_as::<ExistingZeroPaymentRow>()
+                            .await?;
+                            if let Some(row) = existing {
+                                if is_matching_zero_pwyw_payment(&row, &plan_key, &currency) {
+                                    grant_pwyw_zero_entitlements(
+                                        tx,
+                                        account_uuid,
+                                        row.id,
+                                        &plan_key,
+                                        &currency,
+                                    )
+                                    .await?;
+                                    return Ok(row.provider_payment_id);
+                                }
+                                return Err(laravel::Error::new(
+                                    laravel::http::StatusCode::BAD_REQUEST,
+                                    BillingServiceError::InvalidRequest(
+                                        "correlation_id already used by another payment".to_owned(),
+                                    ),
+                                ));
+                            }
+                        }
+
+                        let placeholder_id = Uuid::now_v7();
+                        let placeholder_customer_id =
+                            format!("pending_customer:{account_uuid}:{provider_s}:{env_s}");
+                        let billing_customer_id = db::query!(
+                            tx,
+                            "INSERT INTO billing_customers (
+                                id, account_id, provider, environment, provider_customer_id, billing_email
+                            )
+                            VALUES (
+                                {placeholder_id}, {account_uuid}, {provider_s}, {env_s}, {placeholder_customer_id}, {payer_email}
+                            )
+                            ON CONFLICT (account_id, provider, environment) DO UPDATE SET
+                                provider_customer_id = CASE
+                                    WHEN billing_customers.provider_customer_id LIKE 'pending_customer:%'
+                                        THEN EXCLUDED.provider_customer_id
+                                    ELSE billing_customers.provider_customer_id
+                                END,
+                                billing_email = CASE
+                                    WHEN EXCLUDED.billing_email <> '' THEN EXCLUDED.billing_email
+                                    ELSE billing_customers.billing_email
+                                END,
+                                updated_at = now()
+                            RETURNING id"
+                        )
+                        .scalar::<Uuid>()
+                        .await?
+                        .ok_or_else(|| {
+                            laravel::abort_with(
+                                laravel::http::StatusCode::INTERNAL_SERVER_ERROR,
+                                "create_checkout customer upsert returned no id",
+                            )
+                        })?;
+
+                        let pay_row_id = Uuid::now_v7();
+                        let new_external_id = format!("pwyw_zero:{pay_row_id}");
+                        let (resolved_pay_row_id, resolved_external_id) =
+                            if let Some(ref cid) = correlation_id {
+                                let cid_q = cid.clone();
+                                let inserted = db::query!(
+                                    tx,
+                                    "INSERT INTO billing_payments (
+                                        id, account_id, billing_customer_id,
+                                        provider, environment, provider_payment_id, correlation_id,
+                                        plan_key, kind, status, amount_minor, refunded_minor, currency,
+                                        paid_at, raw_status
+                                    )
+                                    VALUES (
+                                        {pay_row_id}, {account_uuid}, {billing_customer_id},
+                                        {provider_s}, {env_s}, {new_external_id}, {cid_q},
+                                        {plan_key}, 'one_time', 'succeeded', 0, 0, {currency},
+                                        now(), 'pwyw_zero'
+                                    )
+                                    ON CONFLICT (provider, environment, correlation_id) WHERE correlation_id IS NOT NULL
+                                    DO NOTHING
+                                    RETURNING id"
+                                )
+                                .scalar::<Uuid>()
+                                .await?;
+
+                                if let Some(id) = inserted {
+                                    (id, new_external_id)
+                                } else {
+                                    let cid_r = cid.clone();
+                                    let existing = db::query!(
+                                        tx,
+                                        "SELECT id, provider_payment_id, plan_key, status, amount_minor, currency
+                                         FROM billing_payments
+                                         WHERE account_id = {account_uuid}
+                                           AND provider = {provider_s}
+                                           AND environment = {env_s}
+                                           AND correlation_id = {cid_r}
+                                         LIMIT 1"
+                                    )
+                                    .select_one_as::<ExistingZeroPaymentRow>()
+                                    .await?;
+                                    match existing {
+                                        Some(row)
+                                            if is_matching_zero_pwyw_payment(
+                                                &row, &plan_key, &currency,
+                                            ) =>
+                                        {
+                                            (row.id, row.provider_payment_id)
+                                        }
+                                        Some(_) => {
+                                            return Err(laravel::Error::new(
+                                                laravel::http::StatusCode::BAD_REQUEST,
+                                                BillingServiceError::InvalidRequest(
+                                                    "correlation_id already used by another payment"
+                                                        .to_owned(),
+                                                ),
+                                            ));
+                                        }
+                                        None => {
+                                            return Err(laravel::Error::new(
+                                                laravel::http::StatusCode::BAD_REQUEST,
+                                                BillingServiceError::InvalidRequest(
+                                                    "correlation_id is already in use".to_owned(),
+                                                ),
+                                            ));
+                                        }
+                                    }
+                                }
+                            } else {
+                                db::query!(
+                                    tx,
+                                    "INSERT INTO billing_payments (
+                                        id, account_id, billing_customer_id,
+                                        provider, environment, provider_payment_id, correlation_id,
+                                        plan_key, kind, status, amount_minor, refunded_minor, currency,
+                                        paid_at, raw_status
+                                    )
+                                    VALUES (
+                                        {pay_row_id}, {account_uuid}, {billing_customer_id},
+                                        {provider_s}, {env_s}, {new_external_id}, NULL,
+                                        {plan_key}, 'one_time', 'succeeded', 0, 0, {currency},
+                                        now(), 'pwyw_zero'
+                                    )"
+                                )
+                                .statement()
+                                .await?;
+                                (pay_row_id, new_external_id)
+                            };
+
+                        grant_pwyw_zero_entitlements(
+                            tx,
+                            account_uuid,
+                            resolved_pay_row_id,
+                            &plan_key,
+                            &currency,
+                        )
+                        .await?;
+
+                        Ok(resolved_external_id)
+                    })
+                    .await?;
+
+                    return Ok(CheckoutSession {
+                        provider: provider_id,
+                        environment,
+                        external_id,
+                        url: req.success_url,
+                        client_secret: None,
+                        qr_code: None,
+                        amount: Money::new(0, req.amount.currency),
+                        expires_at: None,
+                        raw_status: Some("pwyw_zero".to_owned()),
+                    });
+                }
+
+                // Paid PWYW checkout (> $0): enforce PSP minimum payable floor.
+                let min_psp_floor = if req.amount.currency == CurrencyCode::BRL {
+                    100
+                } else {
+                    50
+                };
+                if req.amount.minor_units < min_psp_floor {
+                    return Err(BillingServiceError::InvalidRequest(format!(
+                        "checkout amount {} {} is below minimum payable floor of {min_psp_floor} minor units",
+                        req.amount.minor_units,
+                        req.amount.currency.as_str()
+                    )));
+                }
+                let provider = self.validate_provider_and_policy(provider_id, environment, &req)?;
+                req.metadata
+                    .insert("pricing_mode".to_owned(), "pay_what_you_want".to_owned());
+                req.metadata.insert(
+                    "suggested_amount_minor".to_owned(),
+                    catalog.amount_minor.to_string(),
+                );
+                provider
+            }
+        };
 
         let is_one_time = req.interval == BillingInterval::OneTime;
         let account_id = req.account_id;
@@ -2822,6 +3220,56 @@ fn is_definitive_refund_error(error: &BillingError) -> bool {
         | BillingError::RateLimited
         | BillingError::Webhook(_) => false,
     }
+}
+
+#[cfg(feature = "postgres")]
+fn is_matching_zero_pwyw_payment(
+    existing: &ExistingZeroPaymentRow,
+    plan_key: &str,
+    currency: &str,
+) -> bool {
+    existing.status == "succeeded"
+        && existing.amount_minor == 0
+        && existing.provider_payment_id.starts_with("pwyw_zero:")
+        && existing.plan_key.as_deref() == Some(plan_key)
+        && existing.currency.trim() == currency
+}
+
+#[cfg(feature = "postgres")]
+async fn grant_pwyw_zero_entitlements(
+    tx: &mut db::Transaction<'_>,
+    account_uuid: Uuid,
+    payment_row_id: Uuid,
+    plan_key: &str,
+    currency: &str,
+) -> laravel::Result<()> {
+    let feature_keys = load_plan_features(tx, Some(plan_key)).await?;
+    for feature_key in feature_keys {
+        let ent_id = Uuid::now_v7();
+        let meta = serde_json::json!({
+            "plan_key": plan_key,
+            "pricing_mode": "pay_what_you_want",
+            "amount_minor": 0,
+            "currency": currency,
+        });
+        db::query!(
+            tx,
+            "INSERT INTO account_entitlements (
+                id, account_id, feature_key, source_type, source_id,
+                granted_at, expires_at, revoked_at, metadata
+            )
+            VALUES (
+                {ent_id}, {account_uuid}, {feature_key}, 'one_time_payment', {payment_row_id},
+                now(), NULL, NULL, {meta}
+            )
+            ON CONFLICT (account_id, feature_key, source_type, source_id) DO UPDATE SET
+                revoked_at = NULL,
+                metadata = EXCLUDED.metadata"
+        )
+        .statement()
+        .await?;
+    }
+    Ok(())
 }
 
 #[cfg(feature = "postgres")]
