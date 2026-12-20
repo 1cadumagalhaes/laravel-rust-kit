@@ -213,6 +213,10 @@ async fn switch_account(rbac: Inject<RbacService>, request: Request) -> Response
     match rbac.verified_subject(user.user_id, account_id).await {
         Ok(_) => {
             remember_active_account(&request, account_id);
+            if is_inertia_request(&request) {
+                let location = safe_referer_path(&request, "/dashboard");
+                return inertia_redirect(&location);
+            }
             Json(json!({ "accountId": account_id.to_string() })).into_response()
         }
         Err(error) => tenancy_error_response(&error),
@@ -255,6 +259,9 @@ async fn create_organization(tenancy: Inject<TenancyService>, request: Request) 
     match tenancy.create_organization(user.user_id, &name, &slug).await {
         Ok(account) => {
             remember_active_account(&request, account.id);
+            if is_inertia_request(&request) {
+                return inertia_redirect("/organizations/settings");
+            }
             (
                 StatusCode::CREATED,
                 Json(json!({ "account": account })),
@@ -288,7 +295,13 @@ async fn update_organization_settings(
         .update_account(account_id, user_id, &name, &slug)
         .await
     {
-        Ok(account) => Json(json!({ "account": account })).into_response(),
+        Ok(account) => {
+            if is_inertia_request(&request) {
+                inertia_redirect("/organizations/settings")
+            } else {
+                Json(json!({ "account": account })).into_response()
+            }
+        }
         Err(error) => tenancy_error_response(&error),
     }
 }
@@ -299,7 +312,13 @@ async fn delete_organization(tenancy: Inject<TenancyService>, request: Request) 
         Err(response) => return response,
     };
     match tenancy.delete_account(account_id, user_id).await {
-        Ok(()) => StatusCode::NO_CONTENT.into_response(),
+        Ok(()) => {
+            if is_inertia_request(&request) {
+                inertia_redirect("/dashboard")
+            } else {
+                StatusCode::NO_CONTENT.into_response()
+            }
+        }
         Err(error) => tenancy_error_response(&error),
     }
 }
@@ -362,7 +381,13 @@ async fn update_member_role(
         .update_member_role(account_id, actor_user_id, target_user_id, &new_role)
         .await
     {
-        Ok(member) => Json(json!({ "member": member })).into_response(),
+        Ok(member) => {
+            if is_inertia_request(&request) {
+                inertia_redirect("/organizations/members")
+            } else {
+                Json(json!({ "member": member })).into_response()
+            }
+        }
         Err(error) => tenancy_error_response(&error),
     }
 }
@@ -391,7 +416,13 @@ async fn remove_member(
         .remove_member(account_id, actor_user_id, target_user_id)
         .await
     {
-        Ok(()) => StatusCode::NO_CONTENT.into_response(),
+        Ok(()) => {
+            if is_inertia_request(&request) {
+                inertia_redirect("/organizations/members")
+            } else {
+                StatusCode::NO_CONTENT.into_response()
+            }
+        }
         Err(error) => tenancy_error_response(&error),
     }
 }
@@ -432,11 +463,16 @@ async fn create_invitation(tenancy: Inject<TenancyService>, request: Request) ->
         )
         .await
     {
-        Ok(created) => (
-            StatusCode::CREATED,
-            Json(json!({ "invitation": created.invitation })),
-        )
-            .into_response(),
+        Ok(created) => {
+            if is_inertia_request(&request) {
+                return inertia_redirect("/organizations/invitations");
+            }
+            (
+                StatusCode::CREATED,
+                Json(json!({ "invitation": created.invitation })),
+            )
+                .into_response()
+        }
         Err(error) => tenancy_error_response(&error),
     }
 }
@@ -460,7 +496,13 @@ async fn revoke_invitation(
         .revoke_invitation(account_id, actor_user_id, invitation_id)
         .await
     {
-        Ok(()) => StatusCode::NO_CONTENT.into_response(),
+        Ok(()) => {
+            if is_inertia_request(&request) {
+                inertia_redirect("/organizations/invitations")
+            } else {
+                StatusCode::NO_CONTENT.into_response()
+            }
+        }
         Err(error) => tenancy_error_response(&error),
     }
 }
@@ -488,9 +530,78 @@ async fn accept_invitation(tenancy: Inject<TenancyService>, request: Request) ->
         .accept_invitation(account_id, user.user_id, &token)
         .await
     {
-        Ok(member) => Json(json!({ "member": member })).into_response(),
+        Ok(member) => {
+            if is_inertia_request(&request) {
+                inertia_redirect("/dashboard")
+            } else {
+                Json(json!({ "member": member })).into_response()
+            }
+        }
         Err(error) => tenancy_error_response(&error),
     }
+}
+
+// ---------------------------------------------------------------------------
+// Inertia response helpers
+// ---------------------------------------------------------------------------
+
+fn is_inertia_request(request: &Request) -> bool {
+    request.header("x-inertia").is_some()
+}
+
+fn inertia_redirect(location: &str) -> Response {
+    laravel::http::Redirect::to(location)
+        .status(StatusCode::SEE_OTHER)
+        .into_response()
+}
+
+/// Extract a safe relative path (path plus query) from the request's `Referer`.
+///
+/// Accepts a relative reference that starts with a single `/` (never `//` or `/\`),
+/// or an absolute URL whose scheme and authority match this request's origin.
+/// Anything else falls back to `fallback`.
+fn safe_referer_path(request: &Request, fallback: &str) -> String {
+    let Some(raw) = request.header("referer") else {
+        return fallback.to_owned();
+    };
+    let referer = raw.trim();
+    if referer.is_empty() {
+        return fallback.to_owned();
+    }
+    if let Some(path) = relative_referer_path(referer) {
+        return path;
+    }
+    let Ok(uri) = referer.parse::<http::Uri>() else {
+        return fallback.to_owned();
+    };
+    let (Some(scheme), Some(authority)) = (uri.scheme_str(), uri.authority()) else {
+        return fallback.to_owned();
+    };
+    let Ok(origin) = request.origin().parse::<http::Uri>() else {
+        return fallback.to_owned();
+    };
+    let same_scheme = origin
+        .scheme_str()
+        .is_some_and(|value| value.eq_ignore_ascii_case(scheme));
+    let same_authority = origin
+        .authority()
+        .is_some_and(|value| value.as_str().eq_ignore_ascii_case(authority.as_str()));
+    if !same_scheme || !same_authority {
+        return fallback.to_owned();
+    }
+    match uri.path_and_query() {
+        Some(path_and_query) if relative_referer_path(path_and_query.as_str()).is_some() => {
+            path_and_query.as_str().to_owned()
+        }
+        _ => fallback.to_owned(),
+    }
+}
+
+fn relative_referer_path(referer: &str) -> Option<String> {
+    if !referer.starts_with('/') || referer.starts_with("//") || referer.starts_with("/\\") {
+        return None;
+    }
+    Some(referer.to_owned())
 }
 
 // ---------------------------------------------------------------------------
@@ -879,6 +990,79 @@ mod tests {
         let long = organization_slug_from_name(&"a".repeat(100));
         assert_eq!(long.len(), 63);
         assert!(crate::config::validate_account_slug(&long).is_ok());
+    }
+
+    fn test_request(headers: &[(&str, &str)]) -> Request {
+        let mut builder = http::Request::builder()
+            .method("POST")
+            .uri("/account/switch");
+        for (name, value) in headers {
+            builder = builder.header(*name, *value);
+        }
+        let request = builder
+            .body(laravel::axum::body::Body::empty())
+            .expect("valid request");
+        Request::from_http(request)
+    }
+
+    #[test]
+    fn is_inertia_request_detects_x_inertia_header() {
+        assert!(is_inertia_request(&test_request(&[("x-inertia", "true")])));
+        assert!(!is_inertia_request(&test_request(&[])));
+    }
+
+    #[test]
+    fn inertia_redirect_is_see_other_with_location() {
+        let response = inertia_redirect("/dashboard");
+        assert_eq!(response.status(), StatusCode::SEE_OTHER);
+        assert_eq!(
+            response
+                .headers()
+                .get(http::header::LOCATION)
+                .and_then(|value| value.to_str().ok()),
+            Some("/dashboard")
+        );
+    }
+
+    #[test]
+    fn safe_referer_path_accepts_relative_and_same_origin() {
+        let request = test_request(&[("host", "app.test")]);
+        assert_eq!(safe_referer_path(&request, "/dashboard"), "/dashboard");
+        let with_relative =
+            test_request(&[("host", "app.test"), ("referer", "/settings?tab=members")]);
+        assert_eq!(
+            safe_referer_path(&with_relative, "/dashboard"),
+            "/settings?tab=members"
+        );
+        let with_same_origin = test_request(&[
+            ("host", "app.test"),
+            ("referer", "http://app.test/organizations/members?page=2"),
+        ]);
+        assert_eq!(
+            safe_referer_path(&with_same_origin, "/dashboard"),
+            "/organizations/members?page=2"
+        );
+    }
+
+    #[test]
+    fn safe_referer_path_rejects_open_redirects() {
+        let request = test_request(&[("host", "app.test")]);
+        for referer in [
+            "https://evil.test/foo",
+            "//evil.test/foo",
+            "http://evil.test/foo",
+            "/\\evil.test/foo",
+            "javascript:alert(1)",
+            "",
+        ] {
+            let hostile = test_request(&[("host", "app.test"), ("referer", referer)]);
+            assert_eq!(
+                safe_referer_path(&hostile, "/dashboard"),
+                "/dashboard",
+                "referer {referer:?} must fall back"
+            );
+        }
+        assert_eq!(safe_referer_path(&request, "/dashboard"), "/dashboard");
     }
 
     #[test]
