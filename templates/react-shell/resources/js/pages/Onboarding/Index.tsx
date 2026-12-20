@@ -259,13 +259,17 @@ export default function Onboarding(props: OnboardingPageProps) {
   function saveAppearanceAndContinue(): void {
     setAppearanceSaved(false);
     const nextPreset: ThemePreset = isThemePreset(preset) ? preset : 'default';
-    appearanceForm.setData((data) => ({
-      ...data,
+    const payload = {
       theme: theme as ThemePreference,
       themePreset: nextPreset,
       locale: selectedLocale,
       timezone: selectedTimezone,
+    };
+    appearanceForm.setData((data) => ({
+      ...data,
+      ...payload,
     }));
+    appearanceForm.transform(() => payload);
     setTheme(theme);
     setPreset(nextPreset);
     appearanceForm.post('/settings/appearance', {

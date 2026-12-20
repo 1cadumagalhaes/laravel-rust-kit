@@ -728,7 +728,10 @@
             >
               {t('settings.security.password.current')}
             </label>
-            <div onfocusout={() => (passwordDirty.current_password = true)}>
+            <div
+              oninput={() => passwordForm.clearErrors('current_password')}
+              onfocusout={() => (passwordDirty.current_password = true)}
+            >
               <PasswordInput
                 id="security-current-password"
                 bind:value={passwordForm.current_password}
@@ -769,7 +772,10 @@
             >
               {t('auth.newPassword')}
             </label>
-            <div onfocusout={() => (passwordDirty.password = true)}>
+            <div
+              oninput={() => passwordForm.clearErrors('password')}
+              onfocusout={() => (passwordDirty.password = true)}
+            >
               <PasswordInput
                 id="security-password"
                 bind:value={passwordForm.password}
@@ -850,7 +856,10 @@
             >
               {t('auth.confirmPassword')}
             </label>
-            <div onfocusout={() => (passwordDirty.password_confirmation = true)}>
+            <div
+              oninput={() => passwordForm.clearErrors('password_confirmation')}
+              onfocusout={() => (passwordDirty.password_confirmation = true)}
+            >
               <PasswordInput
                 id="security-password-confirmation"
                 bind:value={passwordForm.password_confirmation}

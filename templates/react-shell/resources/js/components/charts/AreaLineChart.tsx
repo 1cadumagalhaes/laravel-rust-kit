@@ -307,6 +307,7 @@ export function AreaLineChart({
         className="relative rounded-lg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
         tabIndex={0}
         role="group"
+        aria-label={ariaLabel}
         onFocus={handleFocus}
         onBlur={handleBlur}
         onKeyDown={handleKeyDown}

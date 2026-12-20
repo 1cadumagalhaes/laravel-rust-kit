@@ -266,6 +266,7 @@
             required
             aria-invalid={form.errors.email || emailError ? 'true' : undefined}
             aria-describedby={emailDescribedBy}
+            oninput={() => form.clearErrors('email')}
             onblur={() => (dirty.email = true)}
           />
           {#if form.errors.email}
@@ -309,7 +310,10 @@
           >
             {t('auth.newPassword')}
           </label>
-          <div onfocusout={() => (dirty.password = true)}>
+          <div
+            oninput={() => form.clearErrors('password')}
+            onfocusout={() => (dirty.password = true)}
+          >
             <PasswordInput
               id="reset-password-password"
               bind:value={form.password}
@@ -385,7 +389,10 @@
           >
             {t('auth.confirmPassword')}
           </label>
-          <div onfocusout={() => (dirty.password_confirmation = true)}>
+          <div
+            oninput={() => form.clearErrors('password_confirmation')}
+            onfocusout={() => (dirty.password_confirmation = true)}
+          >
             <PasswordInput
               id="reset-password-confirmation"
               bind:value={form.password_confirmation}

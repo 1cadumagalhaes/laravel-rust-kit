@@ -221,6 +221,7 @@
               required
               aria-invalid={form.errors.name || nameError ? 'true' : undefined}
               aria-describedby={nameDescribedBy}
+              oninput={() => form.clearErrors('name')}
               onblur={() => (dirty.name = true)}
             />
             {#if form.errors.name}
@@ -258,6 +259,7 @@
               disabled={!canChangeEmail}
               aria-invalid={form.errors.email || emailError ? 'true' : undefined}
               aria-describedby={emailDescribedBy}
+              oninput={() => form.clearErrors('email')}
               onblur={() => (dirty.email = true)}
             />
             {#if !canChangeEmail}

@@ -115,6 +115,41 @@
   let onboardingDismissed = $state(readLocalFlag(ONBOARDING_DISMISSED_KEY));
   let onboardingCompleted = $state(readLocalFlag(ONBOARDING_COMPLETED_KEY));
 
+  function safeActionHref(raw: string | null | undefined): string | null {
+    if (!raw) {
+      return null;
+    }
+    const trimmed = raw.trim();
+    if (
+      trimmed === '' ||
+      trimmed.includes('\\') ||
+      trimmed.startsWith('//') ||
+      (!trimmed.startsWith('/') &&
+        !trimmed.startsWith('http://') &&
+        !trimmed.startsWith('https://'))
+    ) {
+      return null;
+    }
+    try {
+      const origin = typeof window !== 'undefined' ? window.location.origin : 'http://localhost';
+      const parsed = new URL(trimmed, origin);
+      if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+        return null;
+      }
+      if (trimmed.startsWith('/')) {
+        return parsed.origin === origin
+          ? `${parsed.pathname}${parsed.search}${parsed.hash}`
+          : null;
+      }
+      if (parsed.origin === origin) {
+        return `${parsed.pathname}${parsed.search}${parsed.hash}`;
+      }
+      return parsed.toString();
+    } catch {
+      return null;
+    }
+  }
+
   function dismissOnboarding(): void {
     onboardingDismissed = true;
     writeLocalFlag(ONBOARDING_DISMISSED_KEY, true);
@@ -543,14 +578,28 @@
               </div>
               <AlertDescription class="text-foreground/90">{announcement.body}</AlertDescription>
               {#if announcement.actionHref && announcement.actionLabel}
-                <div>
-                  <Link
-                    href={announcement.actionHref}
-                    class="inline-flex min-h-10 items-center text-sm font-medium text-primary underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
-                  >
-                    {announcement.actionLabel}
-                  </Link>
-                </div>
+                {const safeHref = $derived(safeActionHref(announcement.actionHref));}
+                {#if safeHref}
+                  <div>
+                    {#if safeHref.startsWith('http://') || safeHref.startsWith('https://')}
+                      <a
+                        href={safeHref}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        class="inline-flex min-h-10 items-center text-sm font-medium text-primary underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
+                      >
+                        {announcement.actionLabel}
+                      </a>
+                    {:else}
+                      <Link
+                        href={safeHref}
+                        class="inline-flex min-h-10 items-center text-sm font-medium text-primary underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
+                      >
+                        {announcement.actionLabel}
+                      </Link>
+                    {/if}
+                  </div>
+                {/if}
               {/if}
             </div>
           </Alert>

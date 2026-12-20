@@ -454,7 +454,7 @@
               {formatVal(activePoint.value)}
             </span>
           </p>
-          {#if typeof activePoint.secondary === 'number' && secondaryLabel}
+          {#if typeof activePoint.secondary === 'number' && Number.isFinite(activePoint.secondary) && secondaryLabel}
             <p class="mt-0.5 flex items-center justify-between gap-3">
               <span class="flex items-center gap-1.5 text-muted-foreground">
                 <span class="size-2 shrink-0 rounded-full bg-muted-foreground/70" aria-hidden="true"

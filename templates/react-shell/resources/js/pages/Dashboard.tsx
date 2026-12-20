@@ -120,6 +120,41 @@ const primaryLinkClass =
 const announcementLinkClass =
   'inline-flex min-h-10 items-center text-sm font-medium text-primary underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background';
 
+function safeActionHref(raw: string | null | undefined): string | null {
+  if (!raw) {
+    return null;
+  }
+  const trimmed = raw.trim();
+  if (
+    trimmed === '' ||
+    trimmed.includes('\\') ||
+    trimmed.startsWith('//') ||
+    (!trimmed.startsWith('/') &&
+      !trimmed.startsWith('http://') &&
+      !trimmed.startsWith('https://'))
+  ) {
+    return null;
+  }
+  try {
+    const origin = typeof window !== 'undefined' ? window.location.origin : 'http://localhost';
+    const parsed = new URL(trimmed, origin);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+      return null;
+    }
+    if (trimmed.startsWith('/')) {
+      return parsed.origin === origin
+        ? `${parsed.pathname}${parsed.search}${parsed.hash}`
+        : null;
+    }
+    if (parsed.origin === origin) {
+      return `${parsed.pathname}${parsed.search}${parsed.hash}`;
+    }
+    return parsed.toString();
+  } catch {
+    return null;
+  }
+}
+
 const destinationLinkClass =
   'group flex h-full min-h-20 items-start gap-3 rounded-xl border border-border bg-card p-4 transition-colors hover:bg-accent/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background';
 
@@ -546,7 +581,9 @@ export default function Dashboard({
             </h2>
             {announcementViews.map((announcement) => {
               const AnnouncementIcon = announcement.appearance.icon;
-              const hasAction = Boolean(announcement.actionHref && announcement.actionLabel);
+              const safeHref = announcement.actionLabel
+                ? safeActionHref(announcement.actionHref)
+                : null;
               return (
                 <Alert key={announcement.id} variant={announcement.appearance.variant}>
                   <AnnouncementIcon
@@ -574,14 +611,22 @@ export default function Dashboard({
                     <AlertDescription className="text-foreground/90">
                       {announcement.body}
                     </AlertDescription>
-                    {hasAction ? (
+                    {safeHref ? (
                       <div>
-                        <Link
-                          href={announcement.actionHref ?? '/'}
-                          className={announcementLinkClass}
-                        >
-                          {announcement.actionLabel}
-                        </Link>
+                        {safeHref.startsWith('http://') || safeHref.startsWith('https://') ? (
+                          <a
+                            href={safeHref}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className={announcementLinkClass}
+                          >
+                            {announcement.actionLabel}
+                          </a>
+                        ) : (
+                          <Link href={safeHref} className={announcementLinkClass}>
+                            {announcement.actionLabel}
+                          </Link>
+                        )}
                       </div>
                     ) : null}
                   </div>

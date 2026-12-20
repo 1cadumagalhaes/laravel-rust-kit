@@ -321,6 +321,7 @@
             required
             aria-invalid={form.errors.email || emailError ? 'true' : undefined}
             aria-describedby={emailDescribedBy}
+            oninput={() => form.clearErrors('email')}
             onblur={() => (dirty.email = true)}
           />
           {#if form.errors.email}
@@ -368,7 +369,10 @@
               </Link>
             {/if}
           </div>
-          <div onfocusout={() => (dirty.password = true)}>
+          <div
+            oninput={() => form.clearErrors('password')}
+            onfocusout={() => (dirty.password = true)}
+          >
             <PasswordInput
               id="login-password"
               bind:value={form.password}

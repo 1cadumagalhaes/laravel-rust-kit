@@ -122,6 +122,7 @@
             required
             aria-invalid={form.errors.email || emailError ? 'true' : undefined}
             aria-describedby={emailDescribedBy}
+            oninput={() => form.clearErrors('email')}
             onblur={() => (emailDirty = true)}
           />
           {#if form.errors.email}

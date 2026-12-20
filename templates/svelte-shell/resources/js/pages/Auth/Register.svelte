@@ -295,6 +295,7 @@
             required
             aria-invalid={form.errors.name || nameError ? 'true' : undefined}
             aria-describedby={nameDescribedBy}
+            oninput={() => form.clearErrors('name')}
             onblur={() => (dirty.name = true)}
           />
           {#if form.errors.name}
@@ -332,6 +333,7 @@
             required
             aria-invalid={form.errors.email || emailError ? 'true' : undefined}
             aria-describedby={emailDescribedBy}
+            oninput={() => form.clearErrors('email')}
             onblur={() => (dirty.email = true)}
           />
           {#if form.errors.email}
@@ -372,7 +374,10 @@
           <label for="register-password" class="text-sm font-medium leading-none text-foreground">
             {t('auth.password')}
           </label>
-          <div onfocusout={() => (dirty.password = true)}>
+          <div
+            oninput={() => form.clearErrors('password')}
+            onfocusout={() => (dirty.password = true)}
+          >
             <PasswordInput
               id="register-password"
               bind:value={form.password}
@@ -448,7 +453,10 @@
           >
             {t('auth.confirmPassword')}
           </label>
-          <div onfocusout={() => (dirty.password_confirmation = true)}>
+          <div
+            oninput={() => form.clearErrors('password_confirmation')}
+            onfocusout={() => (dirty.password_confirmation = true)}
+          >
             <PasswordInput
               id="register-password-confirmation"
               bind:value={form.password_confirmation}

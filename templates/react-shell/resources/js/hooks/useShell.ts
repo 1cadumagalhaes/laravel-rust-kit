@@ -67,6 +67,7 @@ let lastSyncedAuthPresent: boolean | null = null;
 let lastSyncedUnreadProp: number | null | undefined = undefined;
 
 let subscriberCount = 0;
+let authEpoch = 0;
 let pollTimer: number | null = null;
 let pollInFlight = false;
 let listenersAttached = false;
@@ -206,6 +207,7 @@ async function requestUnreadSnapshot(): Promise<void> {
   }
 
   pollInFlight = true;
+  const epoch = authEpoch;
 
   try {
     const response = await fetch('/notifications/unread-count', {
@@ -220,8 +222,8 @@ async function requestUnreadSnapshot(): Promise<void> {
 
     const payload = await response.json();
 
-    /** Discard responses that arrive after the actor signed out. */
-    if (lastSyncedAuthPresent === false) {
+    /** Discard responses that arrive after the actor signed out or rolled over. */
+    if (epoch !== authEpoch || lastSyncedAuthPresent === false) {
       return;
     }
 
@@ -376,6 +378,7 @@ export async function triggerTestNotification(
     return null;
   }
 
+  const epoch = authEpoch;
   const response = await fetch('/notifications/test', {
     method: 'POST',
     credentials: 'same-origin',
@@ -393,6 +396,11 @@ export async function triggerTestNotification(
     body = await response.json();
   } catch {
     body = null;
+  }
+
+  /** Discard responses that arrive after the actor signed out or rolled over. */
+  if (epoch !== authEpoch || lastSyncedAuthPresent === false) {
+    return null;
   }
 
   const record =
@@ -471,6 +479,7 @@ export function useShell() {
 
     if (!isAuthenticated) {
       if (wasAuthenticated !== false) {
+        authEpoch += 1;
         lastSeenLatestId = null;
         hasSeededLatest = false;
         lastSyncedUnreadProp = undefined;

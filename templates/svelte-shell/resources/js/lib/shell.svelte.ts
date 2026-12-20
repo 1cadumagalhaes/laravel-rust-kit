@@ -72,6 +72,8 @@ let lastSeenLatestId = $state<string | null>(null);
 let hasSeededLatest = $state(false);
 
 let subscriberCount = 0;
+let authEpoch = 0;
+let lastSyncedUnreadProp: number | null | undefined = undefined;
 let pollTimer: ReturnType<typeof setInterval> | null = null;
 let pollInFlight = false;
 let listenersAttached = false;
@@ -174,6 +176,7 @@ async function requestUnreadSnapshot(): Promise<void> {
   }
 
   pollInFlight = true;
+  const epoch = authEpoch;
 
   try {
     const response = await fetch('/notifications/unread-count', {
@@ -186,7 +189,14 @@ async function requestUnreadSnapshot(): Promise<void> {
       return;
     }
 
-    applyNotificationPayload(await response.json(), true);
+    const payload = await response.json();
+
+    /** Discard responses that arrive after sign-out or session rollover. */
+    if (epoch !== authEpoch || readShellProps().auth == null) {
+      return;
+    }
+
+    applyNotificationPayload(payload, true);
 
     /**
      * A successful seed marks the baseline even when the account has no
@@ -280,7 +290,8 @@ function stopPolling(): void {
   detachListeners();
 }
 
-function acquireShellSubscription(): void {
+function acquireShellSubscription(page: ShellPage): void {
+  boundPage = page;
   subscriberCount += 1;
 
   if (subscriberCount === 1) {
@@ -293,6 +304,7 @@ function releaseShellSubscription(): void {
 
   if (subscriberCount === 0) {
     stopPolling();
+    boundPage = null;
   }
 }
 
@@ -333,6 +345,7 @@ export async function triggerTestNotification(
     return null;
   }
 
+  const epoch = authEpoch;
   const response = await fetch('/notifications/test', {
     method: 'POST',
     credentials: 'same-origin',
@@ -350,6 +363,11 @@ export async function triggerTestNotification(
     body = await response.json();
   } catch {
     body = null;
+  }
+
+  /** Discard responses that arrive after sign-out or session rollover. */
+  if (epoch !== authEpoch || readShellProps().auth == null) {
+    return null;
   }
 
   const record =
@@ -404,6 +422,8 @@ export function scheduleTestNotification(
 
 /** Clear every piece of live notification state (used on sign-out). */
 function clearNotificationState(): void {
+  authEpoch += 1;
+  lastSyncedUnreadProp = undefined;
   liveUnreadCount = null;
   lastSeenLatestId = null;
   hasSeededLatest = false;
@@ -420,26 +440,29 @@ function clearNotificationState(): void {
 export function useShell() {
   const page = usePage();
 
-  /** Bind once: Inertia mutates this page object in place on navigation. */
-  if (boundPage === null) {
-    boundPage = page;
+  function readLocalProps(): ExtendedShellProps {
+    return (page.props ?? EMPTY_PROPS) as ExtendedShellProps;
   }
 
   /** Ref-count the shared poller so the last unmount stops every timer. */
   $effect(() => {
-    acquireShellSubscription();
+    acquireShellSubscription(page);
     return () => {
       releaseShellSubscription();
     };
   });
 
-  /** Keep the live badge in sync with the props of the latest Inertia page. */
+  /** Keep the live badge in sync only when the server prop actually changes. */
   $effect(() => {
-    const fromProps = readShellProps().unreadNotificationsCount;
+    const fromProps = readLocalProps().unreadNotificationsCount;
     const next = typeof fromProps === 'number' && Number.isFinite(fromProps) ? fromProps : null;
 
     untrack(() => {
-      if (liveUnreadCount !== next) {
+      if (readLocalProps().auth == null) {
+        return;
+      }
+      if (next !== lastSyncedUnreadProp) {
+        lastSyncedUnreadProp = next;
         liveUnreadCount = next;
       }
     });
@@ -447,7 +470,7 @@ export function useShell() {
 
   /** Signing out clears every piece of live notification state. */
   $effect(() => {
-    const user = readShellProps().auth;
+    const user = readLocalProps().auth;
 
     if (user == null) {
       untrack(clearNotificationState);
@@ -471,47 +494,47 @@ export function useShell() {
   }
 
   function sortedNavigation(): NavItemDto[] {
-    return [...(readShellProps().navigation ?? [])].sort(
+    return [...(readLocalProps().navigation ?? [])].sort(
       (left, right) => left.order - right.order || left.id.localeCompare(right.id),
     );
   }
 
   /** Platform admin navigation entries, kept strictly separate from `navigation`. */
   function adminNavigation(): NavItemDto[] {
-    return [...(readShellProps().adminNavigation ?? [])].sort(
+    return [...(readLocalProps().adminNavigation ?? [])].sort(
       (left, right) => left.order - right.order || left.id.localeCompare(right.id),
     );
   }
 
   function hasPermission(key: string): boolean {
-    const permissions = readShellProps().auth?.permissions ?? [];
+    const permissions = readLocalProps().auth?.permissions ?? [];
     return permissions.some((held) => held === key || held === '*');
   }
 
   function hasModule(id: string): boolean {
-    return (readShellProps().installedModules ?? []).includes(id);
+    return (readLocalProps().installedModules ?? []).includes(id);
   }
 
   return {
     page,
     get props(): ExtendedShellProps {
-      return readShellProps();
+      return readLocalProps();
     },
     get url(): string {
       return page.url || '/';
     },
     get user(): AuthUserDto | null {
-      return readShellProps().auth;
+      return readLocalProps().auth;
     },
     get activeAccount(): ActiveAccountDto | null {
-      return readShellProps().activeAccount;
+      return readLocalProps().activeAccount;
     },
     get accounts(): ActiveAccountDto[] {
-      return readShellProps().accounts;
+      return readLocalProps().accounts;
     },
     /** Organization and invitation UI is hidden in `personal_only` mode. */
     get showAccountSwitcher(): boolean {
-      return readShellProps().accountMode !== 'personal_only';
+      return readLocalProps().accountMode !== 'personal_only';
     },
     /** Navigation entries in ascending `order`, ties broken by `id`. */
     get sortedNavigation(): NavItemDto[] {
@@ -521,23 +544,23 @@ export function useShell() {
       return adminNavigation();
     },
     get flash(): FlashMessageDto | null {
-      return readShellProps().flash;
+      return readLocalProps().flash;
     },
     /** Live unread badge: polled count first, page prop as the fallback. */
     get unreadNotificationsCount(): number {
-      return liveUnreadCount ?? readShellProps().unreadNotificationsCount ?? 0;
+      return liveUnreadCount ?? readLocalProps().unreadNotificationsCount ?? 0;
     },
     /** Feature flags resolved for the signed-in actor. */
     get activeFlags(): Record<string, boolean> {
-      return readShellProps().activeFlags ?? {};
+      return readLocalProps().activeFlags ?? {};
     },
     /** Experiment variant assignments for the signed-in actor. */
     get activeExperiments(): Record<string, string> {
-      return readShellProps().activeExperiments ?? {};
+      return readLocalProps().activeExperiments ?? {};
     },
     /** Whether the actor may trigger the notification simulator. */
     get canSimulateNotifications(): boolean {
-      return Boolean(readShellProps().canSimulateNotifications);
+      return Boolean(readLocalProps().canSimulateNotifications);
     },
     /** Toast currently shown by the live notification region. */
     get activeToast(): LiveNotificationToastDto | null {
