@@ -4,6 +4,7 @@
 //! `kit-cli` and lists the installed module crates only; product-specific
 //! providers belong in this file or next to it.
 
+pub mod chat;
 pub mod metrics;
 pub mod product;
 pub mod projects;
