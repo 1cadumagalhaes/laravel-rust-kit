@@ -2,7 +2,7 @@
 //! page contracts, privacy hook, and audit hook into a `laravel-rust`
 //! application.
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 
 use kit_core::extensions::{AuditRegistry, AuditRegistryExt, PrivacyRegistryExt};
 use kit_core::inertia::InertiaPage;
@@ -13,6 +13,7 @@ use kit_core::registries::{
     PageContractRegistryExt, PermissionDef, PermissionRegistryExt,
 };
 use kit_core::tenancy::AccountMode;
+use laravel::config::{Config, Env};
 use laravel::container::{Container, Registrar};
 use laravel::foundation::{Providers, ServiceProvider};
 
@@ -32,21 +33,40 @@ pub const NAV_MEMBERS: &str = "tenancy.members";
 #[derive(Debug, Clone, Default)]
 pub struct TenancyServiceProvider {
     config: TenancyConfig,
+    ignore_migrations: bool,
+    resolved_config: Arc<Mutex<Option<TenancyConfig>>>,
 }
 
 impl TenancyServiceProvider {
     /// Build a provider from the full tenancy configuration.
     #[must_use]
     pub fn new(config: TenancyConfig) -> Self {
-        Self { config }
+        Self {
+            config,
+            ignore_migrations: false,
+            resolved_config: Arc::new(Mutex::new(None)),
+        }
     }
 
     /// Build a provider whose account mode is set to `mode`.
     #[must_use]
     pub fn with_mode(mode: AccountMode) -> Self {
-        Self {
-            config: TenancyConfig::default().with_account_mode(mode),
-        }
+        Self::new(TenancyConfig::default().with_account_mode(mode))
+    }
+
+    /// Do not register the tenancy migrations with the application.
+    #[must_use]
+    pub const fn ignore_migrations(mut self) -> Self {
+        self.ignore_migrations = true;
+        self
+    }
+
+    fn resolved_config(&self) -> TenancyConfig {
+        self.resolved_config
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+            .unwrap_or_else(|| self.config.clone())
     }
 }
 
@@ -55,10 +75,36 @@ impl ServiceProvider for TenancyServiceProvider {
         providers.add(KitCoreServiceProvider);
     }
 
+    fn config(&self, config: &mut Config, env: &Env) {
+        let resolved = if self.config.accept_invitation_base_url == "http://localhost" {
+            match env.get::<String>("APP_URL") {
+                Some(url) if !url.trim().is_empty() => self
+                    .config
+                    .clone()
+                    .with_accept_invitation_base_url(url.trim()),
+                _ => self.config.clone(),
+            }
+        } else {
+            self.config.clone()
+        };
+        config.set(resolved.clone());
+        *self
+            .resolved_config
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = Some(resolved);
+    }
+
     fn register(&self, app: &mut Registrar) {
-        let config = self.config.clone();
-        let guard = self.config.permission_guard.clone();
-        let account_mode = self.config.account_mode;
+        let resolved = self.resolved_config();
+        let config = resolved.clone();
+        let guard = resolved.permission_guard.clone();
+        let privacy_guard = resolved.permission_guard.clone();
+        let account_mode = resolved.account_mode;
+
+        #[cfg(feature = "postgres")]
+        if !self.ignore_migrations {
+            app.migrations().add(crate::migrations());
+        }
 
         app.singleton(move |_app| {
             let config = config.clone();
@@ -126,9 +172,7 @@ impl ServiceProvider for TenancyServiceProvider {
             ));
         }
 
-        app.privacy().register(Arc::new(TenancyPrivacyHook::with_guard(
-            self.config.permission_guard.clone(),
-        )));
+        app.privacy().register(Arc::new(TenancyPrivacyHook::with_guard(privacy_guard)));
         app.audit().register(Arc::new(TenancyAuditHook));
     }
 

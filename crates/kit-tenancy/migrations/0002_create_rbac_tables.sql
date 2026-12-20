@@ -80,10 +80,12 @@ REVOKE ALL ON permissions, roles, role_has_permissions, model_has_roles,
     model_has_permissions FROM PUBLIC;
 
 -- @statement
-GRANT SELECT, INSERT, UPDATE, DELETE
-    ON permissions, roles, role_has_permissions, model_has_roles,
-    model_has_permissions
-    TO app_user;
+DO $$
+BEGIN
+    IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'app_user') THEN
+        GRANT SELECT, INSERT, UPDATE, DELETE ON permissions, roles, role_has_permissions, model_has_roles, model_has_permissions TO app_user;
+    END IF;
+END $$;
 
 -- @statement
 ALTER TABLE roles ENABLE ROW LEVEL SECURITY;

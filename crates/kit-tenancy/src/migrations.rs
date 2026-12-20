@@ -330,6 +330,25 @@ fn split_statements(sql: &str) -> Vec<String> {
         .collect()
 }
 
+/// Apply one embedded migration's statements inside the caller's transaction.
+///
+/// Each statement split from [`EmbeddedMigration::sql`] on `-- @statement`
+/// markers runs on `tx`, so the migration ledger and the tenant migration
+/// itself commit atomically through `laravel::db::migrations!()`.
+///
+/// # Errors
+///
+/// Returns a Laravel error when any statement fails.
+pub async fn apply_embedded_migration(
+    tx: &mut laravel::db::Transaction<'_>,
+    migration: &EmbeddedMigration,
+) -> laravel::Result<()> {
+    for statement in split_statements(migration.sql) {
+        tx.query(AssertSqlSafe(statement)).statement().await?;
+    }
+    Ok(())
+}
+
 /// Apply every embedded tenancy migration that has not yet been recorded in
 /// `kit_tenancy_migrations`, in order, returning the newly applied names.
 ///
@@ -380,14 +399,11 @@ pub async fn run_migrations(admin_connection: &str) -> laravel::Result<Vec<&'sta
         if applied.iter().any(|name| name == migration.name) {
             continue;
         }
-        let statements = split_statements(migration.sql);
         let name = migration.name.to_owned();
         let migration_name = migration.name;
         connection
             .transaction(async move |tx| {
-                for statement in statements {
-                    tx.query(AssertSqlSafe(statement)).statement().await?;
-                }
+                apply_embedded_migration(tx, &migration).await?;
                 db::query!(
                     tx,
                     "INSERT INTO kit_tenancy_migrations (name) VALUES ({name})"

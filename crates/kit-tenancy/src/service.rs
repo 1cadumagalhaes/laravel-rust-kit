@@ -150,6 +150,52 @@ struct UserContactRow {
     email: String,
 }
 
+fn is_personal_account_conflict(error: &laravel::Error) -> bool {
+    if !db::is_unique_violation(error) {
+        return false;
+    }
+    error
+        .downcast_ref::<db::DatabaseError>()
+        .and_then(|database| database.as_server_error())
+        .and_then(|server| server.constraint.as_deref())
+        == Some("uq_accounts_one_personal_per_user")
+}
+
+fn slugify_account_base(value: &str) -> String {
+    let mut slug = String::new();
+    for character in value.trim().to_ascii_lowercase().chars() {
+        if character.is_ascii_alphanumeric() {
+            slug.push(character);
+        } else if !slug.is_empty() && !slug.ends_with('-') {
+            slug.push('-');
+        }
+    }
+    while slug.ends_with('-') {
+        slug.pop();
+    }
+    slug
+}
+
+fn personal_account_slug(display_name: &str, account_id: AccountId) -> String {
+    let simple = account_id.as_uuid().simple().to_string();
+    let suffix = &simple[simple.len() - 8..];
+    let mut base = slugify_account_base(display_name);
+    if base.is_empty() {
+        base.push_str("personal");
+    }
+    let max_base_len = 63 - 1 - suffix.len();
+    if base.len() > max_base_len {
+        base.truncate(max_base_len);
+        while base.ends_with('-') {
+            base.pop();
+        }
+    }
+    if base.is_empty() {
+        base.push_str("personal");
+    }
+    format!("{base}-{suffix}")
+}
+
 fn parse_account_role(value: &str) -> Result<AccountRole, TenancyServiceError> {
     AccountRole::from_str(value)
         .map_err(|error| TenancyServiceError::Database(error.to_string()))
@@ -736,6 +782,124 @@ impl TenancyService {
             personal_account_id: Some(account_id),
             personal_membership_id: Some(membership_id),
         })
+    }
+
+    /// Ensure `user_id` owns a personal account when the configured account
+    /// mode creates personal accounts.
+    ///
+    /// Returns `Ok(None)` in [`AccountMode::OrganizationsOnly`]. An existing
+    /// personal account owned by the user is returned without writing. New
+    /// accounts are created with an owner membership, seeded account roles, and
+    /// an `owner` role assignment inside one tenant transaction. A concurrent
+    /// first request for the same user that loses the
+    /// `uq_accounts_one_personal_per_user` race re-reads and returns the winning
+    /// account instead of failing.
+    ///
+    /// # Errors
+    ///
+    /// Returns a database/RBAC error when the account, membership, or role
+    /// setup fails, or [`TenancyServiceError::InvalidAccountSlug`] if the
+    /// derived personal slug is somehow invalid.
+    pub async fn ensure_personal_account(
+        &self,
+        user_id: UserId,
+        display_name: &str,
+    ) -> Result<Option<AccountSummaryDto>, TenancyServiceError> {
+        if !self.config.account_mode.creates_personal_account() {
+            return Ok(None);
+        }
+
+        let user_uuid = user_id.as_uuid();
+        if let Some(existing_id) = db::query!(
+            "SELECT id FROM accounts
+             WHERE owner_user_id = {user_uuid} AND kind = 'personal'
+             LIMIT 1"
+        )
+        .scalar::<Uuid>()
+        .await?
+        {
+            let account_id = AccountId::from_uuid(existing_id);
+            return self.summary_for(account_id, user_id).await.map(Some);
+        }
+
+        let account_id = AccountId::new();
+        let account_uuid = account_id.as_uuid();
+        let membership_id = MembershipId::new();
+        let membership_uuid = membership_id.as_uuid();
+        let trimmed_name = display_name.trim();
+        let display = if trimmed_name.is_empty() {
+            "Personal"
+        } else {
+            trimmed_name
+        };
+        let personal_name = format!("{display}'s personal account");
+        let personal_slug = personal_account_slug(display_name, account_id);
+        validate_account_slug(&personal_slug)?;
+        let rbac = self.rbac.clone();
+        let catalog = self.config.role_catalog.clone();
+        let personal_name_for_tx = personal_name.clone();
+        let personal_slug_for_tx = personal_slug.clone();
+
+        let created = with_tenant_tx(account_id, async move |tx| -> laravel::Result<()> {
+            db::query!(
+                tx,
+                "INSERT INTO accounts (id, kind, name, slug, owner_user_id)
+                 VALUES ({account_uuid}, 'personal', {personal_name_for_tx}, {personal_slug_for_tx}, {user_uuid})"
+            )
+            .insert()
+            .await?;
+
+            db::query!(
+                tx,
+                "INSERT INTO account_memberships (id, account_id, user_id, role)
+                 VALUES ({membership_uuid}, {account_uuid}, {user_uuid}, 'owner')
+                 ON CONFLICT (account_id, user_id) DO NOTHING"
+            )
+            .insert()
+            .await?;
+
+            rbac.seed_account_roles_in_tx(account_id, &catalog).await?;
+            let subject = rbac.verified_subject(user_id, account_id).await?;
+            rbac.sync_user_role_in_tx(&subject, &AccountRole::Owner)
+                .await?;
+            Ok(())
+        })
+        .await;
+
+        match created {
+            Ok(()) => {
+                self.emit_audit(
+                    AUDIT_ACCOUNT_CREATED,
+                    Some(account_id),
+                    Some(user_id),
+                    "account",
+                    Some(account_id.to_string()),
+                    json!({
+                        "kind": AccountKind::Personal.as_str(),
+                        "user_id": user_id.to_string(),
+                    }),
+                )
+                .await;
+                self.summary_for(account_id, user_id).await.map(Some)
+            }
+            Err(error) if is_personal_account_conflict(&error) => {
+                let Some(existing_id) = db::query!(
+                    "SELECT id FROM accounts
+                     WHERE owner_user_id = {user_uuid} AND kind = 'personal'
+                     LIMIT 1"
+                )
+                .scalar::<Uuid>()
+                .await?
+                else {
+                    return Err(TenancyServiceError::Database(
+                        "personal account conflict could not be resolved".to_owned(),
+                    ));
+                };
+                let account_id = AccountId::from_uuid(existing_id);
+                self.summary_for(account_id, user_id).await.map(Some)
+            }
+            Err(error) => Err(TenancyServiceError::from(error)),
+        }
     }
 
     /// Create an organization account owned by `owner_user_id`.

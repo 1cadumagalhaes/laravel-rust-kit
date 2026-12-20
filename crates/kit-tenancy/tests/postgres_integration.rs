@@ -65,13 +65,40 @@ trait BoxFuture: Future + Sized {
 
 impl<F: Future> BoxFuture for F {}
 
-const APP_DB_URL: &str = "postgres://app_user:app_pass@127.0.0.1:55441/kit_tenancy_test";
-const ADMIN_DB_URL: &str = "postgres://migrator_admin:migrator_pass@127.0.0.1:55441/kit_tenancy_test";
-const SUPER_DB_URL: &str = "postgres://postgres:postgres@127.0.0.1:55441/kit_tenancy_test";
+fn pg_port() -> String {
+    std::env::var("KIT_PG_PORT")
+        .ok()
+        .map(|port| port.trim().to_owned())
+        .filter(|port| !port.is_empty())
+        .unwrap_or_else(|| "55441".to_owned())
+}
+
+fn app_db_url() -> String {
+    format!(
+        "postgres://app_user:app_pass@127.0.0.1:{}/kit_tenancy_test",
+        pg_port()
+    )
+}
+
+fn admin_db_url() -> String {
+    format!(
+        "postgres://migrator_admin:migrator_pass@127.0.0.1:{}/kit_tenancy_test",
+        pg_port()
+    )
+}
+
+fn super_db_url() -> String {
+    format!(
+        "postgres://postgres:postgres@127.0.0.1:{}/kit_tenancy_test",
+        pg_port()
+    )
+}
 
 async fn reset_database() -> laravel::Result<Vec<&'static str>> {
-    bootstrap_postgres_roles(SUPER_DB_URL, &PostgresRoleConfig::default(), true).boxed().await?;
-    run_migrations(ADMIN_DB_URL).boxed().await
+    bootstrap_postgres_roles(&super_db_url(), &PostgresRoleConfig::default(), true)
+        .boxed()
+        .await?;
+    run_migrations(&admin_db_url()).boxed().await
 }
 
 /// Test seam emulating the real authentication layer: production auth inserts
@@ -131,14 +158,14 @@ fn base_builder(max_connections: u32) -> laravel::foundation::ApplicationBuilder
             config.database.default = "app".into();
             config.database.add_connection(
                 "app",
-                ConnectionConfig::new(APP_DB_URL).max_connections(max_connections),
+                ConnectionConfig::new(app_db_url()).max_connections(max_connections),
             );
             config
                 .database
-                .add_connection("admin", ConnectionConfig::new(ADMIN_DB_URL));
+                .add_connection("admin", ConnectionConfig::new(admin_db_url()));
             config
                 .database
-                .add_connection("superuser", ConnectionConfig::new(SUPER_DB_URL));
+                .add_connection("superuser", ConnectionConfig::new(super_db_url()));
             config.broadcasting.default = "reverb".into();
             config
                 .broadcasting
@@ -321,7 +348,7 @@ async fn test_01_provider_registration_and_mode_aware_navigation() {
             applied,
             vec!["0001_create_tenancy_tables", "0002_create_rbac_tables"]
         );
-        let rerun = run_migrations(ADMIN_DB_URL).boxed().await?;
+        let rerun = run_migrations(&admin_db_url()).boxed().await?;
         assert!(rerun.is_empty(), "second run must be idempotent: {rerun:?}");
 
         let state = app.resolve::<KitCoreBootState>().boxed().await;

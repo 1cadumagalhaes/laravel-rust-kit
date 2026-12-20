@@ -13,6 +13,8 @@ pub mod db;
 pub mod dto;
 pub mod error;
 pub mod hooks;
+#[cfg(feature = "postgres")]
+pub mod http;
 pub mod middleware;
 pub mod migrations;
 pub mod provider;
@@ -50,3 +52,6 @@ pub use rbac::{
     KitPermission, KitRbacAuthorizer, KitRole, RbacService, USER_MODEL_TYPE, VerifiedSubject,
 };
 pub use service::{CreatedInvitation, SignupOutcome, TenancyService};
+
+#[cfg(feature = "postgres")]
+laravel::db::migrations!(pub fn migrations = "database/migrations");
