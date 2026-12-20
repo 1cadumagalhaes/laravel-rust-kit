@@ -55,7 +55,7 @@
     <nav aria-label={t('app.settingsNavigation')} class="md:hidden">
       <ul class="flex flex-wrap gap-2">
         {#each links as link (link.href)}
-          {@const active = isActive(link.href)}
+          {const active = $derived(isActive(link.href))}
           <li>
             <Link
               href={link.href}

@@ -403,8 +403,8 @@
             {/if}
             <ul class="grid gap-0.5">
               {#each section.items as item (item.id)}
-                {@const active = isActive(item.href)}
-                {@const Icon = item.icon}
+                {const active = $derived(isActive(item.href))}
+                {const Icon = $derived(item.icon)}
                 <li>
                   <Link
                     href={item.href}
@@ -451,8 +451,8 @@
         </p>
         <ul class="grid gap-0.5">
           {#each adminNavItems as item (item.id)}
-            {@const active = isActive(item.href)}
-            {@const Icon = item.icon}
+            {const active = $derived(isActive(item.href))}
+            {const Icon = $derived(item.icon)}
             <li>
               <Link
                 href={item.href}

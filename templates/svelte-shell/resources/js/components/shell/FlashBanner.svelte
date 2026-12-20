@@ -78,8 +78,8 @@
 </script>
 
 {#if visible}
-  {@const appearance = visible.appearance}
-  {@const Icon = appearance.icon}
+  {const appearance = $derived(visible.appearance)}
+  {const Icon = $derived(appearance.icon)}
   <div
     role={visible.level === 'error' ? 'alert' : 'status'}
     aria-live={visible.level === 'error' ? 'assertive' : 'polite'}

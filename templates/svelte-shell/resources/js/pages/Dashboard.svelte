@@ -234,7 +234,7 @@
           {t('dashboard.announcements')}
         </h2>
         {#each announcementViews as announcement (announcement.id)}
-          {@const Icon = announcement.appearance.icon}
+          {const Icon = $derived(announcement.appearance.icon)}
           <Alert variant={announcement.appearance.variant}>
             <Icon
               class={cn('mt-0.5 size-5 shrink-0', announcement.appearance.iconClass)}
@@ -282,7 +282,7 @@
         </h2>
         <ul class="grid gap-3 sm:grid-cols-2">
           {#each destinations as card (card.href)}
-            {@const CardIcon = card.icon}
+            {const CardIcon = $derived(card.icon)}
             <li>
               <Link
                 href={card.href}
