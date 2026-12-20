@@ -1,6 +1,6 @@
 # SaaS Starter — Implementation roadmap
 
-Date: 2026-12-20 | Status: Phase 3 (v1.0 Wave 1) completed on main
+Date: 2026-12-20 | Status: v1.0 completed on main (Phases 0–4 complete)
 
 See PRODUCT.md and ARCHITECTURE.md. These are dependency-ordered continuous delivery waves (`v0.1` → `v0.2` → `v1.0`) toward a full reusable starter kit, not release dates. Stabilize serial core contracts first so independent modules, billing adapters and frontends can be built in parallel without rework, rather than stopping at a minimal `v0.1`. Sequencing may change based on upstream support and implementation evidence.
 
@@ -54,13 +54,13 @@ Exit: completed and merged to `main` (`docs/phase-3/01-react-adapter.md` through
 
 ## Phase 4 — Stabilize generation and upgrades (v1.0 wave)
 
-- [ ] Add CLI support for generation and installation after generation with conflict detection and non-destructive changes.
-- [ ] Document customization boundaries, dependency upgrades, breaking changes and migration procedures.
-- [ ] Test upgrade paths from generated projects containing customized UI and business logic.
-- [ ] Complete production readiness checks: security and isolation, webhook replay, retry behavior, storage privacy, audit access, deployment health and test quality.
-- [ ] Publish usage examples and clear documentation of supported versus deferred capabilities.
+- [x] Add CLI support for generation and installation after generation with conflict detection and non-destructive changes.
+- [x] Document customization boundaries, dependency upgrades, breaking changes and migration procedures.
+- [x] Test upgrade paths from generated projects containing customized UI and business logic.
+- [x] Complete production readiness checks: security and isolation, webhook replay, retry behavior, storage privacy, audit access, deployment health and test quality.
+- [x] Publish usage examples and clear documentation of supported versus deferred capabilities.
 
-Exit: starter has documented, reproducible creation, installation, testing and deployment workflows, with no mandatory vendor hosting.
+Exit: completed and merged to `main` (`docs/phase-4/01-upgrade-cli.md` through `docs/phase-4/04-v1-release-report.md` — 838/838 workspace + 12-cell 3-frontend matrix + 11 upgrade_flow + PG 17 adversarial readiness tests across 19 crates/76 targets, 0 clippy warnings, 0 unused/forbidden deps, 19/19 workspace members forbid `unsafe_code`, 0 `unsafe` blocks, 106/106 doc links, 11/11 modules, 6/6 CLI subcommands, 0 unknown env vars, P4-F1/F2/F3 resolved).
 
 ## Decisions still open
 
