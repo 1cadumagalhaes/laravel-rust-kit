@@ -2714,3 +2714,12 @@ fn export_types_matches_all_three_frontend_templates_byte_for_byte() {
         }
     }
 }
+
+#[test]
+fn lean_registered_rs_matches_template_byte_for_byte() {
+    let rendered = render_modules_registered(&[], &[], "log").expect("render lean");
+    assert_eq!(
+        rendered,
+        include_str!("../../../templates/vue-shell/src/modules/registered.rs")
+    );
+}

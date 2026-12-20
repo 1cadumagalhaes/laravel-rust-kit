@@ -254,7 +254,7 @@ pub async fn dashboard_metrics_json(
             _ => (0, "USD".to_owned(), Vec::new(), Vec::new()),
         };
 
-    let feature_flag_stats = if caps.flags {
+    let feature_flag_stats = if caps.flags && actor.is_authenticated() {
         fetch_flag_stats().await
     } else {
         json!({
@@ -336,7 +336,7 @@ pub async fn analytics_props_json(
         0
     };
 
-    let flag_stats_raw = if caps.flags {
+    let flag_stats_raw = if caps.flags && actor.is_authenticated() {
         fetch_flag_stats_raw().await
     } else {
         FlagStatsRow {
@@ -413,7 +413,7 @@ pub async fn analytics_props_json(
         _ => Vec::new(),
     };
 
-    let experiments = if caps.flags {
+    let experiments = if caps.flags && actor.is_authenticated() {
         fetch_experiments_summary().await
     } else {
         Vec::new()
@@ -600,7 +600,8 @@ async fn fetch_mrr_and_currency(account_id: AccountId, provider_filter: &str) ->
                 SELECT btrim(currency) \
                 FROM billing_payments \
                 WHERE account_id = {account_uuid} \
-                  AND status = 'succeeded' \
+                  AND kind <> 'refund' \
+                  AND status IN ('succeeded', 'partially_refunded', 'refunded') \
                   AND ({provider_owned} = '' OR provider = {provider_owned}) \
                 ORDER BY COALESCE(paid_at, created_at) DESC, id DESC \
                 LIMIT 1 \
@@ -651,11 +652,12 @@ async fn fetch_revenue_series(account_id: AccountId, offset_days: i32) -> Vec<Va
              ), \
              agg AS ( \
                 SELECT (COALESCE(paid_at, created_at) AT TIME ZONE 'UTC')::date AS bucket_day, \
-                       COALESCE(SUM(amount_minor), 0)::bigint AS revenue_minor, \
+                       COALESCE(SUM(amount_minor - refunded_minor), 0)::bigint AS revenue_minor, \
                        COUNT(*)::bigint AS events \
                 FROM billing_payments \
                 WHERE account_id = {account_uuid} \
-                  AND status = 'succeeded' \
+                  AND kind <> 'refund' \
+                  AND status IN ('succeeded', 'partially_refunded', 'refunded') \
                   AND COALESCE(paid_at, created_at) >= \
                       (date_trunc('day', now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC') - make_interval(days => {offset_days}) \
                 GROUP BY 1 \
@@ -710,6 +712,7 @@ async fn fetch_provider_breakdown(
                     COUNT(*) FILTER (WHERE status IN ('partially_refunded', 'refunded'))::bigint AS refunded_count \
              FROM billing_payments \
              WHERE account_id = {account_uuid} \
+               AND kind <> 'refund' \
                AND COALESCE(paid_at, created_at) >= now() - make_interval(days => {days}) \
                AND ({provider_owned} = '' OR provider = {provider_owned}) \
              GROUP BY provider \
@@ -782,6 +785,7 @@ async fn fetch_analytics_timeseries(
                            END), 0)::bigint AS revenue_minor \
                     FROM billing_payments \
                     WHERE account_id = {account_uuid} \
+                      AND kind <> 'refund' \
                       AND ({provider_owned} = '' OR provider = {provider_owned}) \
                       AND COALESCE(paid_at, created_at) >= \
                           (date_trunc('week', (now() AT TIME ZONE 'UTC') - make_interval(days => {offset_days})) AT TIME ZONE 'UTC') \
@@ -817,6 +821,7 @@ async fn fetch_analytics_timeseries(
                            END), 0)::bigint AS revenue_minor \
                     FROM billing_payments \
                     WHERE account_id = {account_uuid} \
+                      AND kind <> 'refund' \
                       AND ({provider_owned} = '' OR provider = {provider_owned}) \
                       AND COALESCE(paid_at, created_at) >= \
                           (date_trunc('day', now() AT TIME ZONE 'UTC') AT TIME ZONE 'UTC') - make_interval(days => {offset_days}) \
