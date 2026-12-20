@@ -55,7 +55,18 @@ impl inertia::Middleware for HandleInertiaRequests {
             available_locales.push("pt-BR".to_owned());
         }
 
-        ShellProps {
+        let can_simulate_notifications = !laravel::config()
+            .app
+            .env
+            .as_str()
+            .eq_ignore_ascii_case("production")
+            && installed_modules.iter().any(|id| id == "notifications");
+        let unread_notifications_count =
+            crate::modules::registered::unread_notifications_count(&actor).await;
+        let (active_flags, active_experiments) =
+            crate::modules::registered::evaluated_flags_and_experiments(&actor).await;
+
+        let mut props = ShellProps {
             app_name: laravel::config().app.name.clone(),
             account_mode: kit::ACCOUNT_MODE,
             auth: actor.to_auth_user_dto(),
@@ -73,7 +84,12 @@ impl inertia::Middleware for HandleInertiaRequests {
             installed_modules,
         }
         .into_props()
-        .map_err(|error| laravel::Error::new(StatusCode::INTERNAL_SERVER_ERROR, error))
+        .map_err(|error| laravel::Error::new(StatusCode::INTERNAL_SERVER_ERROR, error))?;
+        props.insert("unreadNotificationsCount", unread_notifications_count);
+        props.insert("activeFlags", active_flags);
+        props.insert("activeExperiments", active_experiments);
+        props.insert("canSimulateNotifications", can_simulate_notifications);
+        Ok(props)
     }
 
     fn error_page(&self) -> Option<&str> {

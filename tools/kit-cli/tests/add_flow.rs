@@ -73,6 +73,75 @@ pub fn register_public_routes(
 ) {
 }
 
+pub async fn unread_notifications_count(
+    _actor: &kit_core::ActorContext,
+) -> i64 {
+    0
+}
+
+pub async fn evaluated_flags_and_experiments(
+    _actor: &kit_core::ActorContext,
+) -> (
+    std::collections::BTreeMap<String, bool>,
+    std::collections::BTreeMap<String, String>,
+) {
+    (
+        std::collections::BTreeMap::new(),
+        std::collections::BTreeMap::new(),
+    )
+}
+
+pub async fn dashboard_metrics_json(
+    actor: &kit_core::ActorContext,
+    range: &str,
+) -> serde_json::Value {
+    crate::modules::metrics::dashboard_metrics_json(
+        actor,
+        range,
+        crate::modules::metrics::InstalledMetricsCapabilities {
+            tenancy: false,
+            billing: false,
+            storage: false,
+            notifications: false,
+            api: false,
+            flags: false,
+        },
+        unread_notifications_count(actor).await,
+    )
+    .await
+}
+
+pub async fn analytics_props_json(
+    actor: &kit_core::ActorContext,
+    range: &str,
+    provider: &str,
+    granularity: &str,
+) -> serde_json::Value {
+    crate::modules::metrics::analytics_props_json(
+        actor,
+        range,
+        provider,
+        granularity,
+        crate::modules::metrics::InstalledMetricsCapabilities {
+            tenancy: false,
+            billing: false,
+            storage: false,
+            notifications: false,
+            api: false,
+            flags: false,
+        },
+    )
+    .await
+}
+
+pub async fn record_demo_experiment_outcome(
+    _actor: &kit_core::ActorContext,
+    _experiment_key: &str,
+    _outcome_key: &str,
+) -> bool {
+    false
+}
+
 pub fn export_module_types(
     out_dir: &std::path::Path,
 ) -> Result<Vec<String>, kit_core::ExportError> {
@@ -202,6 +271,75 @@ pub fn register_web_routes(
 pub fn register_public_routes(
     _route: &mut laravel::routing::Router,
 ) {
+}
+
+pub async fn unread_notifications_count(
+    _actor: &kit_core::ActorContext,
+) -> i64 {
+    0
+}
+
+pub async fn evaluated_flags_and_experiments(
+    _actor: &kit_core::ActorContext,
+) -> (
+    std::collections::BTreeMap<String, bool>,
+    std::collections::BTreeMap<String, String>,
+) {
+    (
+        std::collections::BTreeMap::new(),
+        std::collections::BTreeMap::new(),
+    )
+}
+
+pub async fn dashboard_metrics_json(
+    actor: &kit_core::ActorContext,
+    range: &str,
+) -> serde_json::Value {
+    crate::modules::metrics::dashboard_metrics_json(
+        actor,
+        range,
+        crate::modules::metrics::InstalledMetricsCapabilities {
+            tenancy: true,
+            billing: false,
+            storage: false,
+            notifications: false,
+            api: false,
+            flags: false,
+        },
+        unread_notifications_count(actor).await,
+    )
+    .await
+}
+
+pub async fn analytics_props_json(
+    actor: &kit_core::ActorContext,
+    range: &str,
+    provider: &str,
+    granularity: &str,
+) -> serde_json::Value {
+    crate::modules::metrics::analytics_props_json(
+        actor,
+        range,
+        provider,
+        granularity,
+        crate::modules::metrics::InstalledMetricsCapabilities {
+            tenancy: true,
+            billing: false,
+            storage: false,
+            notifications: false,
+            api: false,
+            flags: false,
+        },
+    )
+    .await
+}
+
+pub async fn record_demo_experiment_outcome(
+    _actor: &kit_core::ActorContext,
+    _experiment_key: &str,
+    _outcome_key: &str,
+) -> bool {
+    false
 }
 
 pub fn export_module_types(
@@ -540,6 +678,75 @@ pub fn register_public_routes(
     route: &mut laravel::routing::Router,
 ) {
     kit_billing::http::register_webhook_routes(route);
+}
+
+pub async fn unread_notifications_count(
+    _actor: &kit_core::ActorContext,
+) -> i64 {
+    0
+}
+
+pub async fn evaluated_flags_and_experiments(
+    _actor: &kit_core::ActorContext,
+) -> (
+    std::collections::BTreeMap<String, bool>,
+    std::collections::BTreeMap<String, String>,
+) {
+    (
+        std::collections::BTreeMap::new(),
+        std::collections::BTreeMap::new(),
+    )
+}
+
+pub async fn dashboard_metrics_json(
+    actor: &kit_core::ActorContext,
+    range: &str,
+) -> serde_json::Value {
+    crate::modules::metrics::dashboard_metrics_json(
+        actor,
+        range,
+        crate::modules::metrics::InstalledMetricsCapabilities {
+            tenancy: true,
+            billing: true,
+            storage: false,
+            notifications: false,
+            api: false,
+            flags: false,
+        },
+        unread_notifications_count(actor).await,
+    )
+    .await
+}
+
+pub async fn analytics_props_json(
+    actor: &kit_core::ActorContext,
+    range: &str,
+    provider: &str,
+    granularity: &str,
+) -> serde_json::Value {
+    crate::modules::metrics::analytics_props_json(
+        actor,
+        range,
+        provider,
+        granularity,
+        crate::modules::metrics::InstalledMetricsCapabilities {
+            tenancy: true,
+            billing: true,
+            storage: false,
+            notifications: false,
+            api: false,
+            flags: false,
+        },
+    )
+    .await
+}
+
+pub async fn record_demo_experiment_outcome(
+    _actor: &kit_core::ActorContext,
+    _experiment_key: &str,
+    _outcome_key: &str,
+) -> bool {
+    false
 }
 
 pub fn export_module_types(

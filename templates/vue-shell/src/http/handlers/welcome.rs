@@ -33,12 +33,26 @@ pub async fn dashboard(request: Request) -> Page {
     let can_access_organization_settings = kit::ACCOUNT_MODE != AccountMode::PersonalOnly
         && has_tenancy
         && actor.has_permission("account.read");
+    let range = match query_param(request.uri().query(), "range") {
+        Some("7d") => "7d",
+        Some("90d") => "90d",
+        _ => "30d",
+    };
+    let metrics = crate::modules::registered::dashboard_metrics_json(&actor, range).await;
 
     inertia::render(
         "Dashboard",
         props! {
             canAccessBilling => can_access_billing,
             canAccessOrganizationSettings => can_access_organization_settings,
+            metrics => metrics,
         },
     )
+}
+
+fn query_param<'a>(query: Option<&'a str>, name: &str) -> Option<&'a str> {
+    query?.split('&').find_map(|pair| {
+        let (key, value) = pair.split_once('=')?;
+        if key == name { Some(value) } else { None }
+    })
 }
