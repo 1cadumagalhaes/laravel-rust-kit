@@ -151,9 +151,8 @@ function modeButtonClass(active: boolean): string {
     "
     :aria-label="t('chat.pageTitle')"
   >
-    <aside
+    <div
       class="hidden lg:flex lg:w-72 lg:shrink-0 lg:flex-col lg:border-e lg:border-border lg:bg-surface-subtle/50"
-      :aria-label="t('chat.sidebar.title')"
     >
       <ChatConversationList
         :conversations="chat.sortedConversations.value"
@@ -166,7 +165,7 @@ function modeButtonClass(active: boolean): string {
         @toggle-pin="handleTogglePin"
         @delete="handleDelete"
       />
-    </aside>
+    </div>
 
     <DialogRoot v-model:open="drawerOpen">
       <DialogPortal>
@@ -295,16 +294,14 @@ function modeButtonClass(active: boolean): string {
         />
       </div>
 
-      <div class="border-t border-border bg-card p-3 sm:p-4">
-        <ChatComposer
-          ref="composerRef"
-          v-model="draft"
-          :mode="chat.activeMode.value"
-          :is-streaming="chat.isStreaming.value"
-          @send="handleSend"
-          @stop="chat.stopStreaming"
-        />
-      </div>
+      <ChatComposer
+        ref="composerRef"
+        v-model="draft"
+        :mode="chat.activeMode.value"
+        :is-streaming="chat.isStreaming.value"
+        @send="handleSend"
+        @stop="chat.stopStreaming"
+      />
     </div>
   </section>
 </template>

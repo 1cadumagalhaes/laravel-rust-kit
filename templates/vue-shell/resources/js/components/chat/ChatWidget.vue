@@ -117,7 +117,7 @@ function handleCloseAutoFocus(event: Event): void {
 
 function modeButtonClass(active: boolean): string {
   return cn(
-    'inline-flex min-h-9 flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-md px-2.5 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50',
+    'inline-flex min-h-10 flex-1 items-center justify-center gap-1.5 whitespace-nowrap rounded-md px-2.5 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:pointer-events-none disabled:opacity-50',
     active
       ? 'bg-background text-foreground shadow-2xs'
       : 'text-muted-foreground hover:text-foreground',
@@ -133,7 +133,7 @@ function modeButtonClass(active: boolean): string {
       :class="
         cn(
           'fixed end-4 z-40 inline-flex min-h-12 min-w-12 items-center justify-center rounded-full bg-primary text-primary-foreground shadow-lg transition-[transform,bottom,background-color] duration-200 hover:bg-primary/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background sm:end-6',
-          activeToast ? 'bottom-40 sm:bottom-44' : 'bottom-4 sm:bottom-6',
+          activeToast ? 'bottom-52 sm:bottom-52' : 'bottom-4 sm:bottom-6',
         )
       "
       :aria-label="t('chat.widget.open')"
@@ -282,17 +282,15 @@ function modeButtonClass(active: boolean): string {
             />
           </div>
 
-          <div class="border-t border-border bg-card p-2.5">
-            <ChatComposer
-              ref="composerRef"
-              v-model="draft"
-              :mode="chat.activeMode.value"
-              :is-streaming="chat.isStreaming.value"
-              compact
-              @send="handleSend"
-              @stop="chat.stopStreaming"
-            />
-          </div>
+          <ChatComposer
+            ref="composerRef"
+            v-model="draft"
+            :mode="chat.activeMode.value"
+            :is-streaming="chat.isStreaming.value"
+            compact
+            @send="handleSend"
+            @stop="chat.stopStreaming"
+          />
         </DialogContent>
       </DialogPortal>
     </DialogRoot>

@@ -197,7 +197,7 @@ export function useChat(options: UseChatOptions = {}) {
   const messages = ref<ChatMessageDto[]>([...(options.initialMessages ?? [])]);
   const suggestions = ref<ChatSuggestionDto[]>([...(options.initialSuggestions ?? [])]);
   const activeMode = ref<ChatMode>(
-    options.defaultMode ?? options.initialActiveConversation?.mode ?? 'assistant',
+    options.initialActiveConversation?.mode ?? options.defaultMode ?? 'assistant',
   );
   const responderName = ref<string>(options.responderName ?? '');
 
@@ -216,6 +216,7 @@ export function useChat(options: UseChatOptions = {}) {
   let selectAbortController: AbortController | null = null;
   let selectSequence = 0;
   let streamSequence = 0;
+  let isCreatingConversation = false;
 
   const sortedConversations = computed<ChatConversationDto[]>(() =>
     [...conversations.value].sort((left, right) => {
@@ -313,10 +314,12 @@ export function useChat(options: UseChatOptions = {}) {
   }
 
   function abortSelection(): void {
+    selectSequence += 1;
     if (selectAbortController !== null) {
       selectAbortController.abort();
       selectAbortController = null;
     }
+    isLoadingMessages.value = false;
   }
 
   function resetStreamingState(conversationId?: string): void {
@@ -367,6 +370,8 @@ export function useChat(options: UseChatOptions = {}) {
     mode: ChatMode = activeMode.value,
     title?: string,
   ): Promise<ChatConversationDto | null> {
+    abortSelection();
+    const thisSelSeq = selectSequence;
     error.value = null;
     const body: CreateConversationPayload = title !== undefined && title.trim() !== ''
       ? { mode, title: title.trim() }
@@ -381,20 +386,29 @@ export function useChat(options: UseChatOptions = {}) {
       });
 
       if (!response.ok) {
-        error.value = await readResponseError(response, t('chat.errors.createConversation'));
+        if (thisSelSeq === selectSequence) {
+          const errorMessage = await readResponseError(response, t('chat.errors.createConversation'));
+          if (thisSelSeq === selectSequence) {
+            error.value = errorMessage;
+          }
+        }
         return null;
       }
 
       const payload = (await response.json()) as ChatConversationResponse;
       const created = payload.conversation;
       upsertConversation(created);
-      activeConversation.value = created;
-      activeMode.value = created.mode;
-      messages.value = [];
-      lastFailedPrompt.value = null;
+      if (thisSelSeq === selectSequence) {
+        activeConversation.value = created;
+        activeMode.value = created.mode;
+        messages.value = [];
+        lastFailedPrompt.value = null;
+      }
       return created;
     } catch {
-      error.value = t('chat.errors.createConversation');
+      if (thisSelSeq === selectSequence) {
+        error.value = t('chat.errors.createConversation');
+      }
       return null;
     }
   }
@@ -519,7 +533,9 @@ export function useChat(options: UseChatOptions = {}) {
     upsertConversation({ ...current, mode });
 
     await patchConversation(current.id, { mode }, () => {
-      activeMode.value = previousMode;
+      if (activeConversation.value?.id === current.id) {
+        activeMode.value = previousMode;
+      }
       upsertConversation(previousConversation);
     });
   }
@@ -572,12 +588,14 @@ export function useChat(options: UseChatOptions = {}) {
   }
 
   async function deleteConversation(id: string): Promise<boolean> {
-    busyConversationId.value = id;
     error.value = null;
 
-    if (isStreaming.value && activeConversation.value?.id === id) {
+    if (activeConversation.value?.id === id) {
+      abortSelection();
       resetStreamingState(id);
     }
+
+    busyConversationId.value = id;
 
     try {
       const response = await fetch(`/chat/conversations/${encodeURIComponent(id)}`, {
@@ -624,7 +642,7 @@ export function useChat(options: UseChatOptions = {}) {
 
   async function sendMessage(rawContent: string, modeOverride?: ChatMode): Promise<void> {
     const trimmed = rawContent.trim();
-    if (trimmed === '' || isStreaming.value) {
+    if (trimmed === '' || isStreaming.value || isCreatingConversation) {
       return;
     }
 
@@ -634,11 +652,28 @@ export function useChat(options: UseChatOptions = {}) {
 
     let conversation = activeConversation.value;
     if (conversation === null) {
-      conversation = await createConversation(effectiveMode);
-      if (conversation === null) {
-        lastFailedPrompt.value = trimmed;
+      isCreatingConversation = true;
+      isStreaming.value = true;
+      abortSelection();
+      const expectedSelSeq = selectSequence + 1;
+      let created: ChatConversationDto | null = null;
+      try {
+        created = await createConversation(effectiveMode);
+      } finally {
+        isCreatingConversation = false;
+      }
+      if (created === null) {
+        isStreaming.value = false;
+        if (selectSequence === expectedSelSeq) {
+          lastFailedPrompt.value = trimmed;
+        }
         return;
       }
+      if (activeConversation.value?.id !== created.id) {
+        isStreaming.value = false;
+        return;
+      }
+      conversation = created;
     }
 
     const conversationId = conversation.id;
@@ -652,6 +687,11 @@ export function useChat(options: UseChatOptions = {}) {
       createdAt: new Date().toISOString(),
     };
 
+    abortStream();
+    const thisStreamSeq = (streamSequence += 1);
+    const controller = new AbortController();
+    streamAbortController = controller;
+
     messages.value = [...messages.value, optimisticUser];
     isStreaming.value = true;
     busyConversationId.value = conversationId;
@@ -661,11 +701,8 @@ export function useChat(options: UseChatOptions = {}) {
         ? t('chat.thread.streamingSupport')
         : t('chat.thread.streamingDefault');
 
-    const thisStreamSeq = (streamSequence += 1);
-    const controller = new AbortController();
-    streamAbortController = controller;
-
     let userMessageConfirmed = false;
+    let sawDoneEvent = false;
     let sawErrorEvent = false;
 
     const handleSseEvent = (sse: SseEvent): void => {
@@ -701,6 +738,7 @@ export function useChat(options: UseChatOptions = {}) {
         const payload = parseJsonSafe<ChatSendDonePayload>(sse.data);
         if (payload !== null) {
           userMessageConfirmed = true;
+          sawDoneEvent = true;
           applyDonePayload(payload, tempUserId);
         }
         return;
@@ -738,11 +776,18 @@ export function useChat(options: UseChatOptions = {}) {
       );
 
       if (!response.ok) {
+        if (thisStreamSeq !== streamSequence) {
+          return;
+        }
+        const errorMessage = await readResponseError(response, t('chat.errors.sendMessage'));
+        if (thisStreamSeq !== streamSequence) {
+          return;
+        }
         if (!userMessageConfirmed) {
           removeMessageById(tempUserId);
         }
         lastFailedPrompt.value = trimmed;
-        error.value = await readResponseError(response, t('chat.errors.sendMessage'));
+        error.value = errorMessage;
         return;
       }
 
@@ -797,13 +842,36 @@ export function useChat(options: UseChatOptions = {}) {
             if (sse !== null) {
               handleSseEvent(sse);
             }
-            if (sawErrorEvent) {
+            if (sawErrorEvent || thisStreamSeq !== streamSequence) {
               break;
             }
           }
         }
+
+        if (!sawDoneEvent && !sawErrorEvent && thisStreamSeq === streamSequence) {
+          const partial = streamingContent.value;
+          if (partial.trim() !== '') {
+            upsertMessage({
+              id: createTempId('temp-partial'),
+              conversationId,
+              role: 'assistant',
+              content: partial,
+              metadata: { mode: effectiveMode },
+              createdAt: new Date().toISOString(),
+            });
+          } else if (!userMessageConfirmed) {
+            removeMessageById(tempUserId);
+            lastFailedPrompt.value = trimmed;
+          } else {
+            lastFailedPrompt.value = trimmed;
+          }
+          error.value = t('chat.errors.sendMessage');
+        }
       } else {
         const payload = (await response.json()) as ChatSendDonePayload;
+        if (thisStreamSeq !== streamSequence) {
+          return;
+        }
         userMessageConfirmed = true;
         applyDonePayload(payload, tempUserId);
       }
@@ -845,7 +913,7 @@ export function useChat(options: UseChatOptions = {}) {
 
   async function retryLastMessage(): Promise<void> {
     const prompt = lastFailedPrompt.value;
-    if (prompt === null || prompt.trim() === '' || isStreaming.value) {
+    if (prompt === null || prompt.trim() === '' || isStreaming.value || isCreatingConversation) {
       return;
     }
     error.value = null;
@@ -867,6 +935,7 @@ export function useChat(options: UseChatOptions = {}) {
       return;
     }
 
+    const targetConversationId = activeConversation.value?.id ?? null;
     const previousRating: ChatFeedbackRating = current.metadata.feedback ?? null;
     const nextRating: ChatFeedbackRating =
       rating === null ? null : previousRating === rating ? null : rating;
@@ -892,6 +961,36 @@ export function useChat(options: UseChatOptions = {}) {
       });
 
       if (!response.ok) {
+        if (activeConversation.value?.id === targetConversationId) {
+          const rollback = [...messages.value];
+          const rollbackIndex = rollback.findIndex((item) => item.id === messageId);
+          if (rollbackIndex !== -1) {
+            const rollbackTarget = rollback[rollbackIndex];
+            if (rollbackTarget) {
+              rollback[rollbackIndex] = {
+                ...rollbackTarget,
+                metadata: { ...rollbackTarget.metadata, feedback: previousRating },
+              };
+              messages.value = rollback;
+            }
+          }
+        }
+        const errorMessage = await readResponseError(response, t('chat.errors.feedback'));
+        if (activeConversation.value?.id === targetConversationId) {
+          error.value = errorMessage;
+        }
+        return;
+      }
+
+      const payload = (await response.json()) as ChatFeedbackResponse;
+      if (
+        activeConversation.value?.id === payload.message.conversationId &&
+        messages.value.some((item) => item.id === payload.message.id)
+      ) {
+        upsertMessage(payload.message);
+      }
+    } catch {
+      if (activeConversation.value?.id === targetConversationId) {
         const rollback = [...messages.value];
         const rollbackIndex = rollback.findIndex((item) => item.id === messageId);
         if (rollbackIndex !== -1) {
@@ -904,26 +1003,8 @@ export function useChat(options: UseChatOptions = {}) {
             messages.value = rollback;
           }
         }
-        error.value = await readResponseError(response, t('chat.errors.feedback'));
-        return;
+        error.value = t('chat.errors.feedback');
       }
-
-      const payload = (await response.json()) as ChatFeedbackResponse;
-      upsertMessage(payload.message);
-    } catch {
-      const rollback = [...messages.value];
-      const rollbackIndex = rollback.findIndex((item) => item.id === messageId);
-      if (rollbackIndex !== -1) {
-        const rollbackTarget = rollback[rollbackIndex];
-        if (rollbackTarget) {
-          rollback[rollbackIndex] = {
-            ...rollbackTarget,
-            metadata: { ...rollbackTarget.metadata, feedback: previousRating },
-          };
-          messages.value = rollback;
-        }
-      }
-      error.value = t('chat.errors.feedback');
     } finally {
       if (feedbackPendingId.value === messageId) {
         feedbackPendingId.value = null;
