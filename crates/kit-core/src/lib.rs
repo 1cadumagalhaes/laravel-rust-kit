@@ -19,6 +19,8 @@
 //! - [`inertia`] — shared Inertia shell DTOs;
 //! - [`exports`] — deterministic TypeScript type export.
 
+#![forbid(unsafe_code)]
+
 pub mod billing;
 pub mod controls;
 pub mod exports;

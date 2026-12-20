@@ -6995,3 +6995,259 @@ async fn scenario_20_pix_automatic_approved_reconciles_subscription_and_grants_e
     })
     .await;
 }
+
+struct FailOnceProbeProvider {
+    inner: PixAutomaticProbeProvider,
+    fail_next: std::sync::atomic::AtomicBool,
+}
+
+#[async_trait]
+impl BillingProvider for FailOnceProbeProvider {
+    fn id(&self) -> BillingProviderId {
+        self.inner.id()
+    }
+
+    fn environment(&self) -> BillingEnvironment {
+        self.inner.environment()
+    }
+
+    fn capabilities(&self) -> ProviderCapabilities {
+        self.inner.capabilities()
+    }
+
+    async fn create_checkout(
+        &self,
+        req: CreateCheckoutRequest,
+    ) -> Result<CheckoutSession, BillingError> {
+        self.inner.create_checkout(req).await
+    }
+
+    async fn cancel_subscription(
+        &self,
+        req: CancelSubscriptionRequest,
+    ) -> Result<CanonicalSubscription, BillingError> {
+        self.inner.cancel_subscription(req).await
+    }
+
+    async fn verify_webhook(
+        &self,
+        headers: &HeaderMap,
+        raw_body: &[u8],
+    ) -> Result<BillingWebhookEvent, WebhookError> {
+        self.inner.verify_webhook(headers, raw_body).await
+    }
+
+    async fn reconcile_payment(
+        &self,
+        provider_payment_id: &str,
+    ) -> Result<CanonicalPayment, BillingError> {
+        self.inner.reconcile_payment(provider_payment_id).await
+    }
+
+    async fn reconcile_subscription(
+        &self,
+        provider_subscription_id: &str,
+    ) -> Result<CanonicalSubscription, BillingError> {
+        if self
+            .fail_next
+            .swap(false, std::sync::atomic::Ordering::SeqCst)
+        {
+            return Err(BillingError::Provider {
+                status: Some(503),
+                message: "transient 503".to_owned(),
+            });
+        }
+        let mut sub = self
+            .inner
+            .reconcile_subscription(provider_subscription_id)
+            .await?;
+        // Use a dedicated customer/price id so this test never collides with scenario_20's account.
+        sub.provider_customer_id = Some("cus_woovi_p4_f1_retry".to_owned());
+        sub.provider_price_id = Some("price_woovi_p4_f1_retry".to_owned());
+        Ok(sub)
+    }
+}
+
+#[tokio::test]
+async fn scenario_21_webhook_failed_retry_claim_and_attempts_preserved() {
+    let _guard = PG_LOCK.lock().await;
+    let app = test_app();
+    ensure_ready(&app).await;
+    let account = AccountId::new();
+    let sub_id = "sub_p4_f1_retry_claim";
+    let plan_key = "p4_f1_retry_plan";
+
+    let mut registry = BillingProviderRegistry::new();
+    registry.register(Arc::new(FailOnceProbeProvider {
+        inner: PixAutomaticProbeProvider {
+            account,
+            sub_id: sub_id.to_owned(),
+            plan_key: plan_key.to_owned(),
+            now: now_sec(),
+        },
+        fail_next: std::sync::atomic::AtomicBool::new(true),
+    }));
+    let config = (*app.resolve::<BillingConfig>().await).clone();
+    let service = BillingService::new(registry, Arc::new(test_cipher()), config);
+
+    #[derive(Debug, db::FromRow)]
+    struct WebhookAttemptRow {
+        status: String,
+        attempts: i32,
+        error: Option<String>,
+    }
+
+    app.scope(async || {
+        service
+            .upsert_plan(plan_input(plan_key, &["pro_analytics"], false))
+            .await
+            .expect("upsert plan");
+
+        let body = serde_json::to_vec(&json!({
+            "event": "PIX_AUTOMATIC_APPROVED",
+            "id": "evt_p4_f1_retry_claim",
+            "subscription": {
+                "id": sub_id,
+                "status": "ACTIVE"
+            }
+        }))
+        .expect("retry event json");
+
+        let err = service
+            .ingest_and_reconcile_webhook(
+                BillingProviderId::Woovi,
+                BillingEnvironment::Sandbox,
+                &HeaderMap::new(),
+                &body,
+            )
+            .await
+            .expect_err("first transient failure must fail");
+        assert!(err.to_string().contains("transient 503"), "{err}");
+
+        let admin = db::connection("admin").expect("admin connection");
+        let failed_id: Uuid = db::query!(
+            admin,
+            "SELECT id FROM billing_webhook_events \
+             WHERE provider = 'woovi' AND provider_event_id = 'evt_p4_f1_retry_claim'"
+        )
+        .scalar::<Uuid>()
+        .await
+        .expect("query failed id")
+        .expect("failed row exists");
+
+        let row = db::query!(
+            admin,
+            "SELECT status, attempts, error FROM billing_webhook_events WHERE id = {failed_id}"
+        )
+        .select_one_as::<WebhookAttemptRow>()
+        .await
+        .expect("query failed row")
+        .expect("failed row");
+        assert_eq!(row.status, "failed");
+        assert_eq!(row.attempts, 1);
+        assert!(row.error.is_some());
+
+        // Atomic retry claim on `failed` row must return duplicate=false and the original id.
+        let retried = service
+            .ingest_and_reconcile_webhook(
+                BillingProviderId::Woovi,
+                BillingEnvironment::Sandbox,
+                &HeaderMap::new(),
+                &body,
+            )
+            .await
+            .expect("retry after recovery must succeed");
+        assert!(!retried.duplicate);
+        assert_eq!(retried.event_id, Some(failed_id));
+
+        let row = db::query!(
+            admin,
+            "SELECT status, attempts, error FROM billing_webhook_events WHERE id = {failed_id}"
+        )
+        .select_one_as::<WebhookAttemptRow>()
+        .await
+        .expect("query processed row")
+        .expect("processed row");
+        assert_eq!(row.status, "processed");
+        assert_eq!(row.attempts, 2);
+        assert!(row.error.is_none());
+
+        // Replay and direct reconcile on `processed` row must preserve attempts.
+        let replay = service
+            .ingest_and_reconcile_webhook(
+                BillingProviderId::Woovi,
+                BillingEnvironment::Sandbox,
+                &HeaderMap::new(),
+                &body,
+            )
+            .await
+            .expect("processed replay must succeed");
+        assert!(replay.duplicate);
+        assert_eq!(replay.event_id, None);
+        service
+            .reconcile_webhook_event(failed_id)
+            .await
+            .expect("direct reconcile on processed row must no-op");
+
+        let row = db::query!(
+            admin,
+            "SELECT status, attempts, error FROM billing_webhook_events WHERE id = {failed_id}"
+        )
+        .select_one_as::<WebhookAttemptRow>()
+        .await
+        .expect("query processed row after no-op")
+        .expect("processed row");
+        assert_eq!(row.status, "processed");
+        assert_eq!(row.attempts, 2);
+        assert!(row.error.is_none());
+
+        // Direct reconcile on `ignored` row must also preserve attempts.
+        let ignored_body = serde_json::to_vec(&json!({
+            "event": "UNKNOWN_IGNORED_EVENT",
+            "id": "evt_p4_f1_ignored_noop",
+            "subscription": {
+                "id": sub_id,
+                "status": "ACTIVE"
+            }
+        }))
+        .expect("ignored event json");
+        let ignored = service
+            .ingest_and_reconcile_webhook(
+                BillingProviderId::Woovi,
+                BillingEnvironment::Sandbox,
+                &HeaderMap::new(),
+                &ignored_body,
+            )
+            .await
+            .expect("ignored event must succeed");
+        let ignored_id = ignored.event_id.expect("ignored row id");
+        let row = db::query!(
+            admin,
+            "SELECT status, attempts, error FROM billing_webhook_events WHERE id = {ignored_id}"
+        )
+        .select_one_as::<WebhookAttemptRow>()
+        .await
+        .expect("query ignored row")
+        .expect("ignored row");
+        assert_eq!(row.status, "ignored");
+        assert_eq!(row.attempts, 1);
+        assert!(row.error.is_none());
+
+        service
+            .reconcile_webhook_event(ignored_id)
+            .await
+            .expect("direct reconcile on ignored row must no-op");
+        let row = db::query!(
+            admin,
+            "SELECT status, attempts, error FROM billing_webhook_events WHERE id = {ignored_id}"
+        )
+        .select_one_as::<WebhookAttemptRow>()
+        .await
+        .expect("query ignored row after no-op")
+        .expect("ignored row");
+        assert_eq!(row.status, "ignored");
+        assert_eq!(row.attempts, 1);
+        assert!(row.error.is_none());
+    })
+    .await;
+}

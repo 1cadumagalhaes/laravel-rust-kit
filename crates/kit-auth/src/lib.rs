@@ -5,6 +5,8 @@
 //! privacy hooks on `laravel-rust =0.4.0` without wrapping Fortify. Every user
 //! and passkey identifier is a UUIDv7; `i64` auth ids are never used.
 
+#![forbid(unsafe_code)]
+
 pub mod audit;
 pub mod config;
 pub mod dto;

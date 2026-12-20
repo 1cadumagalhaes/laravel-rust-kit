@@ -7,6 +7,8 @@
 //! deduplicate manual redeliveries by canonical fields rather than the
 //! provider event id.
 
+#![forbid(unsafe_code)]
+
 mod client;
 mod config;
 mod payer;

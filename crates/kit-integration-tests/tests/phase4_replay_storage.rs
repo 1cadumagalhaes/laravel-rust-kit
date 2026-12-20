@@ -1,7 +1,8 @@
 //! Phase 4 PostgreSQL 17 readiness tests:
 //! 1. Four-provider billing webhook forgery, expiry, environment mismatch,
 //!    missing-secret fail-closed behavior, idempotent duplicate replay, and
-//!    transient-failure retry (`failed` -> `processed`) including P4-F1 verification.
+//!    transient-failure atomic HTTP retry (`failed` -> `processed`) plus
+//!    no-op `attempts` preservation on `processed` rows (P4-F1 fix).
 //! 2. Storage tenant privacy, signed URL tampering & expiry, path traversal,
 //!    active MIME & size cap enforcement, clean deletion, and privacy DSAR
 //!    (consent/export/erasure) cross-tenant isolation under `app_user` RLS.
@@ -1472,7 +1473,7 @@ async fn test_p4_rep_01_webhook_forgery_replay_retry_and_fail_closed_all_4_provi
         "expected exactly 4 non-duplicate pro.feature entitlements (1 per provider)"
     );
 
-    // ---- 4. Transient 503 failure -> failed row -> P4-F1 probe -> retry -> processed ----
+    // ---- 4. Transient 503 failure -> failed row -> atomic HTTP retry (P4-F1 fix) -> no-op replay ----
     let stripe_rt_sub = "sub_stripe_retry_1";
     let stripe_rt_evt = "evt_stripe_retry_1";
     stripe_mock.set_with_status(
@@ -1537,8 +1538,7 @@ async fn test_p4_rep_01_webhook_forgery_replay_retry_and_fail_closed_all_4_provi
     .expect("woovi rt body");
     let woovi_rt_sig = hmac_sha256_base64(WOOVI_WEBHOOK_HMAC_SECRET, &woovi_rt_body);
 
-    let mut failed_event_ids: Vec<(&str, Uuid, &str)> = Vec::new();
-    for (provider, path, headers, body, event_id, entity_id) in [
+    let retry_requests = [
         (
             "stripe",
             "/webhooks/billing/stripe",
@@ -1554,7 +1554,7 @@ async fn test_p4_rep_01_webhook_forgery_replay_retry_and_fail_closed_all_4_provi
                 ("x-webhook-secret", ABACATE_WEBHOOK_SECRET),
                 ("x-webhook-signature", ab_rt_sig.as_str()),
             ],
-            ab_rt_body,
+            ab_rt_body.clone(),
             ab_rt_evt,
             ab_rt_pay,
         ),
@@ -1566,7 +1566,7 @@ async fn test_p4_rep_01_webhook_forgery_replay_retry_and_fail_closed_all_4_provi
                 ("webhook-timestamp", ts_str.as_str()),
                 ("webhook-signature", polar_rt_sig.as_str()),
             ],
-            polar_rt_body,
+            polar_rt_body.clone(),
             polar_rt_evt,
             polar_rt_sub,
         ),
@@ -1574,34 +1574,42 @@ async fn test_p4_rep_01_webhook_forgery_replay_retry_and_fail_closed_all_4_provi
             "woovi",
             "/webhooks/billing/woovi",
             vec![("x-openpix-signature", woovi_rt_sig.as_str())],
-            woovi_rt_body,
+            woovi_rt_body.clone(),
             woovi_rt_evt,
             woovi_rt_sub,
         ),
-    ] {
-        let resp = client.post_raw(path, &headers, body).await;
+    ];
+
+    // Pass 1: upstream mock 503 -> HTTP 502, DB status='failed', attempts=1, error IS NOT NULL.
+    let mut failed_event_ids: Vec<(&str, Uuid, &str)> = Vec::new();
+    for (provider, path, headers, body, event_id, entity_id) in &retry_requests {
+        let resp = client.post_raw(path, headers, body.clone()).await;
         assert_eq!(
             resp.status(),
             StatusCode::BAD_GATEWAY,
-            "{provider} transient 503 must return 502"
+            "{provider} pass 1 transient 503 must return 502"
         );
-        let (evt_uuid, evt_status, evt_attempts, evt_err) = webhook_event_row(&app, provider, event_id).await;
-        assert_eq!(evt_status, "failed", "{provider} failed row status");
-        assert_eq!(evt_attempts, 1, "{provider} failed row attempts");
-        assert!(evt_err.is_some(), "{provider} failed row error must be non-null");
+        let (evt_uuid, evt_status, evt_attempts, evt_err) =
+            webhook_event_row(&app, provider, event_id).await;
+        assert_eq!(evt_status, "failed", "{provider} pass 1 failed row status");
+        assert_eq!(evt_attempts, 1, "{provider} pass 1 failed row attempts");
+        assert!(
+            evt_err.is_some(),
+            "{provider} pass 1 failed row error must be non-null"
+        );
         failed_event_ids.push((provider, evt_uuid, entity_id));
     }
 
-    // Zero new subscriptions, payments, or entitlements from the 503 failures.
+    // Zero new subscriptions, payments, or entitlements from Pass 1 503 failures.
     assert_eq!(
         scalar_i64(&app, "admin", "SELECT count(*) FROM billing_subscriptions").await,
         3,
-        "503 failure must create 0 new subscriptions"
+        "pass 1 503 failure must create 0 new subscriptions"
     );
     assert_eq!(
         scalar_i64(&app, "admin", "SELECT count(*) FROM billing_payments").await,
         1,
-        "503 failure must create 0 new payments"
+        "pass 1 503 failure must create 0 new payments"
     );
     assert_eq!(
         scalar_i64(
@@ -1614,10 +1622,58 @@ async fn test_p4_rep_01_webhook_forgery_replay_retry_and_fail_closed_all_4_provi
         )
         .await,
         4,
-        "503 failure must create 0 new entitlements"
+        "pass 1 503 failure must create 0 new entitlements"
     );
 
-    // Restore mocks to 200 OK.
+    // Pass 2: HTTP retry while upstream mock is STILL 503 -> HTTP 502, stays 'failed', attempts=2.
+    for (idx, (provider, path, headers, body, event_id, _entity_id)) in
+        retry_requests.iter().enumerate()
+    {
+        let resp = client.post_raw(path, headers, body.clone()).await;
+        assert_eq!(
+            resp.status(),
+            StatusCode::BAD_GATEWAY,
+            "{provider} pass 2 retry while still 503 must return 502"
+        );
+        let (evt_uuid, evt_status, evt_attempts, evt_err) =
+            webhook_event_row(&app, provider, event_id).await;
+        assert_eq!(
+            evt_uuid, failed_event_ids[idx].1,
+            "{provider} pass 2 must reuse original event row uuid"
+        );
+        assert_eq!(evt_status, "failed", "{provider} pass 2 row must stay failed");
+        assert_eq!(evt_attempts, 2, "{provider} pass 2 attempts must increment to 2");
+        assert!(
+            evt_err.is_some(),
+            "{provider} pass 2 failed row error must stay non-null"
+        );
+    }
+
+    assert_eq!(
+        scalar_i64(&app, "admin", "SELECT count(*) FROM billing_subscriptions").await,
+        3,
+        "pass 2 503 retry must create 0 new subscriptions"
+    );
+    assert_eq!(
+        scalar_i64(&app, "admin", "SELECT count(*) FROM billing_payments").await,
+        1,
+        "pass 2 503 retry must create 0 new payments"
+    );
+    assert_eq!(
+        scalar_i64(
+            &app,
+            "admin",
+            &format!(
+                "SELECT count(*) FROM account_entitlements \
+                 WHERE account_id = '{account_id}'::uuid AND revoked_at IS NULL"
+            ),
+        )
+        .await,
+        4,
+        "pass 2 503 retry must create 0 new entitlements"
+    );
+
+    // Restore all 4 mocks to 200 OK and seed AbacatePay pending payment before Pass 3.
     stripe_mock.set(
         "GET",
         &format!("/v1/subscriptions/{stripe_rt_sub}"),
@@ -1638,91 +1694,45 @@ async fn test_p4_rep_01_webhook_forgery_replay_retry_and_fail_closed_all_4_provi
         &format!("/api/v1/subscriptions/{woovi_rt_sub}"),
         woovi_sub_mock_body(woovi_rt_sub, &account_id, "cus_woovi_rep"),
     );
-
-    // P4-F1 check: HTTP replay to POST /webhooks/billing/stripe on existing `failed` row
-    // returns 200 {"ok":true,"duplicate":true,"eventId":null} without re-reconciling.
-    let f1_resp = client
-        .post_raw(
-            "/webhooks/billing/stripe",
-            &[("stripe-signature", stripe_rt_sig.as_str())],
-            stripe_rt_body,
-        )
-        .await;
-    let f1_status = f1_resp.status();
-    let f1_text = f1_resp.text().await.unwrap_or_default();
-    let f1_json = json_body(&f1_text);
-    assert_eq!(f1_status, StatusCode::OK, "P4-F1 HTTP replay: {f1_text}");
-    assert_eq!(f1_json["ok"], true, "P4-F1 ok flag: {f1_text}");
-    assert_eq!(f1_json["duplicate"], true, "P4-F1 duplicate flag: {f1_text}");
-    assert!(f1_json["eventId"].is_null(), "P4-F1 eventId must be null: {f1_text}");
-    let (_, f1_row_status, f1_attempts, _) = webhook_event_row(&app, "stripe", stripe_rt_evt).await;
-    assert_eq!(f1_row_status, "failed", "P4-F1 row must remain failed after HTTP replay");
-    assert_eq!(f1_attempts, 1, "P4-F1 attempts must remain 1 after HTTP replay");
-
-    // Seed AbacatePay pending payment row for retry attribution & plan_key.
     seed_abacate_pending_payment(&app, &account_id, "cus_ab_rep", ab_rt_pay, "pro").await;
 
-    // Run BillingService::reconcile_webhook_event(event_id) under app_user.
-    let billing_svc = build_reconcile_service(
-        &stripe_mock.base_url,
-        &abacate_mock.base_url,
-        &polar_mock.base_url,
-        &woovi_mock.base_url,
-    );
-    let app_user = db_app_as_app_user(db_name);
-    for (provider, evt_uuid, _entity_id) in &failed_event_ids {
-        let svc = &billing_svc;
-        let id = *evt_uuid;
-        app_user
-            .scope(async move || svc.reconcile_webhook_event(id).await)
-            .await
-            .unwrap_or_else(|e| panic!("{provider} reconcile retry failed: {e}"));
-    }
-
-    for (provider, evt_uuid, entity_id) in &failed_event_ids {
-        let event_id = match *provider {
-            "stripe" => stripe_rt_evt,
-            "abacate_pay" => ab_rt_evt,
-            "polar" => polar_rt_evt,
-            "woovi" => woovi_rt_evt,
-            _ => unreachable!(),
-        };
-        let (_, status, attempts, err) = webhook_event_row(&app, provider, event_id).await;
-        assert_eq!(status, "processed", "{provider} retry status must be processed");
-        assert_eq!(attempts, 2, "{provider} retry attempts must be 2");
-        assert!(err.is_none(), "{provider} retry error must be NULL");
-
-        // Second reconcile_webhook_event call must be an idempotent no-op.
-        let hits_before = match *provider {
-            "stripe" => stripe_mock.count_requests_containing(entity_id),
-            "abacate_pay" => abacate_mock.count_requests_containing(entity_id),
-            "polar" => polar_mock.count_requests_containing(entity_id),
-            "woovi" => woovi_mock.count_requests_containing(entity_id),
-            _ => unreachable!(),
-        };
-        let svc = &billing_svc;
-        let id = *evt_uuid;
-        app_user
-            .scope(async move || svc.reconcile_webhook_event(id).await)
-            .await
-            .unwrap_or_else(|e| panic!("{provider} second reconcile no-op failed: {e}"));
-        let hits_after = match *provider {
-            "stripe" => stripe_mock.count_requests_containing(entity_id),
-            "abacate_pay" => abacate_mock.count_requests_containing(entity_id),
-            "polar" => polar_mock.count_requests_containing(entity_id),
-            "woovi" => woovi_mock.count_requests_containing(entity_id),
-            _ => unreachable!(),
-        };
+    // Pass 3: HTTP retry after upstream recovers -> HTTP 200, duplicate=false, original eventId,
+    // DB status='processed', attempts=3, error IS NULL.
+    for (idx, (provider, path, headers, body, event_id, _entity_id)) in
+        retry_requests.iter().enumerate()
+    {
+        let resp = client.post_raw(path, headers, body.clone()).await;
+        let status = resp.status();
+        let text = resp.text().await.unwrap_or_default();
+        let json = json_body(&text);
+        let expected_uuid = failed_event_ids[idx].1;
+        assert_eq!(status, StatusCode::OK, "{provider} pass 3 HTTP retry: {text}");
+        assert_eq!(json["ok"], true, "{provider} pass 3 ok flag: {text}");
         assert_eq!(
-            hits_after, hits_before,
-            "{provider} second reconcile on processed event must not re-fetch provider"
+            json["duplicate"], false,
+            "{provider} pass 3 duplicate flag must be false: {text}"
         );
+        assert_eq!(
+            json["eventId"].as_str(),
+            Some(expected_uuid.to_string().as_str()),
+            "{provider} pass 3 eventId must match original failed row uuid: {text}"
+        );
+
+        let (evt_uuid, evt_status, evt_attempts, evt_err) =
+            webhook_event_row(&app, provider, event_id).await;
+        assert_eq!(evt_uuid, expected_uuid, "{provider} pass 3 event uuid");
+        assert_eq!(
+            evt_status, "processed",
+            "{provider} pass 3 retry status must be processed"
+        );
+        assert_eq!(evt_attempts, 3, "{provider} pass 3 retry attempts must be 3");
+        assert!(evt_err.is_none(), "{provider} pass 3 retry error must be NULL");
     }
 
     assert_eq!(
         scalar_i64(&app, "admin", "SELECT count(*) FROM billing_subscriptions").await,
         6,
-        "expected 6 subscriptions total after retry"
+        "expected 6 subscriptions total after pass 3 HTTP retry"
     );
     assert_eq!(
         scalar_i64(
@@ -1732,7 +1742,7 @@ async fn test_p4_rep_01_webhook_forgery_replay_retry_and_fail_closed_all_4_provi
         )
         .await,
         2,
-        "expected 2 paid payments total after retry"
+        "expected 2 paid payments total after pass 3 HTTP retry"
     );
     let total_entitlements = scalar_i64(
         &app,
@@ -1748,8 +1758,104 @@ async fn test_p4_rep_01_webhook_forgery_replay_retry_and_fail_closed_all_4_provi
         "expected 8 active pro.feature entitlements (4 replay + 4 retry)"
     );
 
+    // Pass 4: subsequent HTTP replay on already processed rows -> duplicate=true, eventId=null,
+    // 0 extra mock hits, attempts unchanged (3).
+    for (provider, path, headers, body, event_id, entity_id) in &retry_requests {
+        let hits_before = match *provider {
+            "stripe" => stripe_mock.count_requests_containing(entity_id),
+            "abacate_pay" => abacate_mock.count_requests_containing(entity_id),
+            "polar" => polar_mock.count_requests_containing(entity_id),
+            "woovi" => woovi_mock.count_requests_containing(entity_id),
+            _ => unreachable!(),
+        };
+        let resp = client.post_raw(path, headers, body.clone()).await;
+        let status = resp.status();
+        let text = resp.text().await.unwrap_or_default();
+        let json = json_body(&text);
+        assert_eq!(status, StatusCode::OK, "{provider} pass 4 HTTP replay: {text}");
+        assert_eq!(json["ok"], true, "{provider} pass 4 ok flag: {text}");
+        assert_eq!(
+            json["duplicate"], true,
+            "{provider} pass 4 duplicate flag must be true: {text}"
+        );
+        assert!(
+            json["eventId"].is_null(),
+            "{provider} pass 4 eventId must be null: {text}"
+        );
+        let hits_after = match *provider {
+            "stripe" => stripe_mock.count_requests_containing(entity_id),
+            "abacate_pay" => abacate_mock.count_requests_containing(entity_id),
+            "polar" => polar_mock.count_requests_containing(entity_id),
+            "woovi" => woovi_mock.count_requests_containing(entity_id),
+            _ => unreachable!(),
+        };
+        assert_eq!(
+            hits_after, hits_before,
+            "{provider} pass 4 HTTP replay must not re-fetch provider"
+        );
+        let (_, evt_status, evt_attempts, evt_err) =
+            webhook_event_row(&app, provider, event_id).await;
+        assert_eq!(evt_status, "processed", "{provider} pass 4 status");
+        assert_eq!(
+            evt_attempts, 3,
+            "{provider} pass 4 replay must leave attempts at 3"
+        );
+        assert!(evt_err.is_none(), "{provider} pass 4 error must remain NULL");
+    }
+
+    // Pass 5: direct BillingService::reconcile_webhook_event(evt_uuid) under app_user on already
+    // processed rows -> Ok(()), 0 extra mock hits, attempts unchanged (3).
+    let billing_svc = build_reconcile_service(
+        &stripe_mock.base_url,
+        &abacate_mock.base_url,
+        &polar_mock.base_url,
+        &woovi_mock.base_url,
+    );
+    let app_user = db_app_as_app_user(db_name);
+    for (provider, evt_uuid, entity_id) in &failed_event_ids {
+        let event_id = match *provider {
+            "stripe" => stripe_rt_evt,
+            "abacate_pay" => ab_rt_evt,
+            "polar" => polar_rt_evt,
+            "woovi" => woovi_rt_evt,
+            _ => unreachable!(),
+        };
+        let hits_before = match *provider {
+            "stripe" => stripe_mock.count_requests_containing(entity_id),
+            "abacate_pay" => abacate_mock.count_requests_containing(entity_id),
+            "polar" => polar_mock.count_requests_containing(entity_id),
+            "woovi" => woovi_mock.count_requests_containing(entity_id),
+            _ => unreachable!(),
+        };
+        let svc = &billing_svc;
+        let id = *evt_uuid;
+        app_user
+            .scope(async move || svc.reconcile_webhook_event(id).await)
+            .await
+            .unwrap_or_else(|e| panic!("{provider} pass 5 direct reconcile no-op failed: {e}"));
+        let hits_after = match *provider {
+            "stripe" => stripe_mock.count_requests_containing(entity_id),
+            "abacate_pay" => abacate_mock.count_requests_containing(entity_id),
+            "polar" => polar_mock.count_requests_containing(entity_id),
+            "woovi" => woovi_mock.count_requests_containing(entity_id),
+            _ => unreachable!(),
+        };
+        assert_eq!(
+            hits_after, hits_before,
+            "{provider} pass 5 direct reconcile on processed event must not re-fetch provider"
+        );
+        let (_, evt_status, evt_attempts, evt_err) =
+            webhook_event_row(&app, provider, event_id).await;
+        assert_eq!(evt_status, "processed", "{provider} pass 5 status");
+        assert_eq!(
+            evt_attempts, 3,
+            "{provider} pass 5 direct reconcile on processed row must preserve attempts at 3"
+        );
+        assert!(evt_err.is_none(), "{provider} pass 5 error must remain NULL");
+    }
+
     println!(
-        "PROOF phase4_rep_01_webhooks_4_providers: forgery_401=all4 expired_401=stripe+polar env_mismatch_401=all4 missing_secret_500=all4 replay_3x_single_reconcile=all4 transient_503_to_502_failed=all4 p4_f1_http_replay=duplicate_true_stays_failed service_retry_processed_attempts2=all4 entitlements={total_entitlements}"
+        "PROOF phase4_rep_01_webhooks_4_providers: forgery_401=all4 expired_401=stripe+polar env_mismatch_401=all4 missing_secret_500=all4 replay_3x_single_reconcile=all4 transient_503_to_502_failed=all4 http_retry_503_attempts2=all4 http_retry_200_processed_attempts3=all4 processed_replay_noop=all4 direct_reconcile_attempts_preserved3=all4 entitlements={total_entitlements}"
     );
 
     stripe_mock.stop().await;

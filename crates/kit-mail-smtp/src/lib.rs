@@ -75,6 +75,8 @@
 //! # }
 //! ```
 
+#![forbid(unsafe_code)]
+
 mod config;
 mod error;
 mod registration;

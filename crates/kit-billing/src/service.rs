@@ -1809,7 +1809,7 @@ impl BillingService {
     pub async fn reconcile_webhook_event(&self, event_id: Uuid) -> Result<(), BillingServiceError> {
         let row = db::query!(
             "UPDATE billing_webhook_events
-            SET attempts = attempts + 1
+            SET attempts = CASE WHEN status IN ('processed', 'ignored') THEN attempts ELSE attempts + 1 END
             WHERE id = {event_id}
             RETURNING provider, environment, event_type, entity_external_id, status"
         )
@@ -1874,7 +1874,15 @@ impl BillingService {
     }
 
     /// Convenience entrypoint combining [`Self::ingest_webhook`] and
-    /// [`Self::reconcile_webhook_event`] for newly inserted events.
+    /// [`Self::reconcile_webhook_event`] for newly inserted events, and
+    /// atomically claiming an existing `failed` row for retry.
+    ///
+    /// When a duplicate webhook matches a row whose status is `'failed'`, this
+    /// method atomically transitions it to `'pending'`, clears `error`, and
+    /// re-runs [`Self::reconcile_webhook_event`] using `FOR UPDATE SKIP LOCKED`
+    /// so concurrent retries cannot double-reconcile the same row. Duplicates
+    /// in `'pending'`, `'processed'`, or `'ignored'` states return immediately
+    /// with `duplicate: true` and `event_id: None`.
     ///
     /// # Errors
     ///
@@ -1891,7 +1899,37 @@ impl BillingService {
             .await?;
         if let Some(event_id) = outcome.event_id {
             self.reconcile_webhook_event(event_id).await?;
+            return Ok(outcome);
         }
+
+        let provider_s = outcome.event.provider.as_str().to_owned();
+        let env_s = outcome.event.environment.as_str().to_owned();
+        let dedup_key = outcome.event.dedup_key.clone();
+        let claimed_failed_id = db::query!(
+            "UPDATE billing_webhook_events
+            SET status = 'pending', error = NULL
+            WHERE id = (
+                SELECT id
+                FROM billing_webhook_events
+                WHERE provider = {provider_s}
+                  AND environment = {env_s}
+                  AND dedup_key = {dedup_key}
+                  AND status = 'failed'
+                FOR UPDATE SKIP LOCKED
+            )
+            RETURNING id"
+        )
+        .scalar::<Uuid>()
+        .await?;
+        if let Some(failed_id) = claimed_failed_id {
+            self.reconcile_webhook_event(failed_id).await?;
+            return Ok(IngestWebhookOutcome {
+                duplicate: false,
+                event_id: Some(failed_id),
+                event: outcome.event,
+            });
+        }
+
         Ok(outcome)
     }
 
