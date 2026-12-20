@@ -91,6 +91,21 @@ function providerLabel(provider: string): string {
   }
 }
 
+function funnelStepLabel(raw: string): string {
+  switch (raw.trim().toLowerCase()) {
+    case 'members':
+      return t('nav.members');
+    case 'projects':
+      return t('nav.projects');
+    case 'exposed':
+      return t('analytics.experiments.colExposures');
+    case 'converted':
+      return t('analytics.experiments.colConversions');
+    default:
+      return raw;
+  }
+}
+
 function experimentStatusMeta(status: string): {
   label: string;
   variant: 'default' | 'secondary' | 'outline' | 'success' | 'warning';
@@ -242,9 +257,9 @@ function exportCsv(): void {
   <AppLayout>
     <Head :title="t('analytics.title')" />
 
-    <div class="grid gap-6">
+    <div class="grid min-w-0 gap-6">
       <header class="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
-        <div class="grid gap-1">
+        <div class="grid min-w-0 gap-1">
           <h1 class="text-2xl font-semibold tracking-tight text-foreground">
             {{ t('analytics.title') }}
           </h1>
@@ -257,9 +272,9 @@ function exportCsv(): void {
         </Button>
       </header>
 
-      <Card>
-        <CardContent class="grid gap-4 p-4 sm:grid-cols-3">
-          <div class="grid gap-1.5">
+      <Card class="min-w-0">
+        <CardContent class="grid min-w-0 gap-4 p-4 sm:grid-cols-3">
+          <div class="grid min-w-0 gap-1.5">
             <Label for="analytics-range">{{ t('analytics.filters.range') }}</Label>
             <Select
               id="analytics-range"
@@ -269,7 +284,7 @@ function exportCsv(): void {
             />
           </div>
 
-          <div class="grid gap-1.5">
+          <div class="grid min-w-0 gap-1.5">
             <Label for="analytics-provider">{{ t('analytics.filters.provider') }}</Label>
             <Select
               id="analytics-provider"
@@ -279,7 +294,7 @@ function exportCsv(): void {
             />
           </div>
 
-          <div class="grid gap-1.5">
+          <div class="grid min-w-0 gap-1.5">
             <Label for="analytics-granularity">{{ t('analytics.filters.granularity') }}</Label>
             <Select
               id="analytics-granularity"
@@ -291,9 +306,9 @@ function exportCsv(): void {
         </CardContent>
       </Card>
 
-      <section class="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-        <Card v-for="kpi in kpiCards" :key="kpi.label">
-          <CardContent class="grid gap-1 p-5">
+      <section class="grid min-w-0 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+        <Card v-for="kpi in kpiCards" :key="kpi.label" class="min-w-0">
+          <CardContent class="grid min-w-0 gap-1 p-5">
             <p class="text-xs font-medium text-muted-foreground">{{ kpi.label }}</p>
             <p class="text-2xl font-semibold tracking-tight text-foreground tabular-nums">
               {{ kpi.value }}
@@ -302,9 +317,9 @@ function exportCsv(): void {
         </Card>
       </section>
 
-      <Card>
+      <Card class="min-w-0">
         <CardHeader class="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
-          <div class="grid gap-1">
+          <div class="grid min-w-0 gap-1">
             <CardTitle as="h2" class="text-base">{{ t('analytics.charts.timeseriesTitle') }}</CardTitle>
             <CardDescription>{{ t('analytics.charts.timeseriesDescription') }}</CardDescription>
           </div>
@@ -331,7 +346,7 @@ function exportCsv(): void {
             </button>
           </div>
         </CardHeader>
-        <CardContent>
+        <CardContent class="min-w-0">
           <AreaLineChart
             :data="timeseriesData"
             :ariaLabel="t('analytics.charts.timeseriesTitle')"
@@ -342,23 +357,23 @@ function exportCsv(): void {
         </CardContent>
       </Card>
 
-      <div class="grid gap-4 lg:grid-cols-2">
-        <Card>
+      <div class="grid min-w-0 gap-4 lg:grid-cols-2">
+        <Card class="min-w-0">
           <CardHeader>
             <CardTitle as="h2" class="text-base">{{ t('analytics.funnel.title') }}</CardTitle>
             <CardDescription>{{ t('analytics.funnel.description') }}</CardDescription>
           </CardHeader>
-          <CardContent>
+          <CardContent class="min-w-0">
             <p
               v-if="props.funnel.length === 0"
               class="rounded-lg border border-dashed border-border px-4 py-10 text-center text-sm text-muted-foreground"
             >
               {{ t('analytics.funnel.empty') }}
             </p>
-            <ul v-else class="grid gap-3.5">
-              <li v-for="step in props.funnel" :key="step.step" class="grid gap-1.5">
+            <ul v-else class="grid min-w-0 gap-3.5">
+              <li v-for="step in props.funnel" :key="step.step" class="grid min-w-0 gap-1.5">
                 <div class="flex flex-wrap items-baseline justify-between gap-2 text-sm">
-                  <span class="font-medium text-foreground">{{ step.step }}</span>
+                  <span class="font-medium text-foreground">{{ funnelStepLabel(step.step) }}</span>
                   <span class="flex items-baseline gap-2 tabular-nums">
                     <span class="font-semibold text-foreground">{{ formatNumber(step.count) }}</span>
                     <span class="text-xs text-muted-foreground">
@@ -377,12 +392,12 @@ function exportCsv(): void {
           </CardContent>
         </Card>
 
-        <Card>
+        <Card class="min-w-0">
           <CardHeader>
             <CardTitle as="h2" class="text-base">{{ t('analytics.charts.providerTitle') }}</CardTitle>
             <CardDescription>{{ t('analytics.charts.providerDescription') }}</CardDescription>
           </CardHeader>
-          <CardContent>
+          <CardContent class="min-w-0">
             <BarBreakdownChart
               :data="providerChartData"
               :ariaLabel="t('analytics.charts.providerTitle')"
@@ -393,11 +408,11 @@ function exportCsv(): void {
         </Card>
       </div>
 
-      <Card>
+      <Card class="min-w-0">
         <CardHeader>
           <CardTitle as="h2" class="text-base">{{ t('analytics.providers.tableTitle') }}</CardTitle>
         </CardHeader>
-        <CardContent>
+        <CardContent class="min-w-0">
           <p
             v-if="props.byProvider.length === 0"
             class="rounded-lg border border-dashed border-border px-4 py-10 text-center text-sm text-muted-foreground"
@@ -427,12 +442,12 @@ function exportCsv(): void {
         </CardContent>
       </Card>
 
-      <Card>
+      <Card class="min-w-0">
         <CardHeader>
           <CardTitle as="h2" class="text-base">{{ t('analytics.cohorts.title') }}</CardTitle>
           <CardDescription>{{ t('analytics.cohorts.description') }}</CardDescription>
         </CardHeader>
-        <CardContent>
+        <CardContent class="min-w-0">
           <p
             v-if="props.cohorts.length === 0"
             class="rounded-lg border border-dashed border-border px-4 py-10 text-center text-sm text-muted-foreground"
@@ -484,8 +499,8 @@ function exportCsv(): void {
         </CardContent>
       </Card>
 
-      <section class="grid gap-4">
-        <div class="grid gap-1">
+      <section class="grid min-w-0 gap-4">
+        <div class="grid min-w-0 gap-1">
           <h2 class="text-lg font-semibold tracking-tight text-foreground">
             {{ t('analytics.experiments.title') }}
           </h2>
@@ -499,10 +514,10 @@ function exportCsv(): void {
           {{ t('analytics.experiments.empty') }}
         </p>
 
-        <div v-else class="grid gap-4">
-          <Card v-for="experiment in props.experiments" :key="experiment.experimentKey">
+        <div v-else class="grid min-w-0 gap-4">
+          <Card v-for="experiment in props.experiments" :key="experiment.experimentKey" class="min-w-0">
             <CardHeader class="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
-              <div class="grid gap-1">
+              <div class="grid min-w-0 gap-1">
                 <div class="flex flex-wrap items-center gap-2">
                   <CardTitle as="h3" class="text-base">{{ experiment.name }}</CardTitle>
                   <Badge :variant="experimentStatusMeta(experiment.status).variant">
@@ -521,7 +536,7 @@ function exportCsv(): void {
               </p>
             </CardHeader>
 
-            <CardContent>
+            <CardContent class="min-w-0">
               <Table>
                 <thead>
                   <tr>

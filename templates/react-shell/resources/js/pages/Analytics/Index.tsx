@@ -131,6 +131,21 @@ export default function Analytics(props: AnalyticsPageProps) {
     return formatMoney({ minorUnits, currency: props.kpis.currency });
   }
 
+  function funnelStepLabel(raw: string): string {
+    switch (raw.trim().toLowerCase()) {
+      case 'members':
+        return t('nav.members');
+      case 'projects':
+        return t('nav.projects');
+      case 'exposed':
+        return t('analytics.experiments.colExposures');
+      case 'converted':
+        return t('analytics.experiments.colConversions');
+      default:
+        return raw;
+    }
+  }
+
   function experimentStatusMeta(status: string): { label: string; variant: BadgeVariant } {
     switch (status) {
       case 'running':
@@ -259,9 +274,9 @@ export default function Analytics(props: AnalyticsPageProps) {
     <AppLayout>
       <Head title={t('analytics.title')} />
 
-      <div className="grid gap-6">
+      <div className="grid min-w-0 gap-6">
         <header className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
-          <div className="grid gap-1">
+          <div className="grid min-w-0 gap-1">
             <h1 className="text-2xl font-semibold tracking-tight text-foreground">
               {t('analytics.title')}
             </h1>
@@ -274,9 +289,9 @@ export default function Analytics(props: AnalyticsPageProps) {
           </Button>
         </header>
 
-        <Card>
-          <CardContent className="grid gap-4 p-4 sm:grid-cols-3">
-            <div className="grid gap-1.5">
+        <Card className="min-w-0">
+          <CardContent className="grid min-w-0 gap-4 p-4 sm:grid-cols-3">
+            <div className="grid min-w-0 gap-1.5">
               <Label htmlFor="analytics-range">{t('analytics.filters.range')}</Label>
               <Select
                 id="analytics-range"
@@ -290,7 +305,7 @@ export default function Analytics(props: AnalyticsPageProps) {
               />
             </div>
 
-            <div className="grid gap-1.5">
+            <div className="grid min-w-0 gap-1.5">
               <Label htmlFor="analytics-provider">{t('analytics.filters.provider')}</Label>
               <Select
                 id="analytics-provider"
@@ -304,7 +319,7 @@ export default function Analytics(props: AnalyticsPageProps) {
               />
             </div>
 
-            <div className="grid gap-1.5">
+            <div className="grid min-w-0 gap-1.5">
               <Label htmlFor="analytics-granularity">{t('analytics.filters.granularity')}</Label>
               <Select
                 id="analytics-granularity"
@@ -320,10 +335,10 @@ export default function Analytics(props: AnalyticsPageProps) {
           </CardContent>
         </Card>
 
-        <section className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+        <section className="grid min-w-0 gap-4 sm:grid-cols-2 lg:grid-cols-3">
           {kpiCards.map((kpi) => (
-            <Card key={kpi.label}>
-              <CardContent className="grid gap-1 p-5">
+            <Card key={kpi.label} className="min-w-0">
+              <CardContent className="grid min-w-0 gap-1 p-5">
                 <p className="text-xs font-medium text-muted-foreground">{kpi.label}</p>
                 <p className="text-2xl font-semibold tracking-tight text-foreground tabular-nums">
                   {kpi.value}
@@ -333,9 +348,9 @@ export default function Analytics(props: AnalyticsPageProps) {
           ))}
         </section>
 
-        <Card>
+        <Card className="min-w-0">
           <CardHeader className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
-            <div className="grid gap-1">
+            <div className="grid min-w-0 gap-1">
               <CardTitle as="h2" className="text-base">
                 {t('analytics.charts.timeseriesTitle')}
               </CardTitle>
@@ -365,7 +380,7 @@ export default function Analytics(props: AnalyticsPageProps) {
               ))}
             </div>
           </CardHeader>
-          <CardContent>
+          <CardContent className="min-w-0">
             <AreaLineChart
               data={timeseriesData}
               ariaLabel={t('analytics.charts.timeseriesTitle')}
@@ -376,25 +391,27 @@ export default function Analytics(props: AnalyticsPageProps) {
           </CardContent>
         </Card>
 
-        <div className="grid gap-4 lg:grid-cols-2">
-          <Card>
+        <div className="grid min-w-0 gap-4 lg:grid-cols-2">
+          <Card className="min-w-0">
             <CardHeader>
               <CardTitle as="h2" className="text-base">
                 {t('analytics.funnel.title')}
               </CardTitle>
               <CardDescription>{t('analytics.funnel.description')}</CardDescription>
             </CardHeader>
-            <CardContent>
+            <CardContent className="min-w-0">
               {props.funnel.length === 0 ? (
                 <p className="rounded-lg border border-dashed border-border px-4 py-10 text-center text-sm text-muted-foreground">
                   {t('analytics.funnel.empty')}
                 </p>
               ) : (
-                <ul className="grid gap-3.5">
+                <ul className="grid min-w-0 gap-3.5">
                   {props.funnel.map((step) => (
-                    <li key={step.step} className="grid gap-1.5">
+                    <li key={step.step} className="grid min-w-0 gap-1.5">
                       <div className="flex flex-wrap items-baseline justify-between gap-2 text-sm">
-                        <span className="font-medium text-foreground">{step.step}</span>
+                        <span className="font-medium text-foreground">
+                          {funnelStepLabel(step.step)}
+                        </span>
                         <span className="flex items-baseline gap-2 tabular-nums">
                           <span className="font-semibold text-foreground">
                             {formatNumber(step.count)}
@@ -423,14 +440,14 @@ export default function Analytics(props: AnalyticsPageProps) {
             </CardContent>
           </Card>
 
-          <Card>
+          <Card className="min-w-0">
             <CardHeader>
               <CardTitle as="h2" className="text-base">
                 {t('analytics.charts.providerTitle')}
               </CardTitle>
               <CardDescription>{t('analytics.charts.providerDescription')}</CardDescription>
             </CardHeader>
-            <CardContent>
+            <CardContent className="min-w-0">
               <BarBreakdownChart
                 data={providerChartData}
                 ariaLabel={t('analytics.charts.providerTitle')}
@@ -441,13 +458,13 @@ export default function Analytics(props: AnalyticsPageProps) {
           </Card>
         </div>
 
-        <Card>
+        <Card className="min-w-0">
           <CardHeader>
             <CardTitle as="h2" className="text-base">
               {t('analytics.providers.tableTitle')}
             </CardTitle>
           </CardHeader>
-          <CardContent>
+          <CardContent className="min-w-0">
             {props.byProvider.length === 0 ? (
               <p className="rounded-lg border border-dashed border-border px-4 py-10 text-center text-sm text-muted-foreground">
                 {t('analytics.empty')}
@@ -493,14 +510,14 @@ export default function Analytics(props: AnalyticsPageProps) {
           </CardContent>
         </Card>
 
-        <Card>
+        <Card className="min-w-0">
           <CardHeader>
             <CardTitle as="h2" className="text-base">
               {t('analytics.cohorts.title')}
             </CardTitle>
             <CardDescription>{t('analytics.cohorts.description')}</CardDescription>
           </CardHeader>
-          <CardContent>
+          <CardContent className="min-w-0">
             {props.cohorts.length === 0 ? (
               <p className="rounded-lg border border-dashed border-border px-4 py-10 text-center text-sm text-muted-foreground">
                 {t('analytics.cohorts.empty')}
@@ -566,8 +583,8 @@ export default function Analytics(props: AnalyticsPageProps) {
           </CardContent>
         </Card>
 
-        <section className="grid gap-4">
-          <div className="grid gap-1">
+        <section className="grid min-w-0 gap-4">
+          <div className="grid min-w-0 gap-1">
             <h2 className="text-lg font-semibold tracking-tight text-foreground">
               {t('analytics.experiments.title')}
             </h2>
@@ -581,14 +598,14 @@ export default function Analytics(props: AnalyticsPageProps) {
               {t('analytics.experiments.empty')}
             </p>
           ) : (
-            <div className="grid gap-4">
+            <div className="grid min-w-0 gap-4">
               {props.experiments.map((experiment) => {
                 const meta = experimentStatusMeta(experiment.status);
                 const maxRate = variantMaxRate(experiment.variants);
                 return (
-                  <Card key={experiment.experimentKey}>
+                  <Card key={experiment.experimentKey} className="min-w-0">
                     <CardHeader className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
-                      <div className="grid gap-1">
+                      <div className="grid min-w-0 gap-1">
                         <div className="flex flex-wrap items-center gap-2">
                           <CardTitle as="h3" className="text-base">
                             {experiment.name}
@@ -607,7 +624,7 @@ export default function Analytics(props: AnalyticsPageProps) {
                       </p>
                     </CardHeader>
 
-                    <CardContent>
+                    <CardContent className="min-w-0">
                       <Table>
                         <thead>
                           <tr>
