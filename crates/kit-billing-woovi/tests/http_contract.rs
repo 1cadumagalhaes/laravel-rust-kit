@@ -370,6 +370,66 @@ async fn checkout_rejects_unsupported_requests_before_any_http_call() {
 }
 
 #[tokio::test]
+async fn checkout_rejects_zero_amount_before_any_http_request() {
+    let mock = MockServer::start(|_| panic!("Woovi must not be called")).await;
+    let provider = provider(&mock.base_url, BillingEnvironment::Sandbox);
+
+    let mut req = checkout_request(PaymentMethodKind::PixManual, BillingInterval::OneTime);
+    req.amount = Money::new(0, CurrencyCode::BRL);
+    let err = provider
+        .create_checkout(req)
+        .await
+        .expect_err("zero checkout amount must be rejected");
+    assert!(
+        matches!(err, BillingError::InvalidRequest(ref msg) if msg == "checkout amount must be greater than zero"),
+        "unexpected error: {err:?}"
+    );
+    assert!(mock.requests().is_empty());
+}
+
+#[tokio::test]
+async fn pwyw_one_time_charge_forwards_custom_value() {
+    let mock = MockServer::start(|request| {
+        assert_eq!(request.method, "POST");
+        assert_eq!(request.path, "/api/v1/charge");
+        (StatusCode::OK, charge_response("corr_pwyw", "ACTIVE", 2750))
+    })
+    .await;
+    let provider = provider(&mock.base_url, BillingEnvironment::Sandbox);
+
+    let mut req = checkout_request(PaymentMethodKind::PixManual, BillingInterval::OneTime);
+    req.amount = Money::new(2750, CurrencyCode::BRL);
+    req.correlation_id = Some("corr_pwyw".to_owned());
+    req.metadata
+        .insert("pricing_mode".to_owned(), "pay_what_you_want".to_owned());
+
+    let session = provider
+        .create_checkout(req)
+        .await
+        .expect("PWYW one-time charge");
+
+    assert_eq!(session.amount, Money::new(2750, CurrencyCode::BRL));
+    let requests = mock.requests();
+    assert_eq!(requests.len(), 1);
+    assert_eq!(requests[0].body["value"], 2750);
+    let entries: Vec<(&str, &str)> = requests[0].body["additionalInfo"]
+        .as_array()
+        .expect("additionalInfo array")
+        .iter()
+        .map(|entry| {
+            (
+                entry["key"].as_str().expect("key"),
+                entry["value"].as_str().expect("value"),
+            )
+        })
+        .collect();
+    assert!(
+        entries.contains(&("pricing_mode", "pay_what_you_want")),
+        "{entries:?}"
+    );
+}
+
+#[tokio::test]
 async fn recurring_pix_automatico_posts_pix_recurring_options_and_requires_tax_id() {
     let mock = MockServer::start(|request| {
         assert_eq!(request.method, "POST");

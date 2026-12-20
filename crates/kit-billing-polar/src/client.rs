@@ -679,6 +679,11 @@ impl BillingProvider for PolarBillingProvider {
         req: CreateCheckoutRequest,
     ) -> Result<CheckoutSession, BillingError> {
         validate_request_amount(req.amount, "checkout amount")?;
+        if req.amount.minor_units == 0 {
+            return Err(BillingError::InvalidRequest(
+                "checkout amount must be greater than zero".to_owned(),
+            ));
+        }
         match req.payment_method {
             PaymentMethodKind::Card => {}
             PaymentMethodKind::PixManual => {
@@ -777,6 +782,12 @@ impl BillingProvider for PolarBillingProvider {
             body.insert(
                 "trial_interval_count".to_owned(),
                 Value::Number(serde_json::Number::from(days)),
+            );
+        }
+        if req.metadata.get("pricing_mode").map(String::as_str) == Some("pay_what_you_want") {
+            body.insert(
+                "amount".to_owned(),
+                Value::Number(serde_json::Number::from(req.amount.minor_units)),
             );
         }
         body.insert("metadata".to_owned(), metadata_value);
