@@ -27,6 +27,7 @@ use kit_tenancy::TenancyServiceProvider;
 use laravel::Application;
 use laravel::broadcast::Channels;
 use laravel::config::Env;
+use laravel::config::app::Environment;
 use laravel::config::broadcasting::Reverb;
 use laravel::config::database::ConnectionConfig;
 use laravel::config::session::Driver;
@@ -160,7 +161,16 @@ fn plain_app() -> Application {
 }
 
 fn http_app(with_authorizer: bool) -> Application {
+    http_app_in(Environment::Production, with_authorizer)
+}
+
+/// HTTP app whose `app.env` is `env`, so the `/notifications/test` guard can be
+/// exercised in a non-production environment as well as in production.
+fn http_app_in(env: Environment, with_authorizer: bool) -> Application {
     let builder = base_builder()
+        .with_config(move |config, _| {
+            config.app.env = env;
+        })
         .with_middleware(|middleware, _| {
             middleware.append(TestAuth);
             middleware.web(|web| {
@@ -1865,6 +1875,236 @@ async fn privacy_hook_exports_anonymizes_and_deletes() {
         );
         let deleted_again = hook.delete(&subject).await.expect("delete again");
         assert_eq!(deleted_again.records_affected, 0);
+    })
+    .await;
+}
+
+// ---------------------------------------------------------------------------
+// Live test-notification endpoint
+// ---------------------------------------------------------------------------
+
+/// Count the unread notification rows for `account_id` / `user_id`.
+async fn unread_rows(account_id: AccountId, user_id: UserId) -> i64 {
+    let admin = db::connection("admin").expect("admin connection");
+    let account_uuid = account_id.as_uuid();
+    let user_uuid = user_id.as_uuid();
+    db::query!(
+        admin,
+        "SELECT count(*) FROM notifications
+         WHERE account_id = {account_uuid}
+           AND user_id = {user_uuid}
+           AND read_at IS NULL"
+    )
+    .scalar::<i64>()
+    .await
+    .expect("unread count")
+    .unwrap_or(0)
+}
+
+#[tokio::test]
+async fn live_test_notification_creates_rows_and_reports_the_latest() {
+    let app = http_app_in(Environment::Local, false);
+    ensure_ready(&app).await;
+    let account = AccountId::new();
+    let user = UserId::new();
+    app.scope(async || {
+        reset_rows().await.expect("reset rows");
+        seed_tenant(account, user, "live-test", "owner")
+            .await
+            .expect("seed tenant");
+    })
+    .await;
+
+    let user_str = user.to_string();
+    let account_str = account.to_string();
+
+    // An empty inbox reports zero with no latest notification.
+    let empty = app
+        .get("/notifications/unread-count")
+        .header("x-test-user-id", &user_str)
+        .header("x-test-permissions", PERMISSION_READ)
+        .header("x-test-account-id", &account_str)
+        .header("x-test-tenant-account-id", &account_str)
+        .await;
+    empty.assert_ok();
+    assert_eq!(empty.json()["unreadCount"], json!(0));
+    assert!(empty.json()["latest"].is_null(), "latest starts null");
+
+    // Unauthenticated -> 401.
+    app.post("/notifications/test")
+        .json(json!({}))
+        .await
+        .assert_unauthorized();
+
+    // Neither `notifications.read` nor `notifications.manage` -> 403.
+    app.post("/notifications/test")
+        .json(json!({}))
+        .header("x-test-user-id", &user_str)
+        .header("x-test-permissions", "billing.read")
+        .header("x-test-account-id", &account_str)
+        .header("x-test-tenant-account-id", &account_str)
+        .await
+        .assert_forbidden();
+
+    // Unknown kind -> 422.
+    let invalid = app
+        .post("/notifications/test")
+        .json(json!({ "kind": "bogus" }))
+        .header("x-test-user-id", &user_str)
+        .header("x-test-permissions", PERMISSION_READ)
+        .header("x-test-account-id", &account_str)
+        .header("x-test-tenant-account-id", &account_str)
+        .await;
+    assert_eq!(invalid.status().as_u16(), 422);
+    assert_eq!(
+        invalid.json()["error"],
+        json!("kind must be one of info, success, warning, error")
+    );
+
+    // JSON caller -> 201 with the persisted notification.
+    let created = app
+        .post("/notifications/test")
+        .header("accept", "application/json")
+        .json(json!({ "kind": "success", "title": "Live smoke" }))
+        .header("x-test-user-id", &user_str)
+        .header("x-test-permissions", PERMISSION_READ)
+        .header("x-test-account-id", &account_str)
+        .header("x-test-tenant-account-id", &account_str)
+        .await;
+    assert_eq!(created.status().as_u16(), 201);
+    let payload = created.json();
+    assert_eq!(payload["unreadCount"], json!(1));
+    let notification = payload["notification"].clone();
+    let first_id = notification["id"].as_str().expect("id").to_owned();
+    assert_eq!(notification["category"], json!("system"));
+    assert_eq!(notification["kind"], json!("success"));
+    assert_eq!(notification["title"], json!("Live smoke"));
+    assert_eq!(notification["actionUrl"], json!("/notifications"));
+    assert_eq!(notification["payload"], json!({ "simulated": true }));
+
+    app.scope(async || {
+        assert_eq!(
+            unread_rows(account, user).await,
+            1,
+            "exactly one unread row persisted"
+        );
+    })
+    .await;
+
+    let after = app
+        .get("/notifications/unread-count")
+        .header("x-test-user-id", &user_str)
+        .header("x-test-permissions", PERMISSION_READ)
+        .header("x-test-account-id", &account_str)
+        .header("x-test-tenant-account-id", &account_str)
+        .await;
+    after.assert_ok();
+    assert_eq!(after.json()["unreadCount"], json!(1));
+    assert_eq!(after.json()["latest"]["id"], json!(first_id));
+
+    // Inertia caller -> 303 back to the notifications page.
+    let redirected = app
+        .post("/notifications/test")
+        .json(json!({}))
+        .header("x-inertia", "true")
+        .header("x-test-user-id", &user_str)
+        .header("x-test-permissions", PERMISSION_MANAGE)
+        .header("x-test-account-id", &account_str)
+        .header("x-test-tenant-account-id", &account_str)
+        .await;
+    assert_eq!(redirected.status().as_u16(), 303);
+    assert_eq!(redirected.header("location"), Some("/notifications"));
+
+    app.scope(async || {
+        assert_eq!(
+            unread_rows(account, user).await,
+            2,
+            "the simulated notification persisted"
+        );
+    })
+    .await;
+
+    let latest = app
+        .get("/notifications/unread-count")
+        .header("x-test-user-id", &user_str)
+        .header("x-test-permissions", PERMISSION_READ)
+        .header("x-test-account-id", &account_str)
+        .header("x-test-tenant-account-id", &account_str)
+        .await;
+    latest.assert_ok();
+    assert_eq!(latest.json()["unreadCount"], json!(2));
+    let latest_id = latest.json()["latest"]["id"]
+        .as_str()
+        .expect("latest id")
+        .to_owned();
+    assert_ne!(latest_id, first_id, "latest follows the newest row");
+    assert_eq!(latest.json()["latest"]["kind"], json!("info"));
+    assert_eq!(
+        latest.json()["latest"]["title"],
+        json!("Live notification test")
+    );
+}
+
+#[tokio::test]
+async fn live_test_notification_is_disabled_in_production() {
+    let app = http_app_in(Environment::Production, false);
+    ensure_ready(&app).await;
+    let account = AccountId::new();
+    let user = UserId::new();
+    app.scope(async || {
+        reset_rows().await.expect("reset rows");
+        seed_tenant(account, user, "prod-live-test", "owner")
+            .await
+            .expect("seed tenant");
+    })
+    .await;
+
+    let user_str = user.to_string();
+    let account_str = account.to_string();
+
+    // Fail closed before authentication: even a manage-holding JSON caller and
+    // an Inertia caller are refused, and unauthenticated callers get 403 (not
+    // 401) because the environment guard runs first.
+    let json_caller = app
+        .post("/notifications/test")
+        .header("accept", "application/json")
+        .json(json!({}))
+        .header("x-test-user-id", &user_str)
+        .header(
+            "x-test-permissions",
+            format!("{PERMISSION_READ},{PERMISSION_MANAGE}"),
+        )
+        .header("x-test-account-id", &account_str)
+        .header("x-test-tenant-account-id", &account_str)
+        .await;
+    assert_eq!(json_caller.status().as_u16(), 403);
+    assert_eq!(
+        json_caller.json()["error"],
+        json!("test notifications are disabled in production")
+    );
+
+    let inertia_caller = app
+        .post("/notifications/test")
+        .json(json!({}))
+        .header("x-inertia", "true")
+        .header("x-test-user-id", &user_str)
+        .header("x-test-permissions", PERMISSION_MANAGE)
+        .header("x-test-account-id", &account_str)
+        .header("x-test-tenant-account-id", &account_str)
+        .await;
+    assert_eq!(inertia_caller.status().as_u16(), 403);
+
+    app.post("/notifications/test")
+        .json(json!({}))
+        .await
+        .assert_forbidden();
+
+    app.scope(async || {
+        assert_eq!(
+            unread_rows(account, user).await,
+            0,
+            "production persists no rows"
+        );
     })
     .await;
 }

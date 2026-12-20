@@ -754,11 +754,21 @@ async fn show_security_settings(
     }))
 }
 
-fn wants_pure_json(request: &Request) -> bool {
+/// Whether the caller is a JSON API client rather than an Inertia visit.
+///
+/// An Inertia browser submit sends both `X-Inertia: true` and
+/// `Accept: application/json`; it must get a `303` back with flashed errors, not
+/// a `422` body.
+pub(crate) fn wants_pure_json(request: &Request) -> bool {
     request.wants_json() && request.header("x-inertia").is_none()
 }
 
-fn validation_error_response(
+/// Answer a failed validation to whichever kind of client submitted it.
+///
+/// Pure JSON callers get `422` with `message` and per-field `errors`; Inertia
+/// visits and plain form posts get the errors flashed and a `303 See Other`
+/// back to `redirect_path` under the configured route prefix.
+pub(crate) fn validation_error_response(
     request: &Request,
     config: &AuthConfig,
     redirect_path: &str,

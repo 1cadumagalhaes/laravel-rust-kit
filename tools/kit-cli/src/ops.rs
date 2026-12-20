@@ -1430,6 +1430,206 @@ pub fn render_modules_registered(
     }
     out.push_str("}\n");
 
+    let notif_actor_param = if has_notifications { "actor" } else { "_actor" };
+    out.push_str("\npub async fn unread_notifications_count(\n");
+    out.push_str(&format!(
+        "    {notif_actor_param}: &kit_core::ActorContext,\n"
+    ));
+    out.push_str(") -> i64 {\n");
+    if has_notifications {
+        out.push_str("    let (Some(account_id), Some(user_id)) = (actor.active_account_id, actor.user_id) else {\n");
+        out.push_str("        return 0;\n");
+        out.push_str("    };\n");
+        out.push_str("    match laravel::resolve::<kit_notifications::NotificationsService>().await {\n");
+        out.push_str("        Ok(service) => service\n");
+        out.push_str("            .unread_count(account_id, user_id)\n");
+        out.push_str("            .await\n");
+        out.push_str("            .map(i64::from)\n");
+        out.push_str("            .unwrap_or(0),\n");
+        out.push_str("        Err(_) => 0,\n");
+        out.push_str("    }\n");
+    } else {
+        out.push_str("    0\n");
+    }
+    out.push_str("}\n");
+
+    let flags_actor_param = if has_flags { "actor" } else { "_actor" };
+    out.push_str("\npub async fn evaluated_flags_and_experiments(\n");
+    out.push_str(&format!(
+        "    {flags_actor_param}: &kit_core::ActorContext,\n"
+    ));
+    out.push_str(") -> (\n");
+    out.push_str("    std::collections::BTreeMap<String, bool>,\n");
+    out.push_str("    std::collections::BTreeMap<String, String>,\n");
+    out.push_str(") {\n");
+    if has_flags {
+        out.push_str("    let mut active_flags = std::collections::BTreeMap::new();\n");
+        out.push_str("    let mut active_experiments = std::collections::BTreeMap::new();\n");
+        out.push_str("    if !actor.is_authenticated() {\n");
+        out.push_str("        return (active_flags, active_experiments);\n");
+        out.push_str("    }\n");
+        out.push_str("    let Ok(service) = laravel::resolve::<kit_flags::FlagsService>().await else {\n");
+        out.push_str("        return (active_flags, active_experiments);\n");
+        out.push_str("    };\n");
+        out.push_str("    if let Ok(flags) = service.list_flags().await {\n");
+        out.push_str("        for flag in flags {\n");
+        out.push_str("            if let Ok(enabled) = service\n");
+        out.push_str("                .evaluate_for_context(&flag.flag_key, actor.user_id, actor.active_account_id)\n");
+        out.push_str("                .await\n");
+        out.push_str("            {\n");
+        out.push_str("                active_flags.insert(flag.flag_key, enabled);\n");
+        out.push_str("            }\n");
+        out.push_str("        }\n");
+        out.push_str("    }\n");
+        out.push_str("    let subject = actor\n");
+        out.push_str("        .user_id\n");
+        out.push_str("        .map(kit_core::controls::ExperimentSubject::User)\n");
+        out.push_str("        .or_else(|| {\n");
+        out.push_str("            actor\n");
+        out.push_str("                .active_account_id\n");
+        out.push_str("                .map(kit_core::controls::ExperimentSubject::Account)\n");
+        out.push_str("        });\n");
+        out.push_str("    if let Some(subject) = subject\n");
+        out.push_str("        && let Ok(experiments) = service.list_experiments().await\n");
+        out.push_str("    {\n");
+        out.push_str("        for experiment in experiments {\n");
+        out.push_str("            if experiment.status != kit_flags::ExperimentStatus::Running {\n");
+        out.push_str("                continue;\n");
+        out.push_str("            }\n");
+        out.push_str("            if let Ok(Some(assignment)) = kit_core::controls::ExperimentAssigner::assign(\n");
+        out.push_str("                &*service,\n");
+        out.push_str("                &experiment.experiment_key,\n");
+        out.push_str("                &subject,\n");
+        out.push_str("            )\n");
+        out.push_str("            .await\n");
+        out.push_str("            {\n");
+        out.push_str("                let _ = kit_core::controls::ExperimentAssigner::record_exposure(\n");
+        out.push_str("                    &*service,\n");
+        out.push_str("                    &assignment,\n");
+        out.push_str("                )\n");
+        out.push_str("                .await;\n");
+        out.push_str("                active_experiments.insert(experiment.experiment_key, assignment.variant);\n");
+        out.push_str("            }\n");
+        out.push_str("        }\n");
+        out.push_str("    }\n");
+        out.push_str("    (active_flags, active_experiments)\n");
+    } else {
+        out.push_str("    (\n");
+        out.push_str("        std::collections::BTreeMap::new(),\n");
+        out.push_str("        std::collections::BTreeMap::new(),\n");
+        out.push_str("    )\n");
+    }
+    out.push_str("}\n");
+
+    out.push_str("\npub async fn dashboard_metrics_json(\n");
+    out.push_str("    actor: &kit_core::ActorContext,\n");
+    out.push_str("    range: &str,\n");
+    out.push_str(") -> serde_json::Value {\n");
+    out.push_str("    crate::modules::metrics::dashboard_metrics_json(\n");
+    out.push_str("        actor,\n");
+    out.push_str("        range,\n");
+    out.push_str("        crate::modules::metrics::InstalledMetricsCapabilities {\n");
+    out.push_str(&format!("            tenancy: {has_tenancy},\n"));
+    out.push_str(&format!("            billing: {has_billing},\n"));
+    out.push_str(&format!("            storage: {has_storage},\n"));
+    out.push_str(&format!("            notifications: {has_notifications},\n"));
+    out.push_str(&format!("            api: {has_api},\n"));
+    out.push_str(&format!("            flags: {has_flags},\n"));
+    out.push_str("        },\n");
+    out.push_str("        unread_notifications_count(actor).await,\n");
+    out.push_str("    )\n");
+    out.push_str("    .await\n");
+    out.push_str("}\n");
+
+    out.push_str("\npub async fn analytics_props_json(\n");
+    out.push_str("    actor: &kit_core::ActorContext,\n");
+    out.push_str("    range: &str,\n");
+    out.push_str("    provider: &str,\n");
+    out.push_str("    granularity: &str,\n");
+    out.push_str(") -> serde_json::Value {\n");
+    out.push_str("    crate::modules::metrics::analytics_props_json(\n");
+    out.push_str("        actor,\n");
+    out.push_str("        range,\n");
+    out.push_str("        provider,\n");
+    out.push_str("        granularity,\n");
+    out.push_str("        crate::modules::metrics::InstalledMetricsCapabilities {\n");
+    out.push_str(&format!("            tenancy: {has_tenancy},\n"));
+    out.push_str(&format!("            billing: {has_billing},\n"));
+    out.push_str(&format!("            storage: {has_storage},\n"));
+    out.push_str(&format!("            notifications: {has_notifications},\n"));
+    out.push_str(&format!("            api: {has_api},\n"));
+    out.push_str(&format!("            flags: {has_flags},\n"));
+    out.push_str("        },\n");
+    out.push_str("    )\n");
+    out.push_str("    .await\n");
+    out.push_str("}\n");
+
+    let exp_actor_param = if has_flags { "actor" } else { "_actor" };
+    let exp_key_param = if has_flags {
+        "experiment_key"
+    } else {
+        "_experiment_key"
+    };
+    let out_key_param = if has_flags {
+        "outcome_key"
+    } else {
+        "_outcome_key"
+    };
+    out.push_str("\npub async fn record_demo_experiment_outcome(\n");
+    out.push_str(&format!(
+        "    {exp_actor_param}: &kit_core::ActorContext,\n"
+    ));
+    out.push_str(&format!("    {exp_key_param}: &str,\n"));
+    out.push_str(&format!("    {out_key_param}: &str,\n"));
+    out.push_str(") -> bool {\n");
+    if has_flags {
+        out.push_str("    if !actor.is_authenticated() {\n");
+        out.push_str("        return false;\n");
+        out.push_str("    }\n");
+        out.push_str("    let Some(subject) = actor\n");
+        out.push_str("        .user_id\n");
+        out.push_str("        .map(kit_core::controls::ExperimentSubject::User)\n");
+        out.push_str("        .or_else(|| {\n");
+        out.push_str("            actor\n");
+        out.push_str("                .active_account_id\n");
+        out.push_str("                .map(kit_core::controls::ExperimentSubject::Account)\n");
+        out.push_str("        })\n");
+        out.push_str("    else {\n");
+        out.push_str("        return false;\n");
+        out.push_str("    };\n");
+        out.push_str("    let Ok(service) = laravel::resolve::<kit_flags::FlagsService>().await else {\n");
+        out.push_str("        return false;\n");
+        out.push_str("    };\n");
+        out.push_str("    let Ok(Some(assignment)) = kit_core::controls::ExperimentAssigner::assign(\n");
+        out.push_str("        &*service,\n");
+        out.push_str("        experiment_key,\n");
+        out.push_str("        &subject,\n");
+        out.push_str("    )\n");
+        out.push_str("    .await\n");
+        out.push_str("    else {\n");
+        out.push_str("        return false;\n");
+        out.push_str("    };\n");
+        out.push_str("    let _ = kit_core::controls::ExperimentAssigner::record_exposure(\n");
+        out.push_str("        &*service,\n");
+        out.push_str("        &assignment,\n");
+        out.push_str("    )\n");
+        out.push_str("    .await;\n");
+        out.push_str("    let outcome = kit_core::controls::ExperimentOutcome {\n");
+        out.push_str("        experiment_key: experiment_key.to_owned(),\n");
+        out.push_str("        variant: assignment.variant,\n");
+        out.push_str("        subject,\n");
+        out.push_str("        outcome_key: outcome_key.to_owned(),\n");
+        out.push_str("        value: None,\n");
+        out.push_str("    };\n");
+        out.push_str("    service\n");
+        out.push_str("        .record_outcome_idempotent(&outcome, None)\n");
+        out.push_str("        .await\n");
+        out.push_str("        .unwrap_or(false)\n");
+    } else {
+        out.push_str("    false\n");
+    }
+    out.push_str("}\n");
+
     let has_module_exports = has_auth
         || has_tenancy
         || has_billing

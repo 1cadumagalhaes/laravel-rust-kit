@@ -263,6 +263,18 @@ impl NotificationsService {
         &self.channels
     }
 
+    /// Deliver one notification, exactly like [`Self::dispatch`].
+    ///
+    /// # Errors
+    ///
+    /// Returns the same errors as [`Self::dispatch`].
+    pub async fn send(
+        &self,
+        input: DispatchNotificationInput,
+    ) -> Result<DispatchOutcome, NotificationError> {
+        self.dispatch(input).await
+    }
+
     /// Dispatch a notification.
     ///
     /// # Errors
@@ -742,6 +754,97 @@ impl NotificationsService {
             .map_err(|error| NotificationError::Database(error.to_string()))?;
             let count = count.unwrap_or(0);
             Ok(u32::try_from(count.max(0)).unwrap_or(u32::MAX))
+        }
+        #[cfg(not(feature = "postgres"))]
+        {
+            let _ = (account_id, user_id);
+            Err(NotificationError::Database(
+                "postgres feature is disabled".to_owned(),
+            ))
+        }
+    }
+
+    /// Unread count plus the newest unread notification for
+    /// `(account_id, user_id)`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`NotificationError::Database`] on query failure.
+    pub async fn unread_summary(
+        &self,
+        account_id: AccountId,
+        user_id: UserId,
+    ) -> Result<(u32, Option<NotificationDto>), NotificationError> {
+        #[cfg(feature = "postgres")]
+        {
+            use laravel::db;
+
+            #[derive(Debug, db::FromRow)]
+            struct NotificationRow {
+                id: Uuid,
+                account_id: Uuid,
+                user_id: Uuid,
+                category: String,
+                kind: String,
+                title: String,
+                body: String,
+                action_url: Option<String>,
+                payload: serde_json::Value,
+                dedup_key: Option<String>,
+                read_at: Option<jiff::Timestamp>,
+                created_at: jiff::Timestamp,
+            }
+
+            let account_uuid = account_id.as_uuid();
+            let user_uuid = user_id.as_uuid();
+            let (count, row) =
+                kit_core::tenancy::with_tenant_tx(account_id, async move |tx| {
+                    let count = db::query!(
+                        tx,
+                        "SELECT count(*)
+                        FROM notifications
+                        WHERE account_id = {account_uuid}
+                          AND user_id = {user_uuid}
+                          AND read_at IS NULL"
+                    )
+                    .scalar::<i64>()
+                    .await?
+                    .unwrap_or(0);
+
+                    let row = db::query!(
+                        tx,
+                        "SELECT id, account_id, user_id, category, kind, title, body,
+                                action_url, payload, dedup_key, read_at, created_at
+                        FROM notifications
+                        WHERE account_id = {account_uuid}
+                          AND user_id = {user_uuid}
+                          AND read_at IS NULL
+                        ORDER BY created_at DESC, id DESC
+                        LIMIT 1"
+                    )
+                    .select_one_as::<NotificationRow>()
+                    .await?;
+                    Ok((count, row))
+                })
+                .await
+                .map_err(|error| NotificationError::Database(error.to_string()))?;
+
+            let count = u32::try_from(count.max(0)).unwrap_or(u32::MAX);
+            let latest = row.map(|row| NotificationDto {
+                id: row.id,
+                account_id: AccountId::from_uuid(row.account_id),
+                user_id: UserId::from_uuid(row.user_id),
+                category: row.category,
+                kind: row.kind,
+                title: row.title,
+                body: row.body,
+                action_url: row.action_url,
+                payload: row.payload,
+                dedup_key: row.dedup_key,
+                read_at: row.read_at.map(IsoDateTime::from_timestamp),
+                created_at: IsoDateTime::from_timestamp(row.created_at),
+            });
+            Ok((count, latest))
         }
         #[cfg(not(feature = "postgres"))]
         {

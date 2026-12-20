@@ -6,6 +6,9 @@
 //! deduplicates by type, so the kit core boots exactly once.
 
 use kit_core::KitCoreServiceProvider;
+use kit_core::inertia::NavItemDto;
+use kit_core::registries::NavigationRegistryExt;
+use laravel::container::Registrar;
 use laravel::foundation::{Providers, ServiceProvider};
 
 /// The application's own providers.
@@ -16,5 +19,17 @@ impl ServiceProvider for AppProductServiceProvider {
     fn providers(&self, providers: &mut Providers) {
         providers.add(KitCoreServiceProvider);
         providers.add(crate::modules::projects::ProjectsServiceProvider);
+    }
+
+    fn register(&self, app: &mut Registrar) {
+        app.navigation().register(NavItemDto::new(
+            "analytics",
+            "product",
+            "Analytics",
+            "/analytics",
+            "bar-chart-3",
+            None,
+            10,
+        ));
     }
 }

@@ -19,7 +19,10 @@ use laravel::routing::{Params, Router};
 use serde_json::{Map, Value, json};
 use uuid::Uuid;
 
-use crate::authz::{PERM_BILLING_MANAGE, PERM_FLAGS_MANAGE, PERM_USERS_MANAGE, require_platform_admin};
+use crate::authz::{
+    PERM_BILLING_MANAGE, PERM_FLAGS_MANAGE, PERM_FLAGS_READ, PERM_USERS_MANAGE,
+    require_platform_admin,
+};
 use crate::dto::{AccountsFilter, AuditFilter, BillingFilter, JobsFilter, UsersFilter};
 use crate::error::AdminError;
 use crate::provider::{DEFAULT_ROUTE_PREFIX, normalize_prefix};
@@ -69,6 +72,7 @@ pub fn register_admin_routes_with_prefix(route: &mut Router, prefix: &str) {
         scoped!(billing_audit_note),
     );
     route.get(&format!("{base}/flags"), flags_index);
+    route.post(&format!("{base}/flags/evaluate"), flags_evaluate);
     route.post(&format!("{base}/flags"), scoped!(flags_store));
     route.put(
         &format!("{base}/flags/{{key}}"),
@@ -191,6 +195,49 @@ async fn flags_index(service: Inject<AdminService>, request: Request) -> Respons
     };
     match service.flags_page(&actor).await {
         Ok(props) => render_page(props).into_response(),
+        Err(error) => admin_error_response(&error),
+    }
+}
+
+/// Evaluate one feature flag for an explicit or active subject.
+///
+/// The permission check runs before the body is parsed, so an unauthorized
+/// caller always receives `401`/`403` rather than `400`.
+async fn flags_evaluate(service: Inject<AdminService>, request: Request) -> Response {
+    let actor = match require_admin(&request, PERM_FLAGS_READ) {
+        Ok(actor) => actor,
+        Err(response) => return response,
+    };
+    let body = match body_map(&request) {
+        Ok(body) => body,
+        Err(response) => return response,
+    };
+    let Some(flag_key) = string_field(&body, &["flagKey", "flag_key"]) else {
+        return error_json(StatusCode::BAD_REQUEST, "flagKey is required");
+    };
+    let account_id = match optional_id_field(&body, &["accountId", "account_id"], ACCOUNT_ID_TYPE_MESSAGE) {
+        Ok(Some(raw)) => match AccountId::parse(&raw) {
+            Ok(account_id) => Some(account_id),
+            Err(_) => {
+                return error_json(StatusCode::BAD_REQUEST, "invalid accountId");
+            }
+        },
+        Ok(None) => actor.active_account_id,
+        Err(response) => return response,
+    };
+    let user_id = match optional_id_field(&body, &["userId", "user_id"], USER_ID_TYPE_MESSAGE) {
+        Ok(Some(raw)) => match UserId::parse(&raw) {
+            Ok(user_id) => Some(user_id),
+            Err(_) => return error_json(StatusCode::BAD_REQUEST, "invalid userId"),
+        },
+        Ok(None) => actor.user_id,
+        Err(response) => return response,
+    };
+    match service
+        .evaluate_flag(&actor, &flag_key, account_id, user_id)
+        .await
+    {
+        Ok(evaluation) => Json(evaluation).into_response(),
         Err(error) => admin_error_response(&error),
     }
 }
@@ -603,6 +650,36 @@ fn bool_field(body: &Map<String, Value>, keys: &[&str]) -> Option<bool> {
     keys.iter()
         .find_map(|key| body.get(*key))
         .and_then(Value::as_bool)
+}
+
+/// `400` message for a non-string `accountId`.
+const ACCOUNT_ID_TYPE_MESSAGE: &str = "accountId must be a valid UUID";
+/// `400` message for a non-string `userId`.
+const USER_ID_TYPE_MESSAGE: &str = "userId must be a valid UUID";
+
+/// Read an optional identifier field.
+///
+/// Returns `Ok(None)` when the field is omitted, `null`, or blank, so the
+/// caller can apply its own default, and `Ok(Some(raw))` for a non-empty
+/// string. A non-string value is a `400` with `message`: silently ignoring it
+/// would evaluate a different subject than the caller asked for.
+fn optional_id_field(
+    body: &Map<String, Value>,
+    keys: &[&str],
+    message: &'static str,
+) -> Result<Option<String>, Response> {
+    match keys.iter().find_map(|key| body.get(*key)) {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(raw)) => {
+            let trimmed = raw.trim();
+            if trimmed.is_empty() {
+                Ok(None)
+            } else {
+                Ok(Some(trimmed.to_owned()))
+            }
+        }
+        Some(_) => Err(error_json(StatusCode::BAD_REQUEST, message)),
+    }
 }
 
 fn is_inertia_request(request: &Request) -> bool {

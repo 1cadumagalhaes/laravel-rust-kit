@@ -26,9 +26,11 @@ use kit_core::{AccountId, AuditRegistry, IsoDateTime, UserId};
 use laravel::auth::Auth;
 use laravel::db::{self, FromRow, Row};
 use laravel::http::{Json, Redirect, Request, Response, StatusCode};
+use laravel::inertia::ValidationErrors;
 use laravel::rate_limit::{self, Limit};
 use laravel::session::Session;
 use laravel::view::Html;
+use serde_json::{Map, Value};
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
@@ -38,6 +40,7 @@ use crate::dto::{MagicLinkPageMode, MagicLinkPageProps};
 use crate::error::AuthError;
 use crate::mail::AuthMailService;
 use crate::permissions::audit_actions;
+use crate::provider::{validation_error_response, wants_pure_json};
 use crate::user::{
     AuthUser, all_app_key_bytes, app_key_bytes, find_user_by_email, find_user_by_id, hmac_sha256,
     normalize_email, sign_app_url,
@@ -51,13 +54,6 @@ pub const GENERIC_MAGIC_LINK_MESSAGE: &str =
 /// Generic error message returned when a magic link is invalid, expired, or
 /// already consumed.
 pub const GENERIC_MAGIC_LINK_INVALID: &str = "This sign-in link is invalid or has expired.";
-
-/// Input payload accepted by `POST /auth/magic-link` (JSON or form-encoded).
-#[derive(Debug, Clone)]
-#[laravel::input]
-struct MagicLinkRequestInput {
-    email: String,
-}
 
 /// Row returned by the atomic single-use `UPDATE ... RETURNING` consume query.
 #[derive(Debug, Clone)]
@@ -428,7 +424,10 @@ pub async fn show_request_page(request: Request) -> laravel::Result<Response> {
 /// `POST /auth/magic-link` — CSRF-protected endpoint that requests a magic
 /// sign-in link and always returns the same generic response.
 ///
-/// Rate-limit exhaustion returns `429 Too Many Requests`.
+/// Pure JSON callers keep the exact contract: `422` for a blank address, `429`
+/// when rate-limited, and the generic `200` body either way. Inertia browser
+/// submits get the error flashed with a `303` back to the request page, and the
+/// same generic sentence flashed on success.
 ///
 /// # Errors
 ///
@@ -442,23 +441,71 @@ pub async fn send_magic_link(request: Request) -> laravel::Result<Response> {
         return Err(AuthError::DisabledFeature.into_laravel());
     }
 
-    let input: MagicLinkRequestInput = request.parse()?;
+    let input = request.parse::<Map<String, Value>>()?;
+    let raw_email = input
+        .get("email")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_owned();
+    let normalized = normalize_email(&raw_email);
+    let pure_json = wants_pure_json(&request);
+    if !pure_json {
+        let message = if normalized.is_empty() {
+            Some("The email field is required.")
+        } else if crate::password::is_valid_email(&normalized) {
+            None
+        } else {
+            Some("The email field must be a valid email address.")
+        };
+        if let Some(message) = message {
+            return Ok(validation_error_response(
+                &request,
+                service.config(),
+                "/auth/magic-link",
+                ValidationErrors::new().with("email", message),
+            ));
+        }
+    }
+
     let mail = laravel::resolve::<AuthMailService>().await?;
     let audit = resolve_audit().await;
     let requested_ip = request.ip().to_string();
 
-    service
-        .request_link(&input.email, Some(&requested_ip), &mail, audit.as_ref())
+    if let Err(error) = service
+        .request_link(&raw_email, Some(&requested_ip), &mail, audit.as_ref())
         .await
-        .map_err(AuthError::into_laravel)?;
+    {
+        if pure_json {
+            return Err(error.into_laravel());
+        }
+        let message = match &error {
+            AuthError::RateLimited => {
+                Some("Too many magic link requests. Please try again later.".to_owned())
+            }
+            AuthError::Validation(message) => Some(message.clone()),
+            _ => None,
+        };
+        let Some(message) = message else {
+            return Err(error.into_laravel());
+        };
+        return Ok(validation_error_response(
+            &request,
+            service.config(),
+            "/auth/magic-link",
+            ValidationErrors::new().with("email", message),
+        ));
+    }
 
-    if request.expects_json() && !is_inertia_visit(&request) {
+    if pure_json {
         Ok(Response::new(Json(serde_json::json!({
             "status": GENERIC_MAGIC_LINK_MESSAGE,
         }))))
     } else {
+        let prefix = service.config().route_prefix.trim_end_matches('/');
         Ok(Response::new(
-            Redirect::back().with("status", GENERIC_MAGIC_LINK_MESSAGE),
+            Redirect::to(format!("{prefix}/auth/magic-link"))
+                .status(StatusCode::SEE_OTHER)
+                .with("status", GENERIC_MAGIC_LINK_MESSAGE),
         ))
     }
 }

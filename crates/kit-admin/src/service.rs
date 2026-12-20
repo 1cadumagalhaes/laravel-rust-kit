@@ -13,7 +13,7 @@ use kit_core::i18n::IsoDateTime;
 use kit_core::tenancy::{AccountId, ActorContext, UserId};
 use kit_flags::{
     CreateExperimentInput, CreateFlagInput, ExperimentDto, ExperimentResultsDto, FeatureFlagDto,
-    FlagsService, UpdateExperimentInput, UpdateFlagInput, UpsertFlagRuleInput,
+    FlagScopeType, FlagsService, UpdateExperimentInput, UpdateFlagInput, UpsertFlagRuleInput,
 };
 use laravel::db;
 use serde_json::{Value, json};
@@ -34,12 +34,17 @@ use crate::dto::{
     AdminBillingPageProps, AdminDashboardPageProps, AdminFailedJobDto, AdminFlagsPageProps,
     AdminJobDto, AdminJobsPageProps, AdminPaymentDto, AdminSubscriptionDto, AdminUserDetailDto,
     AdminUserDetailPageProps, AdminUserDto, AdminUsersPageProps, AuditEventDto, AuditFilter,
-    BillingFilter, JobsFilter, PaginationMeta, UsersFilter,
+    BillingFilter, FlagEvaluationDto, JobsFilter, PaginationMeta, UsersFilter,
 };
 use crate::error::AdminError;
 
 /// Maximum accepted length for a billing audit note.
 const MAX_AUDIT_NOTE_LEN: usize = 2_000;
+
+/// Rollout bucketing domain, kept identical to `kit-flags`
+/// `FLAG_ROLLOUT_DOMAIN` so an evaluation here matches
+/// [`FlagsService::evaluate_for_context`].
+const FLAG_ROLLOUT_DOMAIN: &str = "flag_rollout";
 
 /// Maximum accepted length for a billing audit note's subject.
 pub const MAX_AUDIT_SUBJECT_LEN: usize = 200;
@@ -585,6 +590,120 @@ impl AdminService {
             flags,
             experiments,
             results,
+        })
+    }
+
+    /// Evaluate one feature flag for an explicit or active subject.
+    ///
+    /// The returned `enabled` is guaranteed identical to
+    /// [`FlagsService::evaluate_for_context`] for the same subject; the extra
+    /// fields explain which rule won and which rollout bucket was drawn.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`AdminError::Unauthenticated`] or [`AdminError::Forbidden`]
+    /// for a non-platform-admin actor, [`AdminError::Flags`] for an invalid
+    /// key, and [`AdminError::Flags`] when the flags store fails.
+    pub async fn evaluate_flag(
+        &self,
+        actor: &ActorContext,
+        flag_key: &str,
+        account_id: Option<AccountId>,
+        user_id: Option<UserId>,
+    ) -> Result<FlagEvaluationDto, AdminError> {
+        require_platform_admin(actor, PERM_FLAGS_READ)?;
+        kit_flags::validate_slug(flag_key, "flag_key")?;
+        let flag = match self.flags.get_flag(flag_key).await {
+            Ok(flag) => flag,
+            Err(kit_flags::FlagsError::NotFound(_)) => {
+                return Ok(FlagEvaluationDto {
+                    flag_key: flag_key.to_owned(),
+                    enabled: false,
+                    reason: "flag_not_found".to_owned(),
+                    rollout_percentage: 0,
+                    bucket: None,
+                    matched_rule_scope: None,
+                });
+            }
+            Err(error) => return Err(error.into()),
+        };
+
+        let subject = if let Some(user) = user_id {
+            format!("user:{user}")
+        } else if let Some(account) = account_id {
+            format!("account:{account}")
+        } else {
+            "global".to_owned()
+        };
+        let bucket = kit_flags::sha256_bucket_10_000(
+            FLAG_ROLLOUT_DOMAIN,
+            &flag.salt,
+            &flag.flag_key,
+            &subject,
+        );
+
+        let user_uuid = user_id.map(|user| user.as_uuid());
+        let account_uuid = account_id.map(|account| account.as_uuid());
+        let matched_rule = flag
+            .rules
+            .iter()
+            .find(|rule| rule.scope_type == FlagScopeType::User && rule.scope_id == user_uuid)
+            .or_else(|| {
+                flag.rules.iter().find(|rule| {
+                    rule.scope_type == FlagScopeType::Account && rule.scope_id == account_uuid
+                })
+            })
+            .or_else(|| {
+                flag.rules.iter().find(|rule| {
+                    rule.scope_type == FlagScopeType::Global && rule.scope_id.is_none()
+                })
+            });
+
+        let (enabled, reason, rollout_percentage, matched_rule_scope) = match matched_rule {
+            Some(rule) => {
+                let scope = rule.scope_type.as_str().to_owned();
+                match rule.rollout_percentage {
+                    None => {
+                        if rule.enabled {
+                            (true, "rule_enabled", 100, Some(scope))
+                        } else {
+                            (false, "rule_disabled", 0, Some(scope))
+                        }
+                    }
+                    Some(percentage) => {
+                        if !rule.enabled {
+                            (false, "rule_disabled", percentage, Some(scope))
+                        } else if kit_flags::is_in_rollout(bucket, percentage) {
+                            (true, "rule_rollout_match", percentage, Some(scope))
+                        } else {
+                            (false, "rule_rollout_miss", percentage, Some(scope))
+                        }
+                    }
+                }
+            }
+            None => {
+                if !flag.enabled {
+                    (false, "baseline_disabled", flag.rollout_percentage, None)
+                } else if kit_flags::is_in_rollout(bucket, flag.rollout_percentage) {
+                    (
+                        true,
+                        "baseline_rollout_match",
+                        flag.rollout_percentage,
+                        None,
+                    )
+                } else {
+                    (false, "baseline_rollout_miss", flag.rollout_percentage, None)
+                }
+            }
+        };
+
+        Ok(FlagEvaluationDto {
+            flag_key: flag.flag_key,
+            enabled,
+            reason: reason.to_owned(),
+            rollout_percentage,
+            bucket: Some(bucket),
+            matched_rule_scope,
         })
     }
 

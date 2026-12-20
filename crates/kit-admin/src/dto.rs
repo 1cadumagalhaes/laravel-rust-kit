@@ -670,6 +670,24 @@ impl InertiaPage for AdminFlagsPageProps {
     const COMPONENT: &'static str = "Admin/Flags";
 }
 
+/// Result of evaluating a feature flag for an explicit or active subject.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FlagEvaluationDto {
+    /// Feature flag key.
+    pub flag_key: String,
+    /// Final evaluated boolean value.
+    pub enabled: bool,
+    /// Human-readable evaluation reason.
+    pub reason: String,
+    /// Effective rollout percentage (`0..=100`).
+    pub rollout_percentage: u8,
+    /// Deterministic SHA-256 rollout bucket (`0..10_000`), or `None` when the flag does not exist.
+    pub bucket: Option<u32>,
+    /// Winning override rule scope (`"user"`, `"account"`, or `"global"`), or `None` for baseline.
+    pub matched_rule_scope: Option<String>,
+}
+
 /// Props for the `Admin/Audit` page.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
