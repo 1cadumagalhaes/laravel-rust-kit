@@ -5,7 +5,8 @@ artifact is one OCI image with a statically-known process contract, one PostgreS
 environment variables. It runs on a single VPS, Docker Swarm, Kubernetes, Fly.io or Cloud Run without
 Laravel Cloud, Vercel, Redis, or any managed platform.
 
-Verified against `main@8c2f1eb`: `laravel-rust = "=0.4.0"`, PostgreSQL 17, Debian trixie runtime,
+Verified against the integrated `v1.0` tree (`main` with all Phase 4 workstreams integrated):
+`laravel-rust = "=0.4.0"`, PostgreSQL 17, Debian trixie runtime,
 `uid=10001(app)`. Numbers quoted here come from
 [`docs/phase-2/06-integration.md`](../phase-2/06-integration.md) and
 [`docs/phase-3/03-matrix-integration.md`](../phase-3/03-matrix-integration.md).
@@ -173,7 +174,7 @@ GRANT USAGE, CREATE ON SCHEMA public TO migrator_admin;
 ```
 
 ```shell
-# Step 2 — apply the schema as the owner, so every table and the _migrations ledger exist.
+# Step 2 — apply the schema as the owner, so every table and the migrations ledger exist.
 DATABASE_ADMIN_URL=postgres://migrator_admin:...@db:5432/kit_app \
   cargo run -- migrate --database admin --force
 ```
@@ -185,8 +186,8 @@ GRANT USAGE ON SCHEMA public TO app_user;
 REVOKE ALL ON ALL TABLES IN SCHEMA public FROM PUBLIC;
 GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO app_user;
 
--- `_migrations` is framework state, not application data.
-REVOKE ALL ON TABLE _migrations FROM app_user;
+-- `public.migrations` is framework state, not application data.
+REVOKE ALL ON TABLE public.migrations FROM app_user;
 
 -- Tables created by later migrations inherit the same grant.
 ALTER DEFAULT PRIVILEGES FOR ROLE migrator_admin IN SCHEMA public
@@ -203,8 +204,10 @@ DATABASE_URL=postgres://app_user:...@db:5432/kit_app          # [.env.example] r
 DATABASE_ADMIN_URL=postgres://migrator_admin:...@db:5432/kit_app # [.env.example] migrations
 ```
 
-`DATABASE_URL` configures the default `postgres` connection and **has no fallback** — an unset value
-fails at boot rather than pointing at a local socket. `DATABASE_ADMIN_URL` is optional and, when
+`DATABASE_URL` configures the default `postgres` connection with **no local-socket fallback**:
+`compose.yaml` enforces `${DATABASE_URL:?DATABASE_URL must be set}` at container boot, while the
+bare binary serves `/up` (`200`) and fails closed on `/ready`
+(`503 {"status":"degraded","database":"unavailable"}`). `DATABASE_ADMIN_URL` is optional and, when
 non-empty, registers the named `admin` connection (`src/config/database.rs`). Deploy step:
 
 ```shell
@@ -212,21 +215,53 @@ DATABASE_ADMIN_URL=... cargo run -- migrate --database admin --force
 cargo run -- migrate:status --database admin
 ```
 
-Least privilege is testable, and the Phase 3 smoke tested it: as `app_user`,
-`SELECT`/`INSERT` on `_migrations` and `UPDATE`/`DELETE` on the append-only `kit_audit_events` both
-fail with `SQLSTATE 42501`; `SET ROLE migrator_admin` and `CREATE TABLE` fail the same way; unscoped
-reads return `0` rows on every RLS table. See
+Least privilege is testable, and both the Phase 3 smoke and the Phase 4 adversarial suite tested it:
+as `app_user`, `SELECT`, `INSERT`, `UPDATE` and `DELETE` on the framework ledger `public.migrations`
+(and `UPDATE`/`DELETE` on the append-only `kit_audit_events`) all fail with `SQLSTATE 42501`;
+`SET ROLE migrator_admin` and `CREATE TABLE` fail the same way; unscoped reads return `0` rows on
+every RLS table. See
 [customization and upgrades §6](./customization-and-upgrades.md#6-postgresql-17-dual-role-migration-procedure)
 for the migrate-time workflow and the RLS template for new tables.
 
-### 4.1 `compose.yaml` fail-closed variables
+### 4.1 Verified isolation and privilege proofs (PostgreSQL 17)
+
+The Phase 4 adversarial suite (`crates/kit-integration-tests/tests/phase4_security_audit_health.rs`,
+`phase4_replay_storage.rs`) runs against a real PostgreSQL 17 cluster as `app_user`, and these are the
+verified numbers worth quoting in a review:
+
+- **RLS coverage and cross-tenant isolation:** all **`21`** RLS tables are seeded for two tenants with
+  their `ENABLE` + `FORCE ROW LEVEL SECURITY` policies in place. Bidirectional checks report **`0`**
+  unscoped rows and **`0`** cross-tenant rows in either direction (including `role_has_permissions`,
+  which is reached through the `roles` join). A cross-tenant `INSERT` fails with `SQLSTATE 42501`, a
+  cross-tenant `UPDATE`/`DELETE` affects `0` rows, and a nested cross-tenant `with_tenant_tx` inside an
+  active tenant transaction is refused.
+- **Connection-pool interleaving:** **`640`** interleaved transactions (**`32`** concurrent Tokio tasks
+  × **`20`** iterations) multiplexed over **`4`** `app_user` connections produced **`0`** GUC leaks
+  across `projects`, `storage_objects` and `billing_customers`; after the join an unscoped query
+  returns `0` rows and an empty `app.current_account_id` setting.
+- **`app_user` privilege audit:** `rolsuper=false`, `rolbypassrls=false`, `rolinherit=false`, it owns
+  `0` public tables, holds `0` non-DML grants, and gets `SQLSTATE 42501` on `SELECT`/`INSERT`/
+  `UPDATE`/`DELETE` against `public.migrations` — the framework ledger is `migrations`, not
+  `_migrations`.
+- **Append-only audit:** `UPDATE`, `DELETE` and `TRUNCATE` on `kit_audit_events` all fail with
+  `SQLSTATE 42501` (`6` rejections across the three statements) **for both `app_user` and
+  `migrator_admin`**, with the row count unchanged. Secret material written through the audit hook is
+  scrubbed to `[redacted]` / `[redacted-pem]`, and an organization `owner` holding a `*` wildcard — or
+  a caller spoofing `x-actor-id`/`x-platform-admin`/`x-actor-permissions` — is refused with `403` on
+  `/admin/audit` and the six admin mutation routes.
+
+What this does **not** say: RLS is not a substitute for backups, and none of it was measured against
+managed PostgreSQL providers (only a local `postgres:17-alpine` server). See
+[Phase 4 production readiness](../phase-4/02-production-readiness.md) for the full scorecard.
+
+### 4.2 `compose.yaml` fail-closed variables
 
 `docker compose config` fails when a mandatory value is missing — there is deliberately no zero-byte
 or weak default:
 
 | Variable | Status | Notes |
 |---|---|---|
-| `APP_KEY` | **mandatory** (`:?`) | `cargo run -- key:generate --show` → `base64:...` (32 bytes) |
+| `APP_KEY` | **mandatory** (`:?`) | `cargo run -- key:generate --show` → `base64:...` (32 bytes); compose refuses to start without it, and the binary itself fails closed per request (§5.4) |
 | `DATABASE_URL` | **mandatory** (`:?`) | runtime DSN |
 | `POSTGRES_PASSWORD` | **mandatory** (`:?`) | compose's own Postgres |
 | `APP_ENV` [compose] | default `production` | |
@@ -278,6 +313,31 @@ curl --resolve app.example.com:8000:127.0.0.1 https://app.example.com:8000/up
 - `INERTIA_SSR` [.env.example] is `false` by default; the release image ships no SSR bundle. Leave it
   off unless you add a Node SSR sidecar and the `bootstrap/ssr` output to the image.
 
+### 5.3 Fail-closed startup validation
+
+The process prefers to refuse to boot over running with a half-configured security surface. Every row
+below except the last two aborts with a non-zero exit before the listener binds:
+
+| Configuration | Failure mode |
+|---|---|
+| `SMTP_TLS` set to anything other than `starttls`, `implicit_tls` or `none` | boot fails (`unsupported SMTP_TLS`; the generator-side message is `invalid SMTP_TLS`) |
+| `OAUTH_ENCRYPTION_KEY` missing or malformed while `OAUTH_ENCRYPTION_KEY_ID`/`OAUTH_ENCRYPTION_PREVIOUS_KEYS` are set | boot fails; there is no unencrypted fallback |
+| `BILLING_PII_KEY` / `BILLING_PII_HASH_KEY` partial or malformed | boot fails with `invalid billing PII configuration` naming the missing half |
+| A provider webhook secret set without that provider's API credential | boot fails with every offending provider named (`STRIPE_WEBHOOK_SECRET is set but STRIPE_API_KEY is missing`, …) |
+| `APP_ENV=production` with a loopback or unspecified `APP_URL` | boot fails (§5.1) |
+| `DATABASE_URL` unset | **not** a startup abort on the bare binary: `/up` serves `200`, while `/ready` fails closed with `503 {"status":"degraded","database":"unavailable"}` (no local-socket fallback); `compose.yaml` enforces `${DATABASE_URL:?...}` at container boot |
+| `APP_KEY` missing or malformed | **not** a startup abort: the app serves, but every encrypted cookie/session route fails closed with HTTP `500` and **zero** `Set-Cookie` headers (§5.4) |
+
+### 5.4 `APP_KEY`: lazy, fail-closed encryption
+
+`templates/vue-shell/src/app.rs` resolves the encrypter lazily, and `laravel-rust 0.4.0` has no
+hard-coded or zero-byte fallback. With `APP_KEY` missing or malformed, `serve` still starts, but `Application::encrypter()` returns
+`Err(...)` (`KeyError::Missing` when unset), and every encrypted
+cookie/session route answers HTTP `500` with **`0` `Set-Cookie` headers** — a login attempt cannot
+even mint a session. `compose.yaml` additionally enforces `${APP_KEY:?APP_KEY must be set}`, so a
+Compose deployment fails at container boot instead. Either way there is no path that ships a
+zero-byte secret.
+
 ---
 
 ## 6. Health probes
@@ -292,6 +352,10 @@ Because `/ready` is the only probe that touches PostgreSQL, a brief database bli
 from rotation instead of restarting a perfectly healthy process. Do **not** point an orchestrator's
 restart probe at `/ready`.
 
+Both branches are verified: with a reachable database `/up` and `/ready` return `200` (`/ready` with
+`{"status":"ready","database":"ok"}`); with an unreachable or unconfigured database `/up` still
+returns `200` while `/ready` returns `503` with `{"status":"degraded","database":"unavailable"}`.
+
 ---
 
 ## 7. Mail drivers
@@ -302,7 +366,7 @@ restart probe at `/ready`.
 | `MAIL_MAILER` | Needed variables | Notes |
 |---|---|---|
 | `log` (default) | `MAIL_FROM_ADDRESS` | Writes the message to the log; local development and Mailpit-free demos. |
-| `smtp` | `SMTP_HOST`, `SMTP_PORT`, `SMTP_TLS`, `SMTP_USERNAME`, `SMTP_PASSWORD`, `SMTP_EHLO_NAME` | `SMTP_TLS` ∈ `starttls` (default when unset), `implicit_tls`, `none`; any other value fails boot. Credentials are only sent when `SMTP_USERNAME` is set. Port `587` default. Delivered by `kit-mail-smtp`. |
+| `smtp` | `SMTP_HOST`, `SMTP_PORT`, `SMTP_TLS`, `SMTP_USERNAME`, `SMTP_PASSWORD`, `SMTP_EHLO_NAME` | `SMTP_TLS` ∈ `starttls` (default when unset), `implicit_tls`, `none`; any other value fails closed at boot with a non-zero exit (§5.3). Credentials are only sent when `SMTP_USERNAME` is set. Port `587` default. Delivered by `kit-mail-smtp`. |
 | `resend` | `RESEND_API_KEY` | Boot fails with `resend driver requires an API key` when the key is empty. |
 | `ses` | `AWS_REGION` (default `us-east-1`) | **Requires the `ses` Cargo feature.** Without it the framework substitutes an explicit "SES unavailable" transport, so boot succeeds and every send fails — see below. |
 
@@ -372,6 +436,21 @@ Signed links: `POST /storage/objects/signed-download` and `POST /storage/objects
 URLs on the authenticated surface (they require `storage.read` / `storage.write`). The public
 download/upload endpoints (`GET`/`PUT /storage/signed`) are mounted outside session auth and CSRF
 (§10) because the URL signature **is** the authorization.
+
+Verified privacy behaviour under `app_user` (Phase 4 adversarial storage suite):
+
+- A second tenant sees `0` objects on `GET /storage/objects` (with and without `?prefix=`), and gets
+  `404` on signed-download, delete-by-key and delete-by-id; a direct `with_tenant_tx` read returns `0`
+  rows. Cross-tenant access is a `404`, never a `403` that would confirm the object exists.
+- A valid anonymous signed `GET` returns `200` with `cache-control: private, no-store` and
+  `x-content-type-options: nosniff`. A tampered `sig`, `expires` or `key`, a wrong HTTP method
+  (`PUT` on a download URL) and an expired HMAC URL all return `403`.
+- Path traversal is rejected with `400` — six traversal keys plus a signed-URL traversal attempt.
+- Active content is never rendered inline: `image/svg+xml` is served with
+  `content-disposition: attachment` and `nosniff`. Uploads above `STORAGE_MAX_UPLOAD_BYTES` return
+  `413`.
+- `DELETE` returns `204` and removes both the blob and the database row; a subsequent signed fetch is
+  `404`.
 
 ---
 
@@ -482,11 +561,25 @@ not a warning:
 > **Polar.sh does not pay out sellers registered in Brazil.** For a Brazilian entity use AbacatePay
 > or Woovi. A Polar-only deployment for a BR merchant will collect money it cannot withdraw.
 
-### 10.3 Webhook durability and scheduled reconciliation
+### 10.3 Webhook durability, retry and scheduled reconciliation
 
-Provider delivery is best-effort. Pair the webhook endpoints with a periodic reconciliation sweep
-that re-reads pending entities through each provider's `reconcile_payment` /
-`reconcile_subscription` path:
+Every delivery lands in `billing_webhook_events`, whose `UNIQUE (provider, environment, dedup_key)`
+constraint is what makes a provider retry idempotent. The lifecycle is explicit:
+
+| Row state | Next delivery for the same `dedup_key` |
+|---|---|
+| absent | Inserted, reconciled, then `status='processed'`; answers `200 {"ok":true,"duplicate":false,"eventId":"<id>"}` |
+| `processed` or `ignored` | Deduplicated without re-reconciling: `200 {"ok":true,"duplicate":true,"eventId":null}`, and `attempts` is **not** incremented |
+| `pending` (another worker is in flight) | Deduplicated idempotently, same `200 duplicate:true` response |
+| `failed` | **Recovered.** The HTTP provider path atomically claims the row with `UPDATE ... WHERE id = (SELECT id ... AND status = 'failed' FOR UPDATE SKIP LOCKED) RETURNING id`, resets `status='pending', error=NULL`, re-reconciles, and answers `200 {"ok":true,"duplicate":false,"eventId":"<id>"}` |
+
+A webhook that answered `502` because the provider API was transiently `503` therefore recovers on the
+provider's own retry, without operator intervention and without double-granting entitlements. When the
+provider gives up instead, the sweep below is the backstop.
+
+Pair the webhook endpoints with a periodic reconciliation sweep that re-reads pending entities through
+each provider's `reconcile_payment` / `reconcile_subscription` path. The sweep stays necessary because
+provider retry windows are finite:
 
 - **Woovi** retries for roughly **42.5 minutes** (8 attempts, `10 * 2^attempt` seconds) and sends
   **no signed timestamp header**, so replay protection cannot rely on clock skew — dedupe by the
@@ -495,8 +588,8 @@ that re-reads pending entities through each provider's `reconcile_payment` /
   the only thing that recovers state delivered while the endpoint was disabled.
 
 Run the sweep every 5–15 minutes from `schedule:work` and alert on: endpoints disabled upstream, rows
-stuck pending beyond the provider's retry window, and any `reconcile_*` call failing repeatedly with
-a `BillingError::Provider`.
+stuck `pending` or `failed` beyond the provider's retry window, and any `reconcile_*` call failing
+repeatedly with a `BillingError::Provider`.
 
 ### 10.4 `/mcp` hardening
 
@@ -526,6 +619,10 @@ rate-limit accounting:
 | `PRIVACY_EXPORT_URL_TTL_SECS` | `900` | `1..=604800` |
 | `PRIVACY_EXPORT_RETENTION_SECS` | `604800` | must be ≥ the URL TTL |
 | `PRIVACY_ALLOW_SELF_DELETION` | `true` | accepts only `true`/`false` |
+
+DSAR data is tenant-scoped like everything else: verified under `app_user`, a second tenant sees `0`
+rows across `privacy_consents`, `privacy_export_requests` and `privacy_deletion_requests`, and a
+download of another tenant's export answers `404`.
 
 ### 10.6 Content-Security-Policy
 
@@ -647,7 +744,7 @@ header.
 
 **Secrets and keys**
 
-- [ ] `APP_KEY` generated with `key:generate --show` and stored in the secret manager (never in git).
+- [ ] `APP_KEY` generated with `key:generate --show` and stored in the secret manager (never in git). Never ship a zero-byte or default key: `compose.yaml` refuses to boot without it, and the binary fails closed per request with `500` / `0` `Set-Cookie` headers (§5.4).
 - [ ] `DATABASE_URL`, `DATABASE_ADMIN_URL`, SMTP/Resend/SES, billing and storage credentials come
       from the secret manager, not from a committed `.env` (`.env*` is git- and docker-ignored).
 - [ ] `BILLING_PII_KEY` + `BILLING_PII_HASH_KEY` set together when billing is active (leaving both absent omits `BillingService`, so `/billing*` and `/webhooks/billing/*` fail DI resolution).
@@ -657,7 +754,7 @@ header.
 **Database**
 
 - [ ] PostgreSQL 17 with `migrator_admin` (`BYPASSRLS`, owner) and `app_user`
-      (`NOBYPASSRLS NOINHERIT`, DML only, no `_migrations` access).
+      (`NOBYPASSRLS NOINHERIT`, DML only, no `migrations` ledger access).
 - [ ] Migrations applied as `migrate --database admin --force`; `migrate:status` clean.
 - [ ] Every tenant table has `ENABLE` + `FORCE ROW LEVEL SECURITY` and the fail-closed policy.
 - [ ] Restore-from-backup drill completed once; PITR window documented (RLS does not protect a
@@ -684,7 +781,7 @@ header.
 - [ ] Webhook paths reachable from each provider's egress, body passed through byte-for-byte, and
       signature headers not stripped.
 - [ ] Replay protection relies on provider event ids, not timestamps (Woovi sends none).
-- [ ] Reconciliation cron scheduled and alerting on disabled endpoints / stuck pending events.
+- [ ] Reconciliation cron scheduled and alerting on disabled endpoints / stuck `pending` or `failed` events (provider retries are finite; see §10.3).
 
 **Mail and storage**
 

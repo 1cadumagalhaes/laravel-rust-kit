@@ -3,9 +3,9 @@
 How to extend a generated `laravel-rust-kit` application without fighting the generator, and how to
 move a generated application forward across `kit-*` and `laravel-rust` releases.
 
-Everything below is verified against `main@8c2f1eb`: `kit-cli` version `0.1.0`
-(`tools/kit-cli/Cargo.toml`, `version.workspace = true`), `laravel-rust = "=0.4.0"`
-(`Cargo.toml`, `templates/vue-shell/Cargo.toml.tmpl`), and PostgreSQL 17.
+Everything below is verified against the integrated `v1.0` tree (`main` with all Phase 4 workstreams
+integrated): `kit-cli` version `0.1.0` (`tools/kit-cli/Cargo.toml`, `version.workspace = true`),
+`laravel-rust = "=0.4.0"` (`Cargo.toml`, `templates/vue-shell/Cargo.toml.tmpl`), and PostgreSQL 17.
 
 Related: [self-hosting and deployment](./self-hosting-and-deployment.md),
 [supported vs deferred capabilities](./supported-vs-deferred.md), [PRODUCT.md](../../PRODUCT.md),
@@ -24,14 +24,16 @@ other two are conventions the tooling relies on.
 |---|---|
 | `src/modules/registered.rs` | The generated module list: `configure_app`, `configure_auth`, `register_web_routes`, `register_public_routes`, `export_module_types`, navigation and permission wiring for exactly the installed modules. |
 | `src/policies/registered.rs` | The generated policy list, declared as `pub mod registered;` next to your own policy modules. |
+| `resources/js/types/generated/*.ts` | The generated Rust → TypeScript DTOs: `index.ts` plus one file per DTO emitted for `installedModules`, tracked in `manifest.managedFiles` by `new`, `add` and `upgrade` (standalone `export-types` exports all modules without updating any manifest). |
 
-Both paths are recorded in `.kit/manifest.json` under `managedFiles` as `path → sha256 hex`.
+Every path above is recorded in `.kit/manifest.json` under `managedFiles` as `path → sha256 hex`.
 `manifest.rs` models that map as `BTreeMap<String, String>`, so the file order is deterministic in
 every diff.
 
-Any `kit-cli add` (and, once it exists, `kit-cli upgrade`) recomputes the SHA-256 of each managed
-file **before** touching the app and stops at the first mismatch with
-`KitError::CustomizedManagedFile`:
+Any `kit-cli add` and any `kit-cli upgrade` recomputes the SHA-256 of each managed
+file **before** touching the app. `add` stops at the first mismatch with
+`KitError::CustomizedManagedFile`; `upgrade` reports the same drift as an `UpgradeConflict` (exit
+`1`, zero writes — see §3.2):
 
 ```text
 managed file `src/modules/registered.rs` was modified: expected sha256 <expected>, actual <actual>.
@@ -61,9 +63,14 @@ are installed.
 | `resources/js/types/generated/*.ts` | `ts-rs 12.0.1` | Deterministic Rust → TypeScript contract export. Regenerate with `cargo run --bin export_types` (writes `resources/js/types/generated/`) or `kit-cli export-types --out <dir>`. Commit the result: CI runs `cargo run --locked --bin export_types` then `git diff --exit-code resources/js/types/generated`. |
 | `src/config/kit.rs` | `kit-cli new` | Compile-time product metadata: `APP_NAME`, `ACCOUNT_MODE`, `MAIL_DRIVER`, `BILLING_PROVIDERS`, `DEFAULT_LOCALE` (`"en"`), `DEFAULT_TIMEZONE` (`"UTC"`). These are deliberately **not** runtime env vars, so a deployment cannot silently disagree with the compiled account mode or provider list. One exception: `APP_NAME` is also readable from the environment — `src/app.rs` only falls back to `kit::APP_NAME` when `APP_NAME` is unset. |
 
-`resources/js/types/generated/*.ts` are **not** listed in `manifest.managedFiles` today. Editing them
-by hand therefore does not trip `CustomizedManagedFile`; the CI `git diff --exit-code` step is the
-only guard, and the next export overwrites your edit. Treat that directory as read-only in practice.
+`resources/js/types/generated/*.ts` **are** tracked in `manifest.managedFiles`: `index.ts` plus one
+file per DTO emitted for `installedModules`, written and tracked by `kit-cli new`, `kit-cli add` and
+`kit-cli upgrade` (while `kit-cli export-types --out <dir>` writes the all-module DTO set without
+updating any manifest). A hand edit is therefore visible drift —
+`kit-cli doctor` fails `generated_types_sync` and `kit-cli upgrade` reports the file as a `modified`
+conflict (resolved only by restoring the bytes or by `--overwrite-conflicts`). The CI
+`git diff --exit-code` step stays the authoritative check, so treat that directory as read-only in
+practice.
 
 ### 1.3 User-owned — never overwritten by `kit-cli`
 
@@ -87,8 +94,9 @@ existing target). Everything here belongs to you:
 
 ## 2. Exact CLI workflows
 
-`kit-cli` exposes four subcommands on `main@8c2f1eb`. There is no `upgrade` and no `doctor` yet —
-see §3.
+`kit-cli` exposes six subcommands: `new`, `add`, `status`, `upgrade`, `doctor` and `export-types`.
+Every command that reads a generated application takes `--app <dir>`; `new` takes the target
+directory positionally and `export-types` takes `--out <dir>`.
 
 ### 2.1 `kit-cli new <dir>`
 
@@ -148,12 +156,13 @@ only after you publish them yourself — see
 5. `depends_on` satisfied (`MissingDependencies`). Current graph: `auth` → none; `tenancy` →
    `auth`; `flags` → `auth`; `storage` → `auth`; `admin` → `auth, flags`; `api` → `tenancy`;
    `mcp` → `api`; `billing`/`oauth`/`notifications` → `tenancy`; `privacy` → `storage`;
-6. both managed files match their recorded SHA-256 (`CustomizedManagedFile`);
+6. every `managedFiles` entry matches its recorded SHA-256 — both registration files and each
+   generated DTO (`CustomizedManagedFile`);
 7. no scaffold target already exists (`FileConflict`, listing every clashing path);
 8. `Cargo.toml` parses and does not already declare the crate or its provider crates
    (`CargoToml`, `CargoDependencyConflict`).
 
-Then it rewrites the two managed files, appends the manifest entry, adds the dependency line and
+Then it rewrites the managed files, appends the manifest entry, adds the dependency line and
 creates the module's scaffold files under the `.kit/.lock` guard.
 
 ```shell
@@ -186,7 +195,8 @@ branch without parsing prose.
 
 | Code | Meaning | Fix |
 |---|---|---|
-| `CustomizedManagedFile` | `src/modules/registered.rs` or `src/policies/registered.rs` no longer matches its recorded SHA-256 (or is missing). | Move your code out of the managed file, `git checkout` it, retry. |
+| `CustomizedManagedFile` | Any `manifest.managedFiles` entry (`src/modules/registered.rs`, `src/policies/registered.rs`, or `resources/js/types/generated/*.ts`) no longer matches its recorded SHA-256 (or is missing). | Move your code out of the managed file, `git checkout` it, retry. |
+| `UpgradeConflict` | `kit-cli upgrade` found managed files whose on-disk bytes differ from the rendered output (`conflicts[]` with `reason: modified \| missing \| untracked`). Nothing was written. | Re-run with `--overwrite-conflicts` to back the files up under `.kit/backups/` and overwrite them, or reconcile them by hand (§3.2). |
 | `MissingDependencies` | `missing[]` lists the ids that are not installed yet. | `kit-cli add` the dependencies first, in dependency order. |
 | `AlreadyInstalled` | The module id is already in `installedModules`. | Nothing to do; inspect `status`. |
 | `FileConflict` | `paths[]` lists scaffold targets that already exist. | Delete or move your version of those files, retry. |
@@ -203,25 +213,186 @@ branch without parsing prose.
 
 ---
 
-## 3. `kit-cli upgrade` and `kit-cli doctor` — provisional
+## 3. `kit-cli upgrade` and `kit-cli doctor`
 
-> [!NOTE]
-> `kit-cli upgrade` and `kit-cli doctor` do **not** exist on `main@8c2f1eb`. They are Wave 4.1 sibling
-> deliverables of this guide, implemented in `P4-Upgrade-CLI` and reconciled with this document in
-> Wave 4.2 (`P4-Integrate`). Everything in this section is the **planned** behaviour, written down
-> now so operators can script against the intended contract; treat the exact flags, output shape and
-> exit codes as provisional until Wave 4.2 reconciliation lands.
+`upgrade` re-renders everything the kit owns — the two registration files and every generated
+TypeScript DTO — for the modules the application already installed. `doctor` is the independent,
+strictly read-only second opinion that answers "is this generated app still self-consistent?".
 
-Planned invocation patterns:
+### 3.1 `kit-cli upgrade --app <dir> [--dry-run] [--json] [--overwrite-conflicts]`
 
-| Command | Intended behaviour |
-|---|---|
-| `kit-cli upgrade --dry-run` | Compare `.kit/manifest.json` against the installed `kit-cli` version and the current kit templates, then print the file-level diff (added / updated / conflicting) without writing. |
-| `kit-cli upgrade --json` | Same plan as machine-readable JSON, sharing the `--json` envelope conventions of `new`/`add` (`{ ok, ... }` on success, `{ ok: false, error: { code, message, ... } }` on failure). |
-| `kit-cli upgrade --overwrite-conflicts` | Apply the plan and overwrite files that would otherwise be reported as conflicts. Never applied to `managedFiles` whose SHA-256 no longer matches — that still requires the manual reconciliation described in §1.1. |
-| `kit-cli doctor --json` | Environment and integrity diagnostics: manifest schema, managed-file hashes, `Cargo.toml` pins, committed lockfiles, generated DTOs in sync, database reachability/roles. |
+| Flag | Default | Meaning |
+|---|---|---|
+| `--app <DIR>` | required | Generated application directory containing `.kit/manifest.json`. |
+| `--dry-run` | off | Compute and print the plan. Creates no `.kit/`, no `.kit/.lock` and no backups, and modifies no file. |
+| `--json` | off | Pretty-printed JSON on stdout on success, on stderr on failure. |
+| `--overwrite-conflicts` | off | Back up conflicting managed files whose on-disk bytes differ from the rendered output, then overwrite them. |
 
-Until then, the equivalent manual workflow is §4 (§2.3 for integrity, §2.4 for DTOs).
+Exit codes: `0` when the upgrade was applied, when the app is already current (`upToDate: true`), or
+when `--dry-run` produced a plan; `1` on any validation, conflict, missing-registration, lock,
+export, or I/O error.
+
+Locking: a non-dry-run `upgrade` acquires `.kit/.lock` — creating that file when `.kit/` already
+exists — before reading `.kit/manifest.json`, so two concurrent upgrades cannot interleave; the second
+fails with `LockContended`. `--dry-run` and `doctor` never create `.kit/` or `.kit/.lock`.
+
+The desired kit-managed set written to `manifest.managedFiles` is:
+
+- `src/modules/registered.rs`
+- `src/policies/registered.rs`
+- `resources/js/types/generated/*.ts` — `index.ts` included, plus the module barrels emitted for
+  `installedModules`
+
+Everything else is user-owned and never created, edited, overwritten or hash-checked by `upgrade`:
+`src/modules/{mod,product,projects}.rs`, custom modules, `src/policies/{mod,<module>}.rs`,
+`resources/js/pages/**`, `resources/js/types/<module>.ts`, `resources/css/app.css`. A missing upstream
+scaffold is reported as an advisory `scaffoldNotices` entry, never recreated.
+
+### 3.2 Conflicts, backups and atomicity
+
+- A tracked file whose on-disk SHA-256 differs from the manifest is a `modified` conflict. Without
+  `--overwrite-conflicts` the upgrade **fails atomically with `UpgradeConflict` and writes nothing**
+  (exit `1`).
+- With `--overwrite-conflicts` the on-disk bytes are first copied to
+  `.kit/backups/<YYYYMMDDTHHMMSSZ>-v<sanitized-prev-version>[-N]/<relative path>` and then
+  overwritten. The version segment keeps ASCII `A-Za-z0-9._-` (everything else becomes `-`), trims
+  leading `.`/`-`/`_` (falling back to `"unknown"` if empty), and appends `-1`, `-2`, … when the
+  directory already exists. A conflicting file that already equals
+  the rendered bytes only gets its `.kit/manifest.json` hash re-stamped; no redundant backup is made.
+- A tracked managed file that is **missing** on disk is a `missing` conflict and is recreated without
+  a backup.
+- A generated DTO present on disk but absent from a legacy manifest is `untracked`: adopted when its
+  bytes match the rendered output, otherwise a conflict resolved by `--overwrite-conflicts`.
+- Extra `manifest.managedFiles` entries with no rendered counterpart are left untouched while they are
+  clean, and **fail closed with `InvalidManifest`** when drifted or missing. `--overwrite-conflicts`
+  does not override that: `upgrade` never reports `ok: true` next to an unresolvable conflict.
+- Writes happen in order — creates, then updates, then `.kit/manifest.json` last — and a failure rolls
+  the updates back in reverse order. If a rollback restore itself fails, created files and backups are
+  deliberately kept on disk so recovery data is never destroyed.
+
+Re-running `upgrade` on a clean, current app performs zero writes and reports
+`applied: false, upToDate: true`.
+
+### 3.3 `--json` success envelope (`UpgradePlan`)
+
+```json
+{
+  "ok": true,
+  "dryRun": false,
+  "applied": true,
+  "upToDate": false,
+  "overwriteConflicts": false,
+  "previousKitVersion": "0.1.0",
+  "targetKitVersion": "0.1.0",
+  "frontend": "vue",
+  "installedModules": ["auth", "billing", "tenancy"],
+  "filesToCreate": [],
+  "filesToUpdate": [
+    ".kit/manifest.json",
+    "resources/js/types/generated/Money.ts",
+    "src/modules/registered.rs",
+    "src/policies/registered.rs"
+  ],
+  "filesUnchanged": ["resources/js/types/generated/AccountKind.ts"],
+  "conflicts": [],
+  "backups": [],
+  "scaffoldNotices": []
+}
+```
+
+- `filesToCreate` lists only managed application files; `.kit/backups/...` paths never appear there.
+- `backups[]` entries are `{ "original", "backup", "sha256" }`.
+- `scaffoldNotices[]` entries are `{ "module", "path", "status": "missing", "message" }`.
+- `conflicts[]` entries are `{ "path", "expected", "actual", "reason" }`, where `expected` is a
+  SHA-256 or `"untracked"`, `actual` is a SHA-256 or `"missing"`, and `reason` is
+  `modified` / `missing` / `untracked`.
+
+### 3.4 `--json` conflict envelope (`UpgradeConflict`)
+
+```json
+{
+  "ok": false,
+  "error": {
+    "code": "UpgradeConflict",
+    "message": "upgrade blocked by 2 conflicting managed file(s): resources/js/types/generated/Money.ts, src/modules/registered.rs. Re-run with `--overwrite-conflicts` to back up and overwrite them, or reconcile manually.",
+    "conflicts": [
+      {
+        "path": "resources/js/types/generated/Money.ts",
+        "expected": "<expected-sha256>",
+        "actual": "<actual-sha256>",
+        "reason": "modified"
+      },
+      {
+        "path": "src/modules/registered.rs",
+        "expected": "<expected-sha256>",
+        "actual": "<actual-sha256>",
+        "reason": "modified"
+      }
+    ]
+  }
+}
+```
+
+Other codes `upgrade` can emit: `ManifestNotFound`, `InvalidManifest`, `UnsupportedSchemaVersion`,
+`UnknownModule`, `MissingDependencies`, `MissingManagedFile`, `LockContended`, `ExportError`, `Io`.
+
+```shell
+kit-cli upgrade --app ./acme --dry-run --json
+kit-cli upgrade --app ./acme                       # apply
+kit-cli upgrade --app ./acme --overwrite-conflicts # back up, then overwrite
+```
+
+### 3.5 `kit-cli doctor --app <dir> [--json]`
+
+Strictly read-only: it never locks, never creates `.kit/` or `.kit/.lock`, and never writes a file. It
+prints pretty JSON (`--json`, a `DoctorReport`) or a human checklist to **stdout** whether the app is
+healthy or not, and exits `0` when `healthy == true` (`errorCount == 0`) or `1` when `errorCount > 0`.
+
+The six checks always run in this order:
+
+| # | Check id | Statuses | Validates |
+|---|---|---|---|
+| 1 | `manifest_valid` | `ok` \| `error` | `.kit/manifest.json` parses, has a supported schema version, safe relative paths, a valid `frontend`/`accountMode`/`mailDriver`, known `installedModules`, and canonical unique `billingProviders` |
+| 2 | `module_dependencies` | `ok` \| `error` \| `skipped` | Every installed module's `depends_on` closure |
+| 3 | `managed_files_integrity` | `ok` \| `error` \| `skipped` | Both registration files are listed and every `managedFiles` entry is unmodified (`modified`/`missing`/`ioError`/`notListed`), unlisted missing `registered.rs` files are flagged (`missing`), and the live rendered `registered.rs` matches what is on disk (`outdated`/`renderError`) |
+| 4 | `scaffolds_present` | `ok` \| `error` \| `skipped` | Every expected user-owned module scaffold exists; user edits never fail this check |
+| 5 | `generated_types_sync` | `ok` \| `error` \| `skipped` | Every expected DTO exists on disk and matches its rendered bytes (`missing`/`drifted`/`ioError`) and its `manifest.managedFiles` hash (`untracked`/`manifestDrifted`) |
+| 6 | `env_example_present` | `ok` \| `error` | `.env.example` exists — always runs, even when the manifest is missing or invalid |
+
+```json
+{
+  "ok": true,
+  "healthy": true,
+  "appDir": "/path/to/app",
+  "kitVersion": "0.1.0",
+  "cliKitVersion": "0.1.0",
+  "frontend": "vue",
+  "installedModules": ["auth", "billing", "tenancy"],
+  "errorCount": 0,
+  "warningCount": 0,
+  "checks": [
+    { "id": "manifest_valid", "status": "ok", "message": "manifest is valid" },
+    { "id": "module_dependencies", "status": "ok", "message": "module dependencies are satisfied" },
+    { "id": "managed_files_integrity", "status": "ok", "message": "managed files are intact" },
+    { "id": "scaffolds_present", "status": "ok", "message": "user-owned scaffolds are present" },
+    { "id": "generated_types_sync", "status": "ok", "message": "generated TypeScript types are in sync" },
+    { "id": "env_example_present", "status": "ok", "message": ".env.example is present" }
+  ]
+}
+```
+
+`status` serializes lowercase (`ok`, `warn`, `error`, `skipped`) and the human checklist prints
+`[ok]`, `[warn]`, `[error]`, `[skipped]`. A check's `details` key is omitted when there is nothing to
+add; on failure it carries the offending module/`path`/`reason`. A report is still emitted — and
+the command still prints to stdout — when the app is unhealthy; the only difference is the exit code.
+
+```shell
+kit-cli doctor --app ./acme --json
+kit-cli doctor --app ./acme
+```
+
+`doctor` is the safe default for CI and for bug reports: it cannot change the app, so running it on a
+customer checkout costs nothing.
 
 ---
 
@@ -302,9 +473,9 @@ When upstream removes or renames something the kit wraps:
 2. **Re-snapshot the generated state.** `kit-cli status --app <dir>` must report
    `managed files clean: true` before you attempt anything. If it does not, reconcile §1.1 first:
    an upgrade on top of a customized managed file has no defined merge.
-3. **Diff the plan, not the tree.** Run `kit-cli upgrade --dry-run --json` and
-   `kit-cli doctor --json` (§3) once Wave 4.2 lands; today, diff the generated app against a fresh
-   `kit-cli new` of the same configuration and read `Cargo.lock` plus the DTO diff.
+3. **Diff the plan, not the tree.** Run `kit-cli upgrade --app ./my-app --dry-run --json` and
+   `kit-cli doctor --app ./my-app --json` (§3) before touching anything, then diff the generated app
+   against a fresh `kit-cli new` of the same configuration and read `Cargo.lock` plus the DTO diff.
 4. **Stage the database first.** On a staging clone of production:
    ```shell
    DATABASE_ADMIN_URL=postgres://migrator_admin:...@staging:5432/app \
@@ -335,8 +506,10 @@ When upstream removes or renames something the kit wraps:
 | `migrator_admin` | `LOGIN NOSUPERUSER BYPASSRLS`, owns the schema and every table | migrations, audited platform-admin reads | `DATABASE_ADMIN_URL` |
 | `app_user` | `LOGIN NOSUPERUSER NOBYPASSRLS NOINHERIT`, DML only, no membership in `migrator_admin` | every request, worker and scheduler | `DATABASE_URL` |
 
-`DATABASE_URL` is the default connection and has **no fallback**: a missing value fails at boot
-instead of pointing at a local database. `DATABASE_ADMIN_URL` is optional and, when set, is
+`DATABASE_URL` is the default connection with **no local-socket fallback**: `compose.yaml` enforces
+`${DATABASE_URL:?DATABASE_URL must be set}` at container boot, while the bare binary serves `/up`
+(`200`) and fails closed on `/ready` (`503 {"status":"degraded","database":"unavailable"}`).
+`DATABASE_ADMIN_URL` is optional and, when set, is
 registered as the named `admin` connection (`templates/vue-shell/src/config/database.rs`).
 
 ```shell
@@ -351,7 +524,8 @@ template ships no seeder, so a fresh app has nothing to run.
 
 Least privilege is verifiable, not aspirational. As `app_user`:
 
-- `SELECT`/`INSERT` on `_migrations` → `SQLSTATE 42501`;
+- `SELECT`/`INSERT`/`UPDATE`/`DELETE` on `public.migrations` (the framework ledger, named
+  `migrations`, not `_migrations`) → `SQLSTATE 42501`;
 - `UPDATE`/`DELETE` on `kit_audit_events` → `SQLSTATE 42501` (the table is append-only via trigger);
 - `SET ROLE migrator_admin` → `SQLSTATE 42501`;
 - `CREATE TABLE` → `SQLSTATE 42501`.
@@ -371,7 +545,8 @@ Never drop or rename a column in the release that stops reading it.
 4. **Contract** in a *later* release: drop the old column/table, add `NOT NULL`, add the unique
    index — after no running container can reference it.
 
-The `_migrations` ledger makes each file run exactly once per database, so a migration body need
+The `migrations` ledger (`public.migrations`; `laravel-rust 0.4.0` does not name it `_migrations`) makes
+each file run exactly once per database, so a migration body need
 **not** be re-runnable. Keep the guards conditional only where the DDL touches shared state — role
 existence (`pg_roles`) and constraint existence (`pg_constraint`) — as the sample `projects`
 migration does, because those statements also run against databases where the tenancy tables or the

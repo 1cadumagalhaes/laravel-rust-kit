@@ -13,6 +13,8 @@
 //!   reconciliation
 //! - Deterministic `ts-rs` Inertia DTO exports via [`export_billing_types`]
 
+#![forbid(unsafe_code)]
+
 pub mod crypto;
 pub mod dto;
 #[cfg(feature = "postgres")]

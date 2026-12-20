@@ -15,6 +15,8 @@
 //! No `laravel-cashier`, `icu_*`, `printpdf`, `native-tls`, or `openssl-sys`
 //! dependency is pulled in.
 
+#![forbid(unsafe_code)]
+
 mod client;
 mod config;
 mod form;

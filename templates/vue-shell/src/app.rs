@@ -13,8 +13,11 @@ laravel::db::migrations!(fn migrations = "database/migrations");
 ///
 /// Everything that differs per deployment (database, mailer, session, cache,
 /// queue) comes from the environment through `src/config`. There is no
-/// hard-coded `APP_KEY`: a missing key fails at boot instead of shipping a
-/// zero-byte secret.
+/// hard-coded or zero-byte `APP_KEY` fallback: `laravel-rust 0.4.0` initializes
+/// its `Encrypter` lazily so `Application::encrypter()` returns `Err` when
+/// `APP_KEY` is missing, encrypted cookie/session routes fail closed with `500`
+/// and `0` `Set-Cookie` headers, and `compose.yaml` enforces
+/// `${APP_KEY:?APP_KEY must be set}` at container boot.
 pub fn configure() -> ApplicationBuilder {
     // Views, translations and compiled assets resolve against this path, so the
     // server never looks for `resources/views` under the directory it happened

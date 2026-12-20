@@ -8,6 +8,8 @@
 //! Runtime DML runs as the least-privilege `app_user` role inside
 //! [`db::with_tenant_tx`] transactions; migrations run as `migrator_admin`.
 
+#![forbid(unsafe_code)]
+
 pub mod config;
 pub mod db;
 pub mod dto;

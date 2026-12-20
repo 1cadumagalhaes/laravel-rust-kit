@@ -1,6 +1,6 @@
 # Supported vs Deferred Capabilities
 
-Status: `v1.0` baseline at `main@8c2f1eb` | 2026-12-20
+Status: `v1.0` (Phase 4 integrated: `kit-cli upgrade` & `kit-cli doctor` shipped, `P4-F1`/`P4-F2`/`P4-F3` remediated) | 2026-12-20
 
 This guide states honestly what `laravel-rust-kit` supports, how each capability was verified, what is explicitly **not** claimed as verified, and what is deliberately deferred. It complements [PRODUCT.md](../../PRODUCT.md), [ARCHITECTURE.md](../../ARCHITECTURE.md) and [ROADMAP.md](../../ROADMAP.md).
 
@@ -16,6 +16,7 @@ This guide states honestly what `laravel-rust-kit` supports, how each capability
 | Rust → TS DTOs | `124` `.ts` files, `0` `bigint` | SHA-256 `854b61283056d282f32b234d48016ef4d3ea2d376be486421dc308e5d380c5bc`, byte-for-byte identical across Vue/React/Svelte |
 | i18n | `937/937` `en` / `pt-BR` keys | `en` and `pt-BR` catalogs at parity across all three shells |
 | TLS | Pure-Rust `rustls` + `aws-lc-rs` | Zero `libssl` / `libcrypto` linkage, zero `native-tls` / `openssl-sys` / `ring` dependencies |
+| Unsafe code | **`19/19`** workspace members forbid it | `unsafe_code = "forbid"` under root `[workspace.lints.rust]`, plus `#![forbid(unsafe_code)]` in all `18` `crates/*/src/lib.rs` and `tools/kit-cli/src/{lib,main}.rs`; **`0`** real `unsafe` blocks repo-wide |
 | Mail drivers | `log`, `smtp`, `resend`, `ses` | `smtp` is `kit-mail-smtp` (`lettre` + `rustls`); SMTP has no native driver in `laravel-rust 0.4.0` so the kit provides one |
 | Storage | `local`, `s3`, `gcs`, plus `custom` via `StorageDriver` | Private access, signed URLs, upload caps, deletion policy; `custom` must be supplied in code |
 | Tenant isolation | PostgreSQL 17 RLS: `26` migrations, `21` RLS tables in full SaaS | `app_user` (`NOBYPASSRLS NOINHERIT`) vs `migrator_admin`; `with_tenant_tx` transaction-local `set_config`; `ENABLE + FORCE ROW LEVEL SECURITY` |
@@ -68,6 +69,34 @@ Incoming provider webhooks (Stripe, Polar, AbacatePay, Woovi) are verified fail-
 - Table `billing_webhook_events` with `UNIQUE (provider, environment, dedup_key)`.
 - `dedup_key` is a SHA-256 digest derived from the provider event payload; `provider_event_id` is nullable and audit-only.
 - This deduplicates retries and providers that issue a new event id for a manual redelivery, and keeps delayed/out-of-order events reconcilable. Redirects are not treated as payment evidence.
+- An existing `status='failed'` row (for example a delivery that answered `502` because the provider API was transiently unavailable) is **not** deduplicated away: the HTTP provider path atomically claims it with `UPDATE ... WHERE id = (SELECT id ... AND status = 'failed' FOR UPDATE SKIP LOCKED) RETURNING id`, resets `status='pending', error=NULL`, re-reconciles, and answers `200 {"ok":true,"duplicate":false,"eventId":"<id>"}`.
+- A row that is already `processed` or `ignored` — or `pending` in another in-flight worker — still deduplicates idempotently with `200 {"ok":true,"duplicate":true,"eventId":null}`, and `attempts` is **not** incremented for `processed`/`ignored` rows.
+
+Provider retry windows are finite (Woovi ≈ **42.5 minutes**; Polar auto-disables an endpoint after **10** consecutive failed deliveries), so a periodic reconciliation sweep on `schedule:work` remains part of the operating model: [self-hosting §10.3](self-hosting-and-deployment.md#103-webhook-durability-retry-and-scheduled-reconciliation).
+
+### 1.3 Fail-closed startup and encryption
+
+A misconfigured security surface aborts the process rather than degrading it:
+
+- `DATABASE_URL` unset — `compose.yaml` enforces `${DATABASE_URL:?...}` at container boot; the bare binary serves `/up` (`200`) and fails closed on `/ready` (`503 {"status":"degraded","database":"unavailable"}`) with no local-socket fallback.
+- `SMTP_TLS` outside `starttls` / `implicit_tls` / `none` — boot fails with a **non-zero exit**.
+- `OAUTH_ENCRYPTION_KEY` missing or malformed while the key id or previous-key list is set — boot fails; there is no unencrypted fallback.
+- `BILLING_PII_KEY` / `BILLING_PII_HASH_KEY` partial or malformed — boot fails with `invalid billing PII configuration`.
+- A provider webhook secret set without that provider's API credential — boot fails naming every offending provider.
+- `APP_ENV=production` with a loopback/unspecified `APP_URL` — boot fails (`non-localhost URL`).
+- `APP_KEY` missing or malformed is the documented exception: `laravel-rust 0.4.0` validates the encrypter lazily, so the process starts but every encrypted cookie/session route fails closed with HTTP `500` and **`0`** `Set-Cookie` headers, `Application::encrypter()` returns `Err(...)`. `templates/vue-shell/compose.yaml` additionally enforces `${APP_KEY:?APP_KEY must be set}` at container boot. There is no hard-coded or zero-byte fallback in either path.
+
+### 1.4 Adversarial PostgreSQL 17 verification
+
+Measured against a real PostgreSQL 17 server under `app_user`, not asserted from schema:
+
+- **`21`/`21` RLS tables** are bidirectional cross-tenant clean (`ENABLE` + `FORCE ROW LEVEL SECURITY`, `0` unscoped and `0` cross-tenant rows, `SQLSTATE 42501` on cross-tenant `INSERT`, nested cross-tenant `with_tenant_tx` refused).
+- **Connection-pool interleaving:** `640` interleaved transactions (`32` tasks × `20` iterations) over `4` `app_user` connections produced **`0` GUC leaks**.
+- **Append-only audit:** `UPDATE`/`DELETE`/`TRUNCATE` on `kit_audit_events` fail with `SQLSTATE 42501` for **both** `app_user` and `migrator_admin`; secret, token and PEM values are scrubbed to `[redacted]` / `[redacted-pem]`; an org `owner` with a `*` wildcard or spoofed admin headers is denied with `403`.
+- **Storage privacy & DSAR:** cross-tenant `404`, HMAC signed-URL tamper/expiry/wrong-method `403`, traversal `400`, active MIME `image/svg+xml` served as `attachment` + `nosniff`, oversize `413`, clean `DELETE` (`204` → `404`), and cross-tenant DSAR isolation across `privacy_consents`, `privacy_export_requests` and `privacy_deletion_requests`.
+- **Health probes:** `/up` `200` liveness regardless of the database; `/ready` `200 {"status":"ready","database":"ok"}` healthy and `503 {"status":"degraded","database":"unavailable"}` degraded.
+
+Full scorecard and reproductions: [Phase 4 production readiness](../phase-4/02-production-readiness.md).
 
 ## 2. Verification & Runtime Boundaries (What Is NOT Claimed as Verified)
 
@@ -75,7 +104,7 @@ Incoming provider webhooks (Stripe, Polar, AbacatePay, Woovi) are verified fail-
 - **Debug-mode React Fast Refresh CSP nonce is not browser-verified.** The debug-only per-request CSP nonce in `templates/vue-shell/src/http/middleware/security_headers.rs` (`laravel::view::use_csp_nonce`) is verified by upstream `laravel-rust 0.4.0` source audit, compilation under `-D warnings`, and source assertions. Production empty-output behavior (`@react-refresh=0`) is verified in the React Docker smoke. Live Playwright HMR execution with `APP_DEBUG=true` + `public/hot` is **not** verified.
 - **OpenTelemetry is traces-only.** The `opentelemetry` feature (HTTP/protobuf OTLP traces, opt-in via `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` / `OTEL_EXPORTER_OTLP_TRACES_HEADERS` and `OTEL_SERVICE_NAME`) ships traces only. There is no native metrics or logs pipeline, and Reverb is uninstrumented.
 - **Reverb server is opt-in and not live-verified.** `reverb:start` sits behind the optional `reverb` Cargo feature in `laravel-rust` (`laravel-rust/reverb`) and is absent from the default template and `compose.yaml`. Channel authorization and broadcasting integration are implemented and tested; a live Reverb server process is not part of CI verification. Enabling it requires `REVERB_APP_ID`, `REVERB_APP_KEY` and `REVERB_APP_SECRET`.
-- **`kit-cli upgrade` and `kit-cli doctor` do not exist yet.** They are Wave 4.1 sibling deliverables (`P4-Upgrade-CLI`), reconciled in Wave 4.2 (`P4-Integrate`). `kit-cli new`, `add`, `status` and `export-types` are the commands available on `main@8c2f1eb`.
+- **`kit-cli upgrade` and `kit-cli doctor` are verified against generated apps, not against a real release upgrade.** `tools/kit-cli/tests/upgrade_flow.rs` covers customized Vue/React/Svelte apps (conflict refusal, `--overwrite-conflicts` byte-exact backups, idempotent re-runs, post-upgrade `add`, legacy-manifest adoption, contended locks, read-only `doctor`). No `kit-*` major version bump exists yet, so an upgrade across one is unverified by construction. `kit-cli new`, `add`, `status`, `upgrade`, `doctor` and `export-types` all ship in `v1.0`.
 
 ## 3. Explicitly Deferred Capabilities
 
@@ -101,7 +130,7 @@ Do not add functionality solely because another starter kit includes it.
 - Root `Cargo.toml` sets `publish = false`; the workspace crates are not on crates.io yet.
 - Generating with `--kit-path <PATH>` emits path dependencies pointing at a local checkout. For a standalone Docker build (the template `Dockerfile` runs `COPY vendor ./vendor`), vendor `crates/kit-*` into `vendor/` and synthesize a `vendor/Cargo.toml` workspace root that includes only `crates/kit-*` (**excluding `tools/kit-cli`**), then generate a lockfile. Generated apps built this way are what the Phase 3 Docker smokes verified.
 - Generating without `--kit-path` emits `version = "0.1.0"` dependencies, which only resolve once the crates are published. Template distribution and long-term package versioning remain open Phase 4 / real-project decisions.
-- `kit-cli upgrade` and `kit-cli doctor` arrive with the Wave 4.1 sibling deliverables and are reconciled in Wave 4.2.
+- `kit-cli upgrade` re-renders `managedFiles` (both registration files plus every generated `resources/js/types/generated/*.ts` DTO) and fails atomically with `UpgradeConflict` rather than touching user-owned code; `kit-cli doctor` reports the same drift read-only. Both ship in `v1.0`.
 
 ### 4.2 Upstream `laravel-rust` proposals watchlist (recheck on upgrades)
 

@@ -89,9 +89,11 @@ plan). The target directory must not already contain files (`TargetNotEmpty`).
   platform-admin pages, or webhook routes.
 - No `smtp` mail crate because mail uses the `log` driver.
 
-The generated `.kit/manifest.json` records the options and the two managed
-files (`src/modules/registered.rs`, `src/policies/registered.rs`) with their
-SHA-256 digests. For this exact command it looks like:
+The generated `.kit/manifest.json` records the options and the kit-managed files
+(`src/modules/registered.rs`, `src/policies/registered.rs`, and every generated
+`resources/js/types/generated/*.ts` DTO) with their SHA-256 digests. Abridged for this exact
+command (the real `managedFiles` map also has one entry per generated DTO file, `index.ts`
+included):
 
 ```json
 {
@@ -122,7 +124,7 @@ SHA-256 digests. For this exact command it looks like:
 }
 ```
 
-Do not edit the two managed files manually; put product providers in
+Do not edit the kit-managed files manually; put product providers in
 `src/modules/product.rs` (or `src/modules/mod.rs`) and product policies in
 `src/policies/mod.rs`. If you change `--frontend`, only `frontend` and the
 frontend-specific page extensions change.
@@ -164,7 +166,8 @@ kit-cli status --app . --json
 `npm run check` runs the frontend typecheck shown in the table above and then
 the Vite production build. `kit-cli status --json` should report (abridged;
 the real `managedFiles` entries also contain `expected` and `actual` SHA-256
-values):
+values, and every generated `resources/js/types/generated/*.ts` file is tracked
+too):
 
 ```json
 {

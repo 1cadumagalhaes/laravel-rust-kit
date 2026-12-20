@@ -1,6 +1,8 @@
 //! Atomic scaffolding, additive module installation, status, and TypeScript
 //! type export CLI for `laravel-rust-kit`.
 
+#![forbid(unsafe_code)]
+
 mod embedded_templates {
     include!(concat!(env!("OUT_DIR"), "/embedded_templates.rs"));
 }

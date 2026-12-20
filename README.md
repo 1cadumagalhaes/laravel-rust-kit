@@ -57,15 +57,17 @@ cargo run -p kit-cli -- new my-saas \
 | `--dry-run` | flag | Print the plan without writing files. |
 | `--json` | flag | Emit machine-readable JSON. |
 
-Other `kit-cli` commands available today:
+The other five subcommands (`kit-cli --help` lists all six):
 
 ```bash
-kit-cli add <MODULE> --app <DIR> [--billing-providers ...]   # additive module install
-kit-cli status --app <DIR> [--json]                          # installed modules + managed-file integrity
-kit-cli export-types --out <DIR> [--json]                    # regenerate TypeScript DTOs
+kit-cli add <MODULE> --app <DIR> [--billing-providers ...] [--dry-run] [--json]  # additive module install
+kit-cli status --app <DIR> [--json]                                              # installed modules + managed-file integrity
+kit-cli upgrade --app <DIR> [--dry-run] [--json] [--overwrite-conflicts]         # re-render kit-managed files and DTOs
+kit-cli doctor --app <DIR> [--json]                                              # read-only 6-check health report
+kit-cli export-types --out <DIR> [--json]                                        # regenerate TypeScript DTOs
 ```
 
-`kit-cli upgrade` and `kit-cli doctor` are Wave 4.1 sibling deliverables (`P4-Upgrade-CLI`), reconciled in Wave 4.2 (`P4-Integrate`); they are not present on `main@8c2f1eb`.
+`upgrade` is non-destructive: when a managed file no longer matches its recorded SHA-256 it fails atomically with `UpgradeConflict` (exit `1`, zero writes) unless you pass `--overwrite-conflicts`, which backs the modified files up under `.kit/backups/<timestamp>-v<version>/` before overwriting. A non-dry-run `upgrade` acquires `.kit/.lock`; `--dry-run` and `doctor` never create `.kit/` or `.kit/.lock`, never write. `doctor` prints its checklist (or `--json` report) to stdout and exits `0` only when `errorCount == 0`. Full reference: [Phase 4 upgrade CLI](docs/phase-4/01-upgrade-cli.md).
 
 ### Run a generated app locally
 
@@ -95,7 +97,7 @@ The kit separates **versioned reusable crates** from **source-owned scaffold fil
 
 - **Workspace members (19):** `18` crates under `crates/` (`kit-core`, the 11 module crates, 4 billing adapter crates, `kit-mail-smtp`, `kit-integration-tests`) plus `tools/kit-cli`.
 - **Source-owned scaffold files:** `src/modules/{mod,product,projects}.rs`, `src/policies/{mod,<module>}.rs`, `src/routes/{web,api}.rs`, `resources/js/pages/**`, `resources/css/app.css` and `database/migrations/**`. The generated application owns these files and can edit them freely.
-- **`.kit/manifest.json` (`schemaVersion: 1`):** records app configuration, installed modules, billing providers and per-module scaffold files, plus SHA-256 digests of the kit-managed files `src/modules/registered.rs` and `src/policies/registered.rs`. `kit-cli status` reports drift and `kit-cli add` stays additive without patching customized files.
+- **`.kit/manifest.json` (`schemaVersion: 1`):** records app configuration, installed modules, billing providers and per-module scaffold files, plus SHA-256 digests of every kit-managed file in `managedFiles`: `src/modules/registered.rs`, `src/policies/registered.rs`, and every generated `resources/js/types/generated/*.ts` DTO (including `index.ts` and the module barrels emitted for the installed modules). `kit-cli status` and `kit-cli doctor` report drift, and `kit-cli add`/`kit-cli upgrade` stay additive without patching customized files.
 - **Rust → TypeScript contracts:** `kit-cli export-types` generates DTOs with `ts-rs 12.0.1`: `124` `.ts` files, `0` `bigint`, byte-for-byte identical across Vue, React and Svelte (combined SHA-256 `854b61283056d282f32b234d48016ef4d3ea2d376be486421dc308e5d380c5bc`).
 - **Unified `Account` schema:** UUIDv7 identifiers across `personal_only`, `organizations_only` and `both` modes. Migrations run as `migrator_admin` (`BYPASSRLS`); the runtime pool connects as `app_user` (`NOSUPERUSER NOBYPASSRLS NOINHERIT`). Every tenant-owned SQL statement runs through `with_tenant_tx` with transaction-local `set_config(..., true)` and `ENABLE + FORCE ROW LEVEL SECURITY`.
 - **Four independent controls** ([PRODUCT.md](PRODUCT.md) §4): entitlements (what an account may use), authorization (what an actor may do), release gates (what is released to a scope), and experiment assignment (which variant a subject receives, with separate exposure and outcome tracking).
@@ -147,14 +149,15 @@ Parity verified across all three shells:
 - `124/124` generated TypeScript DTOs (`0` `bigint`; combined SHA-256 `854b61283056d282f32b234d48016ef4d3ea2d376be486421dc308e5d380c5bc`).
 - `937/937` `en` / `pt-BR` i18n keys.
 
-## Verified Quality Baseline (`main@8c2f1eb`)
+## Verified Quality Baseline (`v1.0`, Phase 4 integrated)
 
 | Check | Result |
 |---|---|
-| Workspace tests on PostgreSQL 17 (`cargo test --workspace --locked -- --test-threads=1`) | **`815/815` passed** across 19 workspace crates |
+| Workspace tests on PostgreSQL 17 (`CARGO_NET_OFFLINE=true KIT_CLI_RUN_NPM=1 cargo test --workspace --locked -- --test-threads=1`) | **`838/838` passed** across 19 workspace crates (`0` failed, `0` ignored), including the 12-cell 3-frontend matrix, customized Vue/React/Svelte upgrades, and adversarial PG 17 production-readiness suites |
 | 3-frontend matrix (`{vue,react,svelte}` × `{lean-personal, lean-orgs, incremental kit add, full SaaS}`) | **12/12 cells** pass `cargo check --all-targets` (`-D warnings`) and `npm ci && npm run check` |
 | `cargo clippy --workspace --all-targets -- -D warnings` | **`0` warnings** |
 | Workspace dependencies | **`0` unused** workspace deps; **`0`** `native-tls` / `openssl-sys` / `ring` / `openssl` dependencies |
+| `unsafe_code` | **`19/19`** workspace members forbid it: `unsafe_code = "forbid"` under root `[workspace.lints.rust]`, plus `#![forbid(unsafe_code)]` in all `18` `crates/*/src/lib.rs` and `tools/kit-cli/src/{lib,main}.rs`; **`0`** real `unsafe` blocks repo-wide |
 | TLS / crypto | Pure-Rust `rustls` + `aws-lc-rs`; Docker binaries link zero `libssl` / `libcrypto` |
 | Docker hardening | Multi-stage `cargo-chef` build, pinned base images, non-root `uid=10001(app)`, `/up` liveness and `/ready` readiness probes |
 
@@ -184,7 +187,10 @@ Parity verified across all three shells:
 - [Phase 1 integration](docs/phase-1/06-integration.md)
 - [Phase 2 integration](docs/phase-2/06-integration.md)
 - [Phase 3 matrix integration](docs/phase-3/03-matrix-integration.md)
+- [Phase 4 upgrade CLI (`kit-cli upgrade` & `kit-cli doctor`)](docs/phase-4/01-upgrade-cli.md)
+- [Phase 4 production readiness scorecard](docs/phase-4/02-production-readiness.md)
 - [Phase 4 docs and examples](docs/phase-4/03-docs-examples.md)
+- [Phase 4 v1.0 final integration release report](docs/phase-4/04-v1-release-report.md)
 
 **License**
 
