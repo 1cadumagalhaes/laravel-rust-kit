@@ -2503,6 +2503,34 @@ fn new_with_templates_react_and_svelte_filtering_and_markers() {
 }
 
 #[test]
+fn new_with_templates_emits_frontend_constant_in_kit_config() {
+    for frontend in ["vue", "react", "svelte"] {
+        let templates =
+            ops::embedded_templates_for_frontend(frontend).expect("embedded frontend templates");
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join(format!("{frontend}-app"));
+        let opts = NewOptions {
+            name: Some("Frontend Check".to_owned()),
+            account_mode: "both".to_owned(),
+            modules: vec!["auth".to_owned()],
+            billing_providers: vec![],
+            mail_driver: "log".to_owned(),
+            frontend: frontend.to_owned(),
+            kit_path: None,
+            dry_run: false,
+        };
+        ops::new_with_templates(&target, &opts, &templates)
+            .unwrap_or_else(|err| panic!("{frontend}: {err}"));
+        let kit_config = fs::read_to_string(target.join("src/config/kit.rs")).unwrap();
+        let expected = format!("pub const FRONTEND: &str = \"{frontend}\";");
+        assert!(
+            kit_config.contains(&expected),
+            "{frontend}: expected `{expected}` in src/config/kit.rs:\n{kit_config}"
+        );
+    }
+}
+
+#[test]
 fn manifest_parse_rejects_invalid_frontend() {
     let invalid = auth_manifest().replace("\"frontend\": \"vue\"", "\"frontend\": \"angular\"");
     let err = kit_cli::manifest::Manifest::parse(&invalid).unwrap_err();

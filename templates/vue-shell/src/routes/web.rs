@@ -11,7 +11,9 @@ pub fn routes(route: &mut Router) {
         "/experiments/{key}/outcome",
         analytics::record_experiment_outcome,
     );
-    crate::modules::chat::register_web_routes(route);
+    if crate::config::kit::FRONTEND == "vue" {
+        crate::modules::chat::register_web_routes(route);
+    }
     crate::modules::projects::register_web_routes(route);
 
     route.fallback(async || laravel::abort(404));

@@ -1722,6 +1722,7 @@ pub fn render_policies_registered(installed_modules: &[String]) -> Result<String
 
 fn render_kit_config(
     app_name: &str,
+    frontend: &str,
     account_mode: &str,
     mail_driver: &str,
     billing_providers: &[String],
@@ -1767,6 +1768,9 @@ fn render_kit_config(
          \n\
          /// The application's display name.\n\
          pub const APP_NAME: &str = {app_name:?};\n\
+         \n\
+         /// The frontend shell compiled into this application (`vue`, `react`, or `svelte`).\n\
+         pub const FRONTEND: &str = {frontend:?};\n\
          \n\
          /// The account shapes this application allows.\n\
          pub const ACCOUNT_MODE: AccountMode = {account_mode_expr};\n\
@@ -2351,7 +2355,13 @@ pub fn new_with_templates(
         }
     }
 
-    let kit_config = render_kit_config(&app_name, account_mode, mail_driver, &billing_providers);
+    let kit_config = render_kit_config(
+        &app_name,
+        frontend,
+        account_mode,
+        mail_driver,
+        &billing_providers,
+    );
     staged.insert(KIT_CONFIG_RS.to_owned(), kit_config.into_bytes());
 
     let modules_registered =
