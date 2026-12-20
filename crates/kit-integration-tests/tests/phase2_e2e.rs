@@ -1405,6 +1405,48 @@ async fn test_p2_03_cross_tenant_rls_isolation_phase2_and_projects() {
         "experiment assignment must be deterministic"
     );
 
+    // Tenant owners must not hold flags.read/flags.manage: probing another
+    // tenant's experiment subject or forcing an explicit variant must 403.
+    let forbidden_assign = alice
+        .post_json(
+            "/api/experiments/e2e.phase2.experiment/assign",
+            json!({
+                "subjectType": "account",
+                "subjectKey": bob_account_id.clone()
+            }),
+        )
+        .await;
+    assert_eq!(
+        forbidden_assign.status(),
+        StatusCode::FORBIDDEN,
+        "tenant owner must not assign another tenant's account"
+    );
+    let forbidden_exposure = alice
+        .post_json(
+            "/api/experiments/e2e.phase2.experiment/exposures",
+            json!({
+                "subjectType": "account",
+                "subjectKey": bob_account_id.clone()
+            }),
+        )
+        .await;
+    assert_eq!(
+        forbidden_exposure.status(),
+        StatusCode::FORBIDDEN,
+        "tenant owner must not expose another tenant's account"
+    );
+    let forbidden_variant = alice
+        .post_json(
+            "/api/experiments/e2e.phase2.experiment/exposures",
+            json!({ "variant": "variant-a" }),
+        )
+        .await;
+    assert_eq!(
+        forbidden_variant.status(),
+        StatusCode::FORBIDDEN,
+        "tenant owner must not supply an explicit variant override"
+    );
+
     println!(
         "PROOF phase2_03_cross_tenant_rls_isolation_phase2_and_projects: projects_isolation=404 storage_isolation=404 signed_url_anonymous_bytes=match privacy_isolation=0 notifications_unread=a:1,b:0 channel_auth=a:200,b:403 oauth_isolation=404 api_key_isolation=404 flag_released={} experiment_variant={}",
         first["released"], variant_one
@@ -1829,9 +1871,9 @@ async fn test_p2_05_mcp_outside_csrf_origin_rate_limit_entitlements() {
         ),
     )
     .await;
-    assert!(
-        buckets_after_origin >= 0,
-        "rate limit bucket lookup must work"
+    assert_eq!(
+        buckets_after_origin, 0,
+        "disallowed origin must not consume rate-limit quota"
     );
     let rows_after_origin = scalar_i64(
         &app,
@@ -1839,6 +1881,10 @@ async fn test_p2_05_mcp_outside_csrf_origin_rate_limit_entitlements() {
         "SELECT count(*) FROM api_key_rate_limits",
     )
     .await;
+    assert_eq!(
+        rows_after_origin, 0,
+        "disallowed origin must not insert rate-limit bucket rows"
+    );
 
     // 3. Two valid calls pass; the third is throttled by PostgreSQL state.
     for id in [3_u64, 4] {
@@ -1894,10 +1940,6 @@ async fn test_p2_05_mcp_outside_csrf_origin_rate_limit_entitlements() {
     assert!(
         persisted >= 1,
         "PostgresRateLimiter must persist the bucket row (rows={persisted})"
-    );
-    assert!(
-        rows_after_origin <= persisted + 4,
-        "origin rejection must not create extra buckets"
     );
 
     // 4. Entitlement gating with the real PostgresEntitlementChecker.

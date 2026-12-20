@@ -361,7 +361,15 @@ impl ServiceProvider for AppBillingAdaptersProvider {
                 }
                 Some(stripe)
             }
-            None => None,
+            None => {
+                if env_string(env, "STRIPE_WEBHOOK_SECRET").is_some() {
+                    self.record_error(
+                        "STRIPE_WEBHOOK_SECRET is set but STRIPE_API_KEY is missing"
+                            .to_owned(),
+                    );
+                }
+                None
+            }
         };
         let abacate_pay = match env_string(env, "ABACATEPAY_API_KEY") {
             Some(api_key) => {
@@ -382,7 +390,17 @@ impl ServiceProvider for AppBillingAdaptersProvider {
                 }
                 Some(abacate_pay)
             }
-            None => None,
+            None => {
+                if env_string(env, "ABACATEPAY_WEBHOOK_SECRET").is_some()
+                    || env_string(env, "ABACATEPAY_WEBHOOK_PUBLIC_KEY").is_some()
+                {
+                    self.record_error(
+                        "ABACATEPAY webhook configuration is set but ABACATEPAY_API_KEY is missing"
+                            .to_owned(),
+                    );
+                }
+                None
+            }
         };
         let prepared = PreparedBillingAdapters {
             cipher,
@@ -1267,6 +1285,82 @@ fn billing_dependency_chain_and_sorted_providers_and_policies() {
         report["installedModules"],
         json!(["auth", "billing", "tenancy"])
     );
+}
+
+#[test]
+fn add_flags_then_admin_has_no_type_conflict() {
+    let fixture = auth_fixture();
+    let app = fixture.path();
+    let generated_dir = app.join("resources/js/types/generated");
+
+    let flags = run_cli(&["add", "flags", "--app", &app_arg(app), "--json"]);
+    assert!(
+        flags.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&flags.stderr)
+    );
+    let flags_plan = stdout_json(&flags);
+    assert_eq!(flags_plan["ok"], true, "add flags: {flags_plan}");
+    assert_eq!(flags_plan["installedModules"], json!(["auth", "flags"]));
+    assert!(
+        app.join("resources/js/types/flags.ts").is_file(),
+        "missing flags barrel"
+    );
+    assert!(
+        generated_dir.join("flags.ts").is_file(),
+        "missing generated flags barrel"
+    );
+    for file in kit_flags::FLAGS_TYPE_FILES {
+        assert!(
+            generated_dir.join(file).is_file(),
+            "missing generated flags type {file}"
+        );
+    }
+
+    let admin = run_cli(&["add", "admin", "--app", &app_arg(app), "--json"]);
+    assert!(
+        admin.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&admin.stderr)
+    );
+    let admin_plan = stdout_json(&admin);
+    assert_eq!(admin_plan["ok"], true, "add admin: {admin_plan}");
+    assert_eq!(
+        admin_plan["installedModules"],
+        json!(["admin", "auth", "flags"])
+    );
+    assert!(
+        admin_plan.get("error").is_none(),
+        "admin add must not report a conflict: {admin_plan}"
+    );
+
+    let status = run_cli(&["status", "--app", &app_arg(app), "--json"]);
+    assert!(status.status.success());
+    let report = stdout_json(&status);
+    assert_eq!(report["managedFilesClean"], true);
+    assert_eq!(
+        report["installedModules"],
+        json!(["admin", "auth", "flags"])
+    );
+
+    assert!(
+        generated_dir.join("admin.ts").is_file(),
+        "missing generated admin barrel"
+    );
+    assert!(
+        app.join("resources/js/types/flags.ts").is_file(),
+        "missing flags barrel"
+    );
+    assert!(
+        generated_dir.join("flags.ts").is_file(),
+        "missing generated flags barrel"
+    );
+    for file in kit_admin::ADMIN_TYPE_FILES {
+        assert!(
+            generated_dir.join(file).is_file(),
+            "missing generated admin type {file}"
+        );
+    }
 }
 
 #[test]

@@ -332,8 +332,7 @@ pub fn render_modules_registered(
             || has_privacy
             || has_notifications
             || has_oauth
-            || has_api
-            || has_flags;
+            || has_api;
         let mut_decl = if has_catalog_extensions { "mut " } else { "" };
         out.push_str(&format!(
             "    let {mut_decl}owner: Vec<String> = kit_tenancy::TENANCY_PERMISSIONS\n"
@@ -417,15 +416,6 @@ pub fn render_modules_registered(
             out.push_str("    owner.extend(api_permissions.iter().cloned());\n");
             out.push_str("    admin.extend(api_permissions.iter().cloned());\n");
             out.push_str("    member.push(kit_api::PERMISSION_READ.to_owned());\n");
-        }
-        if has_flags {
-            out.push_str("    let flag_permissions = [\n");
-            out.push_str("        kit_flags::PERMISSION_READ.to_owned(),\n");
-            out.push_str("        kit_flags::PERMISSION_MANAGE.to_owned(),\n");
-            out.push_str("    ];\n");
-            out.push_str("    owner.extend(flag_permissions.iter().cloned());\n");
-            out.push_str("    admin.extend(flag_permissions.iter().cloned());\n");
-            out.push_str("    member.push(kit_flags::PERMISSION_READ.to_owned());\n");
         }
         out.push_str("    let catalog = kit_tenancy::RoleCatalog::default()\n");
         out.push_str("        .with_role(\"owner\", owner)\n");
@@ -529,7 +519,15 @@ pub fn render_modules_registered(
             out.push_str("                }\n");
             out.push_str("                Some(stripe)\n");
             out.push_str("            }\n");
-            out.push_str("            None => None,\n");
+            out.push_str("            None => {\n");
+            out.push_str("                if env_string(env, \"STRIPE_WEBHOOK_SECRET\").is_some() {\n");
+            out.push_str("                    self.record_error(\n");
+            out.push_str("                        \"STRIPE_WEBHOOK_SECRET is set but STRIPE_API_KEY is missing\"\n");
+            out.push_str("                            .to_owned(),\n");
+            out.push_str("                    );\n");
+            out.push_str("                }\n");
+            out.push_str("                None\n");
+            out.push_str("            }\n");
             out.push_str("        };\n");
         }
         if abacate_enabled {
@@ -552,7 +550,17 @@ pub fn render_modules_registered(
             out.push_str("                }\n");
             out.push_str("                Some(abacate_pay)\n");
             out.push_str("            }\n");
-            out.push_str("            None => None,\n");
+            out.push_str("            None => {\n");
+            out.push_str("                if env_string(env, \"ABACATEPAY_WEBHOOK_SECRET\").is_some()\n");
+            out.push_str("                    || env_string(env, \"ABACATEPAY_WEBHOOK_PUBLIC_KEY\").is_some()\n");
+            out.push_str("                {\n");
+            out.push_str("                    self.record_error(\n");
+            out.push_str("                        \"ABACATEPAY webhook configuration is set but ABACATEPAY_API_KEY is missing\"\n");
+            out.push_str("                            .to_owned(),\n");
+            out.push_str("                    );\n");
+            out.push_str("                }\n");
+            out.push_str("                None\n");
+            out.push_str("            }\n");
             out.push_str("        };\n");
         }
         if polar_enabled {
@@ -589,7 +597,15 @@ pub fn render_modules_registered(
             out.push_str("                }\n");
             out.push_str("                Some(polar)\n");
             out.push_str("            }\n");
-            out.push_str("            None => None,\n");
+            out.push_str("            None => {\n");
+            out.push_str("                if env_string(env, \"POLAR_WEBHOOK_SECRET\").is_some() {\n");
+            out.push_str("                    self.record_error(\n");
+            out.push_str("                        \"POLAR_WEBHOOK_SECRET is set but POLAR_ACCESS_TOKEN is missing\"\n");
+            out.push_str("                            .to_owned(),\n");
+            out.push_str("                    );\n");
+            out.push_str("                }\n");
+            out.push_str("                None\n");
+            out.push_str("            }\n");
             out.push_str("        };\n");
         }
         if woovi_enabled {
@@ -636,7 +652,18 @@ pub fn render_modules_registered(
             out.push_str("                }\n");
             out.push_str("                Some(woovi)\n");
             out.push_str("            }\n");
-            out.push_str("            None => None,\n");
+            out.push_str("            None => {\n");
+            out.push_str("                if env_string(env, \"WOOVI_WEBHOOK_HMAC_SECRET\").is_some()\n");
+            out.push_str("                    || env_string(env, \"WOOVI_WEBHOOK_AUTH_HEADER\").is_some()\n");
+            out.push_str("                    || env_string(env, \"WOOVI_WEBHOOK_PUBLIC_KEYS_PEM\").is_some()\n");
+            out.push_str("                {\n");
+            out.push_str("                    self.record_error(\n");
+            out.push_str("                        \"Woovi webhook configuration is set but WOOVI_APP_ID is missing\"\n");
+            out.push_str("                            .to_owned(),\n");
+            out.push_str("                    );\n");
+            out.push_str("                }\n");
+            out.push_str("                None\n");
+            out.push_str("            }\n");
             out.push_str("        };\n");
         }
         out.push_str("        let prepared = PreparedBillingAdapters {\n");
@@ -1094,17 +1121,25 @@ pub fn render_modules_registered(
         out.push_str("            authenticated\n");
         out.push_str("        };\n");
         out.push_str("        let _ = kit_tenancy::http::attach_tenant_context(&mut request, authenticated).await?;\n");
-        if has_admin {
+        if has_admin || has_flags {
             out.push_str("        if user.is_platform_admin {\n");
             out.push_str("            if let Some(mut actor) = request\n");
             out.push_str("                .extension::<kit_core::ActorContext>()\n");
             out.push_str("                .cloned()\n");
             out.push_str("            {\n");
-            out.push_str("                actor.permissions.extend(\n");
-            out.push_str("                    kit_admin::ALL_ADMIN_PERMISSIONS\n");
-            out.push_str("                        .iter()\n");
-            out.push_str("                        .map(|permission| (*permission).to_owned()),\n");
-            out.push_str("                );\n");
+            if has_admin {
+                out.push_str("                actor.permissions.extend(\n");
+                out.push_str("                    kit_admin::ALL_ADMIN_PERMISSIONS\n");
+                out.push_str("                        .iter()\n");
+                out.push_str("                        .map(|permission| (*permission).to_owned()),\n");
+                out.push_str("                );\n");
+            }
+            if has_flags {
+                out.push_str("                actor.permissions.extend([\n");
+                out.push_str("                    kit_flags::PERMISSION_READ.to_owned(),\n");
+                out.push_str("                    kit_flags::PERMISSION_MANAGE.to_owned(),\n");
+                out.push_str("                ]);\n");
+            }
             out.push_str("                let _ = request.extensions_mut().insert(actor);\n");
             out.push_str("            }\n");
             out.push_str("        }\n");
@@ -1119,14 +1154,22 @@ pub fn render_modules_registered(
         out.push_str("    next: laravel::http::Next,\n");
         out.push_str(") -> laravel::Result<laravel::http::Response> {\n");
         out.push_str("    if let Some(user) = request.user::<kit_auth::AuthUser>().await? {\n");
-        if has_admin {
+        if has_admin || has_flags {
             out.push_str("        let mut actor = user.to_actor_context();\n");
             out.push_str("        if user.is_platform_admin {\n");
-            out.push_str("            actor.permissions.extend(\n");
-            out.push_str("                kit_admin::ALL_ADMIN_PERMISSIONS\n");
-            out.push_str("                    .iter()\n");
-            out.push_str("                    .map(|permission| (*permission).to_owned()),\n");
-            out.push_str("            );\n");
+            if has_admin {
+                out.push_str("            actor.permissions.extend(\n");
+                out.push_str("                kit_admin::ALL_ADMIN_PERMISSIONS\n");
+                out.push_str("                    .iter()\n");
+                out.push_str("                    .map(|permission| (*permission).to_owned()),\n");
+                out.push_str("            );\n");
+            }
+            if has_flags {
+                out.push_str("            actor.permissions.extend([\n");
+                out.push_str("                kit_flags::PERMISSION_READ.to_owned(),\n");
+                out.push_str("                kit_flags::PERMISSION_MANAGE.to_owned(),\n");
+                out.push_str("            ]);\n");
+            }
             out.push_str("        }\n");
             out.push_str("        let _ = request.extensions_mut().insert(actor);\n");
         } else {

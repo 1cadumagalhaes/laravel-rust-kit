@@ -221,7 +221,11 @@ fn validate_provider_base_url(base_url: &str, is_production: bool) -> Result<(),
         let authority = lower
             .strip_prefix("https://")
             .or_else(|| lower.strip_prefix("http://"))
-            .map(|rest| rest.split('/').next().unwrap_or_default());
+            .map(|rest| {
+                rest.split(['/', '\\'])
+                    .next()
+                    .unwrap_or_default()
+            });
         if authority.is_some_and(is_loopback_authority) {
             return Err(
                 "APP_URL must be configured to a non-localhost URL when APP_ENV=production"
@@ -247,18 +251,40 @@ fn is_loopback_authority(authority: &str) -> bool {
             .map_or(host_port, |(host, _)| host)
     };
     let host = host.trim_end_matches('.');
-    if host == "localhost" || host.ends_with(".localhost") || host == "[::1]" {
+    if host == "localhost" || host.ends_with(".localhost") {
         return true;
     }
     if bracketed_host {
-        return false;
+        let inner = host
+            .strip_prefix('[')
+            .and_then(|rest| rest.strip_suffix(']'))
+            .unwrap_or(host);
+        return inner
+            .parse::<std::net::IpAddr>()
+            .is_ok_and(is_loopback_or_unspecified);
+    }
+    if let Ok(ip) = host.parse::<std::net::IpAddr>() {
+        return is_loopback_or_unspecified(ip);
     }
     let octets: Vec<&str> = host.split('.').collect();
-    octets.len() == 4
+    (2..=4).contains(&octets.len())
         && octets[0] == "127"
         && octets
             .iter()
             .all(|octet| !octet.is_empty() && octet.bytes().all(|byte| byte.is_ascii_digit()))
+}
+
+fn is_loopback_or_unspecified(ip: std::net::IpAddr) -> bool {
+    match ip {
+        std::net::IpAddr::V4(v4) => v4.is_loopback() || v4.is_unspecified(),
+        std::net::IpAddr::V6(v6) => {
+            v6.is_loopback()
+                || v6.is_unspecified()
+                || v6
+                    .to_ipv4_mapped()
+                    .is_some_and(|v4| v4.is_loopback() || v4.is_unspecified())
+        }
+    }
 }
 
 #[cfg(test)]
@@ -297,6 +323,12 @@ mod tests {
             "https://127.0.0.2",
             "https://localhost.",
             "https://user@localhost/app",
+            "https://localhost\\path",
+            "https://[0:0:0:0:0:0:0:1]",
+            "https://[0::1]",
+            "https://[::ffff:127.0.0.1]",
+            "https://0.0.0.0",
+            "https://127.1",
         ] {
             let error = validate_provider_base_url(base_url, true)
                 .expect_err("loopback URL must be rejected in production");

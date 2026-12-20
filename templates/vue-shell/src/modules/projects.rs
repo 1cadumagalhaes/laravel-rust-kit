@@ -308,7 +308,7 @@ async fn projects_for_account(account_id: AccountId) -> laravel::Result<Vec<Proj
                     to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') AS created_at, \
                     to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') AS updated_at \
              FROM projects \
-             ORDER BY created_at DESC, id DESC \
+             ORDER BY projects.created_at DESC, projects.id DESC \
              LIMIT {LIST_LIMIT}"
         )
         .select_as::<ProjectRow>()
@@ -356,13 +356,14 @@ async fn toggle_status(
     account_id: AccountId,
     project_id: uuid::Uuid,
 ) -> laravel::Result<Option<ProjectDto>> {
+    let account_uuid = account_id.as_uuid();
     let row = with_tenant_tx(account_id, async move |tx| {
         db::query!(
             tx,
             "UPDATE projects \
              SET status = CASE WHEN status = 'active' THEN 'archived' ELSE 'active' END, \
                  updated_at = now() \
-             WHERE id = {project_id} \
+             WHERE id = {project_id} AND account_id = {account_uuid} \
              RETURNING id::text AS id, account_id::text AS account_id, name, description, status, \
                        to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') AS created_at, \
                        to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') AS updated_at"
@@ -376,10 +377,14 @@ async fn toggle_status(
 }
 
 async fn delete_by_id(account_id: AccountId, project_id: uuid::Uuid) -> laravel::Result<bool> {
+    let account_uuid = account_id.as_uuid();
     let deleted = with_tenant_tx(account_id, async move |tx| {
-        db::query!(tx, "DELETE FROM projects WHERE id = {project_id}")
-            .delete()
-            .await
+        db::query!(
+            tx,
+            "DELETE FROM projects WHERE id = {project_id} AND account_id = {account_uuid}"
+        )
+        .delete()
+        .await
     })
     .await?;
 
