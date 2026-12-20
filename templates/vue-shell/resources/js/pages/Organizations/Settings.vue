@@ -1,9 +1,7 @@
 <script setup lang="ts">
 import { ref } from 'vue';
 import { Head, useForm } from '@inertiajs/vue3';
-import { CircleAlert, TriangleAlert } from 'lucide-vue-next';
-import Alert from '@/components/ui/Alert.vue';
-import AlertDescription from '@/components/ui/AlertDescription.vue';
+import { TriangleAlert } from 'lucide-vue-next';
 import Button from '@/components/ui/Button.vue';
 import Card from '@/components/ui/Card.vue';
 import CardContent from '@/components/ui/CardContent.vue';
@@ -16,11 +14,16 @@ import Input from '@/components/ui/Input.vue';
 import Label from '@/components/ui/Label.vue';
 import AppLayout from '@/layouts/AppLayout.vue';
 import { useI18n } from '@/composables/useI18n';
-import type { OrganizationSettingsPageProps } from '@/types/pages';
-import type { AccountRole } from '@/types/generated';
+import type { AccountMode, AccountRole, AccountSettingsPageProps } from '@/types/tenancy';
 
-const props = defineProps<OrganizationSettingsPageProps>();
+const props = defineProps<AccountSettingsPageProps>();
 const { t } = useI18n();
+
+const ACCOUNT_MODE_LABELS: Record<AccountMode, string> = {
+  personal_only: 'Personal accounts only',
+  organizations_only: 'Organization accounts only',
+  both: 'Personal and organization accounts',
+};
 
 function roleLabel(role: AccountRole): string {
   const key = `org.role.${role}`;
@@ -60,11 +63,6 @@ function confirmDelete(): void {
         <p class="text-sm text-muted-foreground">{{ t('org.settings.description') }}</p>
       </header>
 
-      <Alert v-if="props.status" variant="info" role="status">
-        <CircleAlert class="mt-0.5 size-5 shrink-0 text-info" aria-hidden="true" />
-        <AlertDescription class="text-foreground/90">{{ props.status }}</AlertDescription>
-      </Alert>
-
       <Card>
         <CardHeader>
           <CardTitle as="h2">Organization profile</CardTitle>
@@ -72,6 +70,9 @@ function confirmDelete(): void {
             {{ props.account.name }}
             <span class="ms-1 inline-flex rounded-md border border-border px-2 py-0.5 text-xs font-semibold tabular-nums">
               {{ roleLabel(props.account.role) }}
+            </span>
+            <span class="ms-2 text-xs text-muted-foreground">
+              {{ ACCOUNT_MODE_LABELS[props.accountMode] }}
             </span>
           </CardDescription>
         </CardHeader>

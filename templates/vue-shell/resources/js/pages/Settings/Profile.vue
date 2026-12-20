@@ -52,7 +52,7 @@ function save(): void {
 }
 
 function resendVerification(): void {
-  resendForm.post('/verify-email/resend', { preserveScroll: true });
+  resendForm.post('/email/verification-notification', { preserveScroll: true });
 }
 </script>
 

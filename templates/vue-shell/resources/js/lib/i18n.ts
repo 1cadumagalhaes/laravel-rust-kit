@@ -163,6 +163,8 @@ export const defaultMessages: Readonly<Record<string, string>> = {
   'org.role.member': 'Member',
 
   // Billing
+  'billing.overview.title': 'Billing',
+  'billing.overview.description': 'Plans, subscription status, entitlements, and payment history.',
   'billing.plans.title': 'Plans',
   'billing.plans.description': 'Choose a plan for this account.',
   'billing.subscription.title': 'Subscription',

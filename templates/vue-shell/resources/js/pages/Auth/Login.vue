@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
 import { Link, useForm } from '@inertiajs/vue3';
-import { CircleCheck, KeyRound, Loader2, Mail } from 'lucide-vue-next';
+import { CircleAlert, CircleCheck, KeyRound, Loader2, Mail } from 'lucide-vue-next';
 import AuthLayout from '@/layouts/AuthLayout.vue';
 import Alert from '@/components/ui/Alert.vue';
 import AlertDescription from '@/components/ui/AlertDescription.vue';
@@ -15,7 +15,14 @@ import CardHeader from '@/components/ui/CardHeader.vue';
 import Input from '@/components/ui/Input.vue';
 import Separator from '@/components/ui/Separator.vue';
 import { useI18n } from '@/composables/useI18n';
-import type { LoginPageProps } from '@/types/pages';
+import {
+  csrfHeaders,
+  extractErrorMessage,
+  isWebAuthnSupported,
+  serializeAssertionCredential,
+  toRequestOptions,
+} from '@/lib/webauthn';
+import type { LoginPageProps } from '@/types/auth';
 
 const props = defineProps<LoginPageProps>();
 
@@ -26,14 +33,15 @@ const form = useForm({
   password: '',
   remember: false,
 });
-const passkeyForm = useForm({});
 const magicForm = useForm({ email: '' });
 
+const passkeyProcessing = ref(false);
+const passkeyError = ref<string | null>(null);
 const showMagicLink = ref(false);
 const magicLinkSent = ref(false);
 
 const hasAlternatives = computed(
-  () => props.socialProviders.length > 0 || props.passkeyEnabled || props.magicLinkEnabled,
+  () => props.socialProviders.length > 0 || props.canPasskey || props.canMagicLink,
 );
 
 const providerLinkClass =
@@ -41,12 +49,74 @@ const providerLinkClass =
 const inlineLinkClass =
   'inline-flex min-h-10 items-center rounded-sm text-sm font-medium text-primary underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background';
 
+function socialRedirectHref(providerId: string): string {
+  return `/auth/social/${encodeURIComponent(providerId)}/redirect`;
+}
+
 function submit(): void {
   form.post('/login', { preserveScroll: true });
 }
 
-function signInWithPasskey(): void {
-  passkeyForm.post('/auth/passkey/login', { preserveScroll: true });
+async function signInWithPasskey(): Promise<void> {
+  passkeyError.value = null;
+  if (!isWebAuthnSupported()) {
+    passkeyError.value = 'Passkeys are not supported in this browser.';
+    return;
+  }
+
+  passkeyProcessing.value = true;
+  try {
+    const optionsResponse = await fetch('/passkeys/login/options', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: csrfHeaders(),
+      body: JSON.stringify({}),
+    });
+    const optionsPayload: unknown = await optionsResponse.json().catch(() => null);
+    if (!optionsResponse.ok) {
+      passkeyError.value = extractErrorMessage(
+        optionsPayload,
+        'Could not start passkey sign-in.',
+      );
+      return;
+    }
+
+    const credential = await navigator.credentials.get({
+      publicKey: toRequestOptions(optionsPayload),
+    });
+    if (!(credential instanceof PublicKeyCredential)) {
+      passkeyError.value = 'Passkey sign-in was canceled.';
+      return;
+    }
+
+    const verifyResponse = await fetch('/passkeys/login', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: csrfHeaders(),
+      body: JSON.stringify(serializeAssertionCredential(credential)),
+    });
+    const verifyPayload: unknown = await verifyResponse.json().catch(() => null);
+    if (!verifyResponse.ok) {
+      passkeyError.value = extractErrorMessage(
+        verifyPayload,
+        'Passkey sign-in failed. Please try again.',
+      );
+      return;
+    }
+
+    const redirect =
+      typeof verifyPayload === 'object' &&
+      verifyPayload !== null &&
+      typeof (verifyPayload as Record<string, unknown>).redirect === 'string'
+        ? ((verifyPayload as Record<string, unknown>).redirect as string)
+        : '/dashboard';
+    window.location.assign(redirect);
+  } catch (error) {
+    passkeyError.value =
+      error instanceof Error ? error.message : 'Passkey sign-in failed.';
+  } finally {
+    passkeyProcessing.value = false;
+  }
 }
 
 function toggleMagicLink(): void {
@@ -187,29 +257,34 @@ function requestMagicLink(): void {
             <a
               v-for="provider in props.socialProviders"
               :key="provider.id"
-              :href="provider.redirectUrl"
+              :href="socialRedirectHref(provider.id)"
               :class="providerLinkClass"
             >
-              {{ t('auth.continueWith', { provider: provider.name }) }}
+              {{ t('auth.continueWith', { provider: provider.label }) }}
             </a>
 
-            <Button
-              v-if="props.passkeyEnabled"
-              variant="outline"
-              type="button"
-              :disabled="passkeyForm.processing"
-              @click="signInWithPasskey"
-            >
-              <Loader2
-                v-if="passkeyForm.processing"
-                class="size-4 animate-spin"
-                aria-hidden="true"
-              />
-              <KeyRound v-else class="size-4" aria-hidden="true" />
-              {{ t('auth.signInWithPasskey') }}
-            </Button>
+            <template v-if="props.canPasskey">
+              <Button
+                variant="outline"
+                type="button"
+                :disabled="passkeyProcessing"
+                @click="signInWithPasskey"
+              >
+                <Loader2
+                  v-if="passkeyProcessing"
+                  class="size-4 animate-spin"
+                  aria-hidden="true"
+                />
+                <KeyRound v-else class="size-4" aria-hidden="true" />
+                {{ t('auth.signInWithPasskey') }}
+              </Button>
+              <Alert v-if="passkeyError" variant="destructive" role="alert">
+                <CircleAlert class="mt-0.5 size-5 shrink-0 text-destructive" aria-hidden="true" />
+                <AlertDescription class="text-foreground/90">{{ passkeyError }}</AlertDescription>
+              </Alert>
+            </template>
 
-            <template v-if="props.magicLinkEnabled">
+            <template v-if="props.canMagicLink">
               <Button
                 variant="outline"
                 type="button"

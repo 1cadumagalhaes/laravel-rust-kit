@@ -22,7 +22,7 @@ const props = withDefaults(
     profileUrl: '/settings/profile',
     securityUrl: '/settings/security',
     appearanceUrl: '/settings/appearance',
-    logoutUrl: '/auth/logout',
+    logoutUrl: '/logout',
     class: undefined,
   },
 );

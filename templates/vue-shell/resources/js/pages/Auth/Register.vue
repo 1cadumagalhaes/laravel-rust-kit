@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue';
 import { Link, useForm } from '@inertiajs/vue3';
-import { CircleCheck, Info, KeyRound, Loader2 } from 'lucide-vue-next';
+import { CircleCheck, Info, Loader2 } from 'lucide-vue-next';
 import AuthLayout from '@/layouts/AuthLayout.vue';
 import Alert from '@/components/ui/Alert.vue';
 import AlertDescription from '@/components/ui/AlertDescription.vue';
@@ -12,16 +12,17 @@ import CardContent from '@/components/ui/CardContent.vue';
 import CardDescription from '@/components/ui/CardDescription.vue';
 import CardFooter from '@/components/ui/CardFooter.vue';
 import CardHeader from '@/components/ui/CardHeader.vue';
-import CardTitle from '@/components/ui/CardTitle.vue';
 import Input from '@/components/ui/Input.vue';
 import Separator from '@/components/ui/Separator.vue';
 import { useI18n } from '@/composables/useI18n';
+import { useShell } from '@/composables/useShell';
+import type { RegisterPageProps } from '@/types/auth';
 import type { AccountMode } from '@/types/generated';
-import type { RegisterPageProps } from '@/types/pages';
 
 const props = defineProps<RegisterPageProps>();
 
 const { t } = useI18n();
+const { shell } = useShell();
 
 const form = useForm({
   name: '',
@@ -36,11 +37,15 @@ const ACCOUNT_MODE_NOTES: Record<AccountMode, string> = {
   both: 'Personal and organization accounts are supported.',
 };
 
-const accountModeNote = computed(() => ACCOUNT_MODE_NOTES[props.accountMode]);
+const accountModeNote = computed(() => ACCOUNT_MODE_NOTES[shell.value.accountMode]);
 const providerLinkClass =
   'inline-flex min-h-10 w-full items-center justify-center gap-2 whitespace-nowrap rounded-md border border-input bg-background px-4 py-2 text-sm font-medium text-foreground transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background';
 const inlineLinkClass =
   'inline-flex min-h-10 items-center rounded-sm text-sm font-medium text-primary underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background';
+
+function socialRedirectHref(providerId: string): string {
+  return `/auth/social/${encodeURIComponent(providerId)}/redirect`;
+}
 
 function submit(): void {
   form.post('/register', { preserveScroll: true });
@@ -199,24 +204,24 @@ function submit(): void {
             <a
               v-for="provider in props.socialProviders"
               :key="provider.id"
-              :href="provider.redirectUrl"
+              :href="socialRedirectHref(provider.id)"
               :class="providerLinkClass"
             >
-              {{ t('auth.continueWith', { provider: provider.name }) }}
+              {{ t('auth.continueWith', { provider: provider.label }) }}
             </a>
           </div>
         </template>
 
         <p
-          v-if="props.passkeyEnabled"
+          v-if="props.emailVerificationRequired"
           class="flex items-start gap-2 text-sm text-muted-foreground"
         >
-          <KeyRound class="mt-0.5 size-4 shrink-0 text-primary" aria-hidden="true" />
-          <span>You can register a passkey after confirming your e-mail address.</span>
+          <Info class="mt-0.5 size-4 shrink-0 text-info" aria-hidden="true" />
+          <span>You will need to verify your e-mail address after signing up.</span>
         </p>
       </CardContent>
 
-      <CardFooter v-if="props.canLogin" class="flex-wrap justify-center gap-1 text-sm">
+      <CardFooter class="flex-wrap justify-center gap-1 text-sm">
         <span class="text-muted-foreground">{{ t('auth.haveAccount') }}</span>
         <Link href="/login" :class="inlineLinkClass">
           {{ t('auth.signIn') }}

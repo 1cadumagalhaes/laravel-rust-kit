@@ -14,7 +14,7 @@ import CardHeader from '@/components/ui/CardHeader.vue';
 import CardTitle from '@/components/ui/CardTitle.vue';
 import Input from '@/components/ui/Input.vue';
 import { useI18n } from '@/composables/useI18n';
-import type { ResetPasswordPageProps } from '@/types/pages';
+import type { ResetPasswordPageProps } from '@/types/auth';
 
 const props = defineProps<ResetPasswordPageProps>();
 

@@ -1,8 +1,7 @@
 <script setup lang="ts">
 import { type Component } from 'vue';
-import { Head, Link } from '@inertiajs/vue3';
+import { Head } from '@inertiajs/vue3';
 import {
-  CircleAlert,
   CircleCheck,
   CircleX,
   Clock,
@@ -12,10 +11,7 @@ import {
   Undo2,
   XCircle,
 } from 'lucide-vue-next';
-import Alert from '@/components/ui/Alert.vue';
-import AlertDescription from '@/components/ui/AlertDescription.vue';
 import Badge from '@/components/ui/Badge.vue';
-import Button from '@/components/ui/Button.vue';
 import Card from '@/components/ui/Card.vue';
 import CardContent from '@/components/ui/CardContent.vue';
 import CardDescription from '@/components/ui/CardDescription.vue';
@@ -25,10 +21,10 @@ import Table from '@/components/ui/Table.vue';
 import AppLayout from '@/layouts/AppLayout.vue';
 import { useI18n } from '@/composables/useI18n';
 import type {
-  BillingPaymentsPageProps,
-  PaymentKind,
-  PaymentStatus,
-} from '@/types/pages';
+  BillingOverviewPageProps,
+  PaymentKindDto,
+  PaymentStatusDto,
+} from '@/types/billing';
 
 type BadgeVariant = 'default' | 'secondary' | 'destructive' | 'outline' | 'success' | 'warning' | 'info';
 
@@ -38,7 +34,7 @@ interface StatusAppearance {
   label: string;
 }
 
-const STATUS_APPEARANCE: Record<PaymentStatus, StatusAppearance> = {
+const STATUS_APPEARANCE: Record<PaymentStatusDto, StatusAppearance> = {
   pending: { icon: Clock, variant: 'warning', label: 'Pending' },
   processing: { icon: LoaderCircle, variant: 'info', label: 'Processing' },
   succeeded: { icon: CircleCheck, variant: 'success', label: 'Succeeded' },
@@ -50,16 +46,16 @@ const STATUS_APPEARANCE: Record<PaymentStatus, StatusAppearance> = {
   disputed: { icon: TriangleAlert, variant: 'destructive', label: 'Disputed' },
 };
 
-const KIND_LABELS: Record<PaymentKind, string> = {
+const KIND_LABELS: Record<PaymentKindDto, string> = {
   one_time: 'One-time',
   subscription_cycle: 'Subscription cycle',
   refund: 'Refund',
 };
 
-const props = defineProps<BillingPaymentsPageProps>();
+const props = defineProps<BillingOverviewPageProps>();
 const { t, formatDate, formatMoney } = useI18n();
 
-function statusLabel(status: PaymentStatus): string {
+function statusLabel(status: PaymentStatusDto): string {
   return STATUS_APPEARANCE[status].label;
 }
 </script>
@@ -74,17 +70,13 @@ function statusLabel(status: PaymentStatus): string {
         <p class="text-sm text-muted-foreground">{{ t('billing.payments.description') }}</p>
       </header>
 
-      <Alert v-if="props.status" variant="info" role="status">
-        <CircleAlert class="mt-0.5 size-5 shrink-0 text-info" aria-hidden="true" />
-        <AlertDescription class="text-foreground/90">{{ props.status }}</AlertDescription>
-      </Alert>
-
       <Card>
         <CardHeader>
           <CardTitle as="h2">Payment history</CardTitle>
           <CardDescription>
-            <span class="tabular-nums">{{ props.pagination?.total ?? props.payments.length }}</span>
-            payments recorded for this account.
+            <span class="tabular-nums">{{ props.payments.length }}</span>
+            payments recorded for this account ({{ props.merchantCountry }} ·
+            {{ props.defaultEnvironment }}).
           </CardDescription>
         </CardHeader>
 
@@ -141,38 +133,6 @@ function statusLabel(status: PaymentStatus): string {
               </tr>
             </tbody>
           </Table>
-
-          <nav
-            v-if="props.pagination && props.pagination.lastPage > 1"
-            class="flex flex-wrap items-center justify-between gap-3"
-            aria-label="Payment history pagination"
-          >
-            <p class="text-sm text-muted-foreground tabular-nums">
-              {{ t('common.pageOf', { current: props.pagination.currentPage, last: props.pagination.lastPage }) }}
-            </p>
-
-            <div class="flex flex-wrap items-center gap-2">
-              <Link
-                v-if="props.pagination.previousPageUrl"
-                :href="props.pagination.previousPageUrl"
-                preserve-scroll
-                class="inline-flex min-h-10 items-center justify-center rounded-md border border-input bg-background px-4 text-sm font-medium text-foreground transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
-              >
-                {{ t('common.previous') }}
-              </Link>
-              <Button v-else variant="outline" disabled>{{ t('common.previous') }}</Button>
-
-              <Link
-                v-if="props.pagination.nextPageUrl"
-                :href="props.pagination.nextPageUrl"
-                preserve-scroll
-                class="inline-flex min-h-10 items-center justify-center rounded-md border border-input bg-background px-4 text-sm font-medium text-foreground transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
-              >
-                {{ t('common.next') }}
-              </Link>
-              <Button v-else variant="outline" disabled>{{ t('common.next') }}</Button>
-            </div>
-          </nav>
         </CardContent>
       </Card>
     </div>

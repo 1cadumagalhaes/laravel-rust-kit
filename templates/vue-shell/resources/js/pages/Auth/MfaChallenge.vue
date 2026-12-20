@@ -12,10 +12,9 @@ import CardContent from '@/components/ui/CardContent.vue';
 import CardDescription from '@/components/ui/CardDescription.vue';
 import CardFooter from '@/components/ui/CardFooter.vue';
 import CardHeader from '@/components/ui/CardHeader.vue';
-import CardTitle from '@/components/ui/CardTitle.vue';
 import Input from '@/components/ui/Input.vue';
 import { useI18n } from '@/composables/useI18n';
-import type { MfaChallengePageProps } from '@/types/pages';
+import type { MfaChallengePageProps } from '@/types/auth';
 
 const props = defineProps<MfaChallengePageProps>();
 
@@ -26,21 +25,17 @@ const recoveryMode = ref(false);
 const totpForm = useForm({ code: '' });
 const recoveryForm = useForm({ recovery_code: '' });
 
-const recoveryAllowed = computed(() => props.recoveryCodeEnabled !== false);
-const signedInAs = computed(() => {
-  const email = props.email?.trim() ?? '';
-  return email === '' ? '' : email;
-});
+const recoveryAllowed = computed(() => props.recoveryCodesEnabled);
 
 const inlineLinkClass =
   'inline-flex min-h-10 items-center rounded-sm text-sm font-medium text-primary underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background';
 
 function submitTotp(): void {
-  totpForm.post('/auth/mfa/challenge', { preserveScroll: true });
+  totpForm.post('/two-factor-challenge', { preserveScroll: true });
 }
 
 function submitRecovery(): void {
-  recoveryForm.post('/auth/mfa/challenge', { preserveScroll: true });
+  recoveryForm.post('/two-factor-challenge', { preserveScroll: true });
 }
 
 function toggleRecoveryMode(): void {
@@ -68,10 +63,6 @@ function toggleRecoveryMode(): void {
             <AlertDescription class="text-foreground/90">{{ props.status }}</AlertDescription>
           </div>
         </Alert>
-
-        <p v-if="signedInAs !== ''" class="text-sm text-muted-foreground">
-          Signing in as <span class="font-medium text-foreground">{{ signedInAs }}</span>
-        </p>
 
         <form
           v-if="!recoveryMode"

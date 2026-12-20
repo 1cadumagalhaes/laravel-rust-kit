@@ -13,7 +13,6 @@ import {
   QrCode,
   Repeat,
   ShieldCheck,
-  Sparkles,
 } from 'lucide-vue-next';
 import Alert from '@/components/ui/Alert.vue';
 import AlertDescription from '@/components/ui/AlertDescription.vue';
@@ -33,16 +32,17 @@ import AppLayout from '@/layouts/AppLayout.vue';
 import { useI18n } from '@/composables/useI18n';
 import type { SelectOption } from '@/components/ui';
 import type {
-  BillingInterval,
-  BillingPlanDto,
-  BillingPlanPriceDto,
-  BillingPlansPageProps,
-  BillingProviderSummaryDto,
-  PaymentMethodKind,
-} from '@/types/pages';
-import type { ProviderCapabilities, TaxIdPolicy } from '@/types/generated';
+  BillingIntervalDto,
+  BillingOverviewPageProps,
+  PaymentMethodKindDto,
+  PlanDto,
+  PlanPriceDto,
+  ProviderCapabilities,
+  ProviderCapabilityDto,
+  SubscriptionDto,
+  TaxIdPolicy,
+} from '@/types/billing';
 
-/** Brazilian tax identifier kinds collected for payers that require them. */
 type TaxIdType = 'cpf' | 'cnpj';
 
 interface CapabilityFlag {
@@ -61,8 +61,8 @@ interface CapabilityFlag {
 }
 
 interface PlanCard {
-  plan: BillingPlanDto;
-  price: BillingPlanPriceDto | null;
+  plan: PlanDto;
+  price: PlanPriceDto | null;
 }
 
 const CAPABILITY_FLAGS: CapabilityFlag[] = [
@@ -75,7 +75,7 @@ const CAPABILITY_FLAGS: CapabilityFlag[] = [
   { flag: 'isMerchantOfRecord', label: 'Merchant of record', icon: Building2 },
 ];
 
-const PAYMENT_METHOD_LABELS: Record<PaymentMethodKind, string> = {
+const PAYMENT_METHOD_LABELS: Record<PaymentMethodKindDto, string> = {
   card: 'Card',
   pix_automatico: 'Pix Automático',
   pix_manual: 'Pix',
@@ -94,40 +94,80 @@ const TAX_ID_TYPE_OPTIONS: SelectOption[] = [
   { value: 'cnpj', label: 'CNPJ (company)' },
 ];
 
-const props = defineProps<BillingPlansPageProps>();
+const ACTIVE_SUBSCRIPTION_STATUSES = new Set([
+  'active',
+  'trialing',
+  'past_due',
+  'awaiting_mandate',
+  'paused',
+]);
+
+const props = defineProps<BillingOverviewPageProps>();
 const { t, formatMoney } = useI18n();
 
-/* Provider options are keyed by provider and environment so two environments
- * of the same adapter never collapse into one entry. */
-function providerValue(provider: BillingProviderSummaryDto): string {
-  return `${provider.id}:${provider.environment}`;
+function providerLabel(id: string): string {
+  return id
+    .split('_')
+    .filter((part) => part.length > 0)
+    .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
+    .join(' ');
 }
 
+function supportedMethods(capabilities: ProviderCapabilities): PaymentMethodKindDto[] {
+  const methods: PaymentMethodKindDto[] = [];
+  if (capabilities.recurringCard || capabilities.oneTimeCheckout) {
+    methods.push('card');
+  }
+  if (capabilities.pixAutomatico) {
+    methods.push('pix_automatico');
+  }
+  if (capabilities.pixOneTime || capabilities.pixManualRebilling) {
+    methods.push('pix_manual');
+  }
+  return methods;
+}
+
+function providerKey(entry: ProviderCapabilityDto): string {
+  return `${entry.provider}:${entry.environment}`;
+}
+
+const currentSubscription = computed<SubscriptionDto | null>(() => {
+  const active = props.subscriptions.find((sub) =>
+    ACTIVE_SUBSCRIPTION_STATUSES.has(sub.status),
+  );
+  return active ?? props.subscriptions[0] ?? null;
+});
+
 const initialProviderValue = (() => {
-  const current = props.subscription;
+  const current = currentSubscription.value;
   if (current) {
     const match = props.providers.find(
-      (provider) => provider.id === current.provider && provider.environment === current.environment,
+      (entry) => entry.provider === current.provider && entry.environment === current.environment,
     );
     if (match) {
-      return providerValue(match);
+      return providerKey(match);
     }
   }
-  const first = props.providers[0];
-  return first ? providerValue(first) : '';
+  const envMatch = props.providers.find(
+    (entry) => entry.environment === props.defaultEnvironment,
+  );
+  const first = envMatch ?? props.providers[0];
+  return first ? providerKey(first) : '';
 })();
 
 const selectedProviderValue = ref(initialProviderValue);
 
 const providerOptions = computed<SelectOption[]>(() =>
-  props.providers.map((provider) => ({
-    value: providerValue(provider),
-    label: `${provider.displayName} · ${provider.environment}`,
+  props.providers.map((entry) => ({
+    value: providerKey(entry),
+    label: `${providerLabel(entry.provider)} · ${entry.environment}`,
   })),
 );
 
-const selectedProvider = computed<BillingProviderSummaryDto | null>(
-  () => props.providers.find((provider) => providerValue(provider) === selectedProviderValue.value) ?? null,
+const selectedProvider = computed<ProviderCapabilityDto | null>(
+  () =>
+    props.providers.find((entry) => providerKey(entry) === selectedProviderValue.value) ??
+    null,
 );
 
 const capabilities = computed<ProviderCapabilities | null>(
@@ -135,14 +175,18 @@ const capabilities = computed<ProviderCapabilities | null>(
 );
 
 const taxIdPolicy = computed<TaxIdPolicy>(
-  () => selectedProvider.value?.taxIdPolicy ?? 'prohibited',
+  () => selectedProvider.value?.pixTaxIdPolicy ?? 'prohibited',
 );
 
 const collectsPayerTaxFields = computed(() => taxIdPolicy.value !== 'prohibited');
 const requiresPayerTaxFields = computed(() => taxIdPolicy.value === 'required');
 
+const selectedMethods = computed<PaymentMethodKindDto[]>(() =>
+  capabilities.value ? supportedMethods(capabilities.value) : [],
+);
+
 const paymentMethodOptions = computed<SelectOption[]>(() =>
-  (selectedProvider.value?.supportedMethods ?? []).map((method) => ({
+  selectedMethods.value.map((method) => ({
     value: method,
     label: PAYMENT_METHOD_LABELS[method],
   })),
@@ -152,73 +196,104 @@ const canCheckout = computed(
   () => selectedProvider.value !== null && paymentMethodOptions.value.length > 0,
 );
 
-function priceFor(plan: BillingPlanDto): BillingPlanPriceDto | null {
+function priceFor(plan: PlanDto): PlanPriceDto | null {
   const provider = selectedProvider.value;
   if (!provider) {
     return null;
   }
   return (
     plan.prices.find(
-      (price) => price.provider === provider.id && price.environment === provider.environment,
+      (price) =>
+        price.active &&
+        price.provider === provider.provider &&
+        price.environment === provider.environment,
     ) ?? null
   );
 }
 
-const planCards = computed<PlanCard[]>(() =>
-  props.plans.map((plan) => ({ plan, price: priceFor(plan) })),
+const activePlans = computed(() =>
+  [...props.plans]
+    .filter((plan) => plan.active)
+    .sort((left, right) => left.sortOrder - right.sortOrder),
 );
 
-function intervalLabel(interval: BillingInterval): string {
+const planCards = computed<PlanCard[]>(() =>
+  activePlans.value.map((plan) => ({ plan, price: priceFor(plan) })),
+);
+
+function intervalLabel(interval: BillingIntervalDto): string {
   return t(`billing.interval.${interval}`);
 }
 
-function isCurrentPlan(plan: BillingPlanDto): boolean {
-  return props.subscription !== null && props.subscription !== undefined && props.subscription.planKey === plan.key;
+function isCurrentPlan(plan: PlanDto): boolean {
+  return currentSubscription.value !== null && currentSubscription.value.planKey === plan.planKey;
 }
 
 const checkoutOpen = ref(false);
-const selectedPlan = ref<BillingPlanDto | null>(null);
+const selectedPlan = ref<PlanDto | null>(null);
 
-const selectedPrice = computed<BillingPlanPriceDto | null>(() =>
+const selectedPrice = computed<PlanPriceDto | null>(() =>
   selectedPlan.value ? priceFor(selectedPlan.value) : null,
 );
 
 const checkoutForm = useForm({
-  plan: '',
+  planKey: '',
   provider: '',
   environment: '',
-  paymentMethod: '',
-  email: '',
-  name: '',
-  taxId: '',
-  taxIdType: 'cpf' as TaxIdType,
-  phone: '',
-  country: '',
+  providerPriceId: '',
+  interval: 'monthly' as BillingIntervalDto,
+  amount: { minorUnits: 0, currency: 'USD' },
+  paymentMethod: '' as PaymentMethodKindDto | '',
+  successUrl: '',
+  cancelUrl: '',
+  payer: {
+    email: '',
+    name: '' as string | null,
+    taxId: '' as string | null,
+    taxIdType: 'cpf' as TaxIdType | null,
+    phone: '' as string | null,
+    zipCode: null as string | null,
+    country: '' as string | null,
+  },
 });
 
 function setTaxIdType(value: string | undefined): void {
   if (value === 'cpf' || value === 'cnpj') {
-    checkoutForm.taxIdType = value;
+    checkoutForm.payer.taxIdType = value;
   }
 }
 
-function openCheckout(plan: BillingPlanDto): void {
+function openCheckout(plan: PlanDto): void {
   const provider = selectedProvider.value;
-  if (!provider) {
+  const price = priceFor(plan);
+  if (!provider || !price) {
     return;
   }
+  const baseUrl =
+    typeof window !== 'undefined' ? window.location.origin : '';
   selectedPlan.value = plan;
   checkoutForm.clearErrors();
-  checkoutForm.plan = plan.key;
-  checkoutForm.provider = provider.id;
+  checkoutForm.planKey = plan.planKey;
+  checkoutForm.provider = provider.provider;
   checkoutForm.environment = provider.environment;
-  checkoutForm.paymentMethod = provider.supportedMethods[0] ?? '';
-  checkoutForm.email = '';
-  checkoutForm.name = '';
-  checkoutForm.taxId = '';
-  checkoutForm.taxIdType = 'cpf';
-  checkoutForm.phone = '';
-  checkoutForm.country = '';
+  checkoutForm.providerPriceId = price.providerPriceId;
+  checkoutForm.interval = price.interval;
+  checkoutForm.amount = {
+    minorUnits: price.amount.minorUnits,
+    currency: price.amount.currency,
+  };
+  checkoutForm.paymentMethod = selectedMethods.value[0] ?? '';
+  checkoutForm.successUrl = `${baseUrl}/billing/subscription`;
+  checkoutForm.cancelUrl = `${baseUrl}/billing/plans`;
+  checkoutForm.payer = {
+    email: '',
+    name: '',
+    taxId: '',
+    taxIdType: collectsPayerTaxFields.value ? 'cpf' : null,
+    phone: '',
+    zipCode: null,
+    country: props.merchantCountry,
+  };
   checkoutOpen.value = true;
 }
 
@@ -244,7 +319,7 @@ function submitCheckout(): void {
         </div>
 
         <Link
-          v-if="props.subscription"
+          v-if="currentSubscription"
           href="/billing/subscription"
           class="inline-flex min-h-10 items-center justify-center gap-2 rounded-md border border-input bg-background px-4 text-sm font-medium text-foreground transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
         >
@@ -252,11 +327,6 @@ function submitCheckout(): void {
           {{ t('nav.subscription') }}
         </Link>
       </header>
-
-      <Alert v-if="props.status" variant="info" role="status">
-        <CircleAlert class="mt-0.5 size-5 shrink-0 text-info" aria-hidden="true" />
-        <AlertDescription class="text-foreground/90">{{ props.status }}</AlertDescription>
-      </Alert>
 
       <Alert v-if="props.providers.length === 0" variant="warning" role="status">
         <CircleAlert class="mt-0.5 size-5 shrink-0 text-warning" aria-hidden="true" />
@@ -271,7 +341,7 @@ function submitCheckout(): void {
             <CardTitle as="h2">Provider</CardTitle>
             <CardDescription>
               Prices, payment methods and payer fields below follow the selected provider's declared
-              capabilities.
+              capabilities. Merchant country: {{ props.merchantCountry }}.
             </CardDescription>
           </CardHeader>
 
@@ -297,9 +367,9 @@ function submitCheckout(): void {
                   <ShieldCheck class="size-3.5 shrink-0" aria-hidden="true" />
                   {{ TAX_ID_POLICY_LABELS[taxIdPolicy] }}
                 </Badge>
-                <Badge :variant="selectedProvider.supportedMethods.length > 0 ? 'info' : 'destructive'">
+                <Badge :variant="selectedMethods.length > 0 ? 'info' : 'destructive'">
                   <CreditCard class="size-3.5 shrink-0" aria-hidden="true" />
-                  <span class="tabular-nums">{{ selectedProvider.supportedMethods.length }}</span>
+                  <span class="tabular-nums">{{ selectedMethods.length }}</span>
                   payment methods
                 </Badge>
               </div>
@@ -328,29 +398,21 @@ function submitCheckout(): void {
             {{ t('nav.plans') }}
           </h2>
 
-          <p v-if="props.plans.length === 0" class="text-sm text-muted-foreground">
+          <p v-if="activePlans.length === 0" class="text-sm text-muted-foreground">
             {{ t('common.empty') }}
           </p>
 
           <div v-else class="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
-            <Card
-              v-for="card in planCards"
-              :key="card.plan.key"
-              :class="card.plan.highlighted ? 'border-primary ring-1 ring-primary' : undefined"
-            >
+            <Card v-for="card in planCards" :key="card.plan.id">
               <CardHeader>
                 <div class="flex flex-wrap items-center gap-2">
                   <CardTitle as="h3">{{ card.plan.name }}</CardTitle>
-                  <Badge v-if="card.plan.highlighted" variant="info">
-                    <Sparkles class="size-3.5 shrink-0" aria-hidden="true" />
-                    Recommended
-                  </Badge>
                   <Badge v-if="isCurrentPlan(card.plan)" variant="success">
                     <CheckCircle2 class="size-3.5 shrink-0" aria-hidden="true" />
                     Current plan
                   </Badge>
                 </div>
-                <CardDescription>{{ card.plan.description }}</CardDescription>
+                <CardDescription>{{ card.plan.description ?? '' }}</CardDescription>
               </CardHeader>
 
               <CardContent class="grid gap-4">
@@ -363,16 +425,11 @@ function submitCheckout(): void {
                       {{ intervalLabel(card.price.interval) }}
                     </span>
                   </p>
-                  <p v-else-if="card.plan.isFree" class="text-2xl font-semibold tabular-nums">Free</p>
+                  <p v-else-if="card.plan.isFree" class="text-2xl font-semibold tabular-nums">
+                    Free
+                  </p>
                   <p v-else class="text-sm text-muted-foreground">
                     Not available from this provider.
-                  </p>
-
-                  <p
-                    v-if="card.price && card.price.trialDays && capabilities && capabilities.freeTrials"
-                    class="text-sm text-muted-foreground"
-                  >
-                    <span class="tabular-nums">{{ card.price.trialDays }}</span>-day free trial.
                   </p>
                 </div>
 
@@ -414,7 +471,9 @@ function submitCheckout(): void {
           <div v-if="selectedPlan" class="rounded-lg border border-border p-3 text-sm">
             <p class="font-medium">{{ selectedPlan.name }}</p>
             <p class="text-muted-foreground">
-              <span v-if="selectedProvider" class="tabular-nums">{{ selectedProvider.displayName }}</span>
+              <span v-if="selectedProvider" class="tabular-nums">
+                {{ providerLabel(selectedProvider.provider) }}
+              </span>
               <span v-if="selectedPrice" class="ms-2 tabular-nums">
                 {{ formatMoney(selectedPrice.amount) }} · {{ intervalLabel(selectedPrice.interval) }}
               </span>
@@ -430,15 +489,10 @@ function submitCheckout(): void {
               :options="paymentMethodOptions"
               placeholder="Select a payment method"
               :aria-invalid="checkoutForm.errors.paymentMethod ? 'true' : undefined"
-              :aria-describedby="checkoutForm.errors.paymentMethod ? 'checkout-payment-method-hint checkout-payment-method-error' : 'checkout-payment-method-hint'"
               :disabled="checkoutForm.processing || paymentMethodOptions.length === 0"
             />
-            <p id="checkout-payment-method-hint" class="text-sm text-muted-foreground">
-              Methods listed here are the ones this provider declares support for.
-            </p>
             <p
               v-if="checkoutForm.errors.paymentMethod"
-              id="checkout-payment-method-error"
               role="alert"
               class="text-sm font-medium text-destructive"
             >
@@ -450,7 +504,7 @@ function submitCheckout(): void {
             <Label for="checkout-email">{{ t('auth.email') }}</Label>
             <Input
               id="checkout-email"
-              v-model="checkoutForm.email"
+              v-model="checkoutForm.payer.email"
               type="email"
               name="email"
               inputmode="email"
@@ -458,29 +512,21 @@ function submitCheckout(): void {
               autocapitalize="none"
               spellcheck="false"
               required
-              :aria-describedby="checkoutForm.errors.email ? 'checkout-email-hint checkout-email-error' : 'checkout-email-hint'"
-              :aria-invalid="checkoutForm.errors.email ? 'true' : undefined"
             />
-            <p id="checkout-email-hint" class="text-sm text-muted-foreground">
-              The receipt is sent to this address.
-            </p>
-            <p
-              v-if="checkoutForm.errors.email"
-              id="checkout-email-error"
-              role="alert"
-              class="text-sm font-medium text-destructive"
-            >
-              {{ checkoutForm.errors.email }}
-            </p>
           </div>
 
           <div class="grid gap-2">
             <Label for="checkout-name">{{ t('auth.name') }} (optional)</Label>
             <Input
               id="checkout-name"
-              v-model="checkoutForm.name"
+              :model-value="checkoutForm.payer.name ?? ''"
               name="name"
               autocomplete="name"
+              @update:model-value="
+                (value) => {
+                  checkoutForm.payer.name = String(value);
+                }
+              "
             />
           </div>
 
@@ -504,7 +550,7 @@ function submitCheckout(): void {
                 <Label for="checkout-tax-id-type">Tax identifier type</Label>
                 <Select
                   id="checkout-tax-id-type"
-                  :model-value="checkoutForm.taxIdType"
+                  :model-value="checkoutForm.payer.taxIdType ?? 'cpf'"
                   name="tax_id_type"
                   :options="TAX_ID_TYPE_OPTIONS"
                   :disabled="checkoutForm.processing"
@@ -516,80 +562,65 @@ function submitCheckout(): void {
                 <Label for="checkout-tax-id">Tax identifier</Label>
                 <Input
                   id="checkout-tax-id"
-                  v-model="checkoutForm.taxId"
+                  :model-value="checkoutForm.payer.taxId ?? ''"
                   name="tax_id"
                   inputmode="numeric"
                   autocomplete="off"
                   spellcheck="false"
                   class="font-mono tabular-nums"
                   :required="requiresPayerTaxFields"
-                  :aria-describedby="checkoutForm.errors.taxId ? 'checkout-tax-hint checkout-tax-id-error' : 'checkout-tax-hint'"
-                  :aria-invalid="checkoutForm.errors.taxId ? 'true' : undefined"
+                  @update:model-value="
+                    (value) => {
+                      checkoutForm.payer.taxId = String(value);
+                    }
+                  "
                 />
-                <p
-                  v-if="checkoutForm.errors.taxId"
-                  id="checkout-tax-id-error"
-                  role="alert"
-                  class="text-sm font-medium text-destructive"
-                >
-                  {{ checkoutForm.errors.taxId }}
-                </p>
               </div>
 
               <div class="grid gap-2">
                 <Label for="checkout-phone">Phone</Label>
                 <Input
                   id="checkout-phone"
-                  v-model="checkoutForm.phone"
+                  :model-value="checkoutForm.payer.phone ?? ''"
                   type="tel"
                   name="phone"
                   inputmode="tel"
                   autocomplete="tel"
                   :required="requiresPayerTaxFields"
-                  :aria-describedby="checkoutForm.errors.phone ? 'checkout-tax-hint checkout-phone-error' : 'checkout-tax-hint'"
-                  :aria-invalid="checkoutForm.errors.phone ? 'true' : undefined"
+                  @update:model-value="
+                    (value) => {
+                      checkoutForm.payer.phone = String(value);
+                    }
+                  "
                 />
-                <p
-                  v-if="checkoutForm.errors.phone"
-                  id="checkout-phone-error"
-                  role="alert"
-                  class="text-sm font-medium text-destructive"
-                >
-                  {{ checkoutForm.errors.phone }}
-                </p>
               </div>
 
               <div class="grid gap-2">
                 <Label for="checkout-country">Country</Label>
                 <Input
                   id="checkout-country"
-                  v-model="checkoutForm.country"
+                  :model-value="checkoutForm.payer.country ?? ''"
                   name="country"
                   autocomplete="country"
                   autocapitalize="characters"
                   class="uppercase tabular-nums"
                   :required="requiresPayerTaxFields"
-                  :aria-describedby="checkoutForm.errors.country ? 'checkout-tax-hint checkout-country-error' : 'checkout-tax-hint'"
-                  :aria-invalid="checkoutForm.errors.country ? 'true' : undefined"
+                  @update:model-value="
+                    (value) => {
+                      checkoutForm.payer.country = String(value);
+                    }
+                  "
                 />
-                <p
-                  v-if="checkoutForm.errors.country"
-                  id="checkout-country-error"
-                  role="alert"
-                  class="text-sm font-medium text-destructive"
-                >
-                  {{ checkoutForm.errors.country }}
-                </p>
               </div>
             </div>
           </fieldset>
 
           <p
-            v-if="checkoutForm.errors.provider || checkoutForm.errors.plan"
+            v-if="checkoutForm.errors.provider || checkoutForm.errors.planKey"
             class="text-sm font-medium text-destructive"
             role="alert"
           >
-            {{ checkoutForm.errors.provider || checkoutForm.errors.plan }}
+            {{ checkoutForm.errors.provider || checkoutForm.errors.planKey }}
           </p>
 
           <div class="flex flex-wrap justify-end gap-2">

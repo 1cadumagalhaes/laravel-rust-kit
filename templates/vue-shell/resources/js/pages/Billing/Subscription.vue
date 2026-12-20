@@ -4,7 +4,6 @@ import { Head, Link, useForm } from '@inertiajs/vue3';
 import {
   Ban,
   CalendarClock,
-  CircleAlert,
   CircleCheck,
   CircleDashed,
   CreditCard,
@@ -14,8 +13,6 @@ import {
   TriangleAlert,
   XCircle,
 } from 'lucide-vue-next';
-import Alert from '@/components/ui/Alert.vue';
-import AlertDescription from '@/components/ui/AlertDescription.vue';
 import Badge from '@/components/ui/Badge.vue';
 import Button from '@/components/ui/Button.vue';
 import Card from '@/components/ui/Card.vue';
@@ -29,13 +26,15 @@ import Table from '@/components/ui/Table.vue';
 import AppLayout from '@/layouts/AppLayout.vue';
 import { useI18n } from '@/composables/useI18n';
 import type {
-  BillingEntitlementDto,
-  BillingInterval,
-  BillingSubscriptionPageProps,
-  EntitlementSourceType,
-  PaymentMethodKind,
-  SubscriptionStatus,
-} from '@/types/pages';
+  BillingIntervalDto,
+  BillingOverviewPageProps,
+  EntitlementDto,
+  EntitlementSourceTypeDto,
+  PaymentMethodKindDto,
+  ProviderCapabilities,
+  SubscriptionDto,
+  SubscriptionStatusDto,
+} from '@/types/billing';
 
 type BadgeVariant = 'default' | 'secondary' | 'destructive' | 'outline' | 'success' | 'warning' | 'info';
 
@@ -45,7 +44,7 @@ interface StatusAppearance {
   label: string;
 }
 
-const STATUS_APPEARANCE: Record<SubscriptionStatus, StatusAppearance> = {
+const STATUS_APPEARANCE: Record<SubscriptionStatusDto, StatusAppearance> = {
   incomplete: { icon: CircleDashed, variant: 'outline', label: 'Incomplete' },
   awaiting_mandate: { icon: CalendarClock, variant: 'warning', label: 'Awaiting mandate' },
   trialing: { icon: Gift, variant: 'info', label: 'Trial' },
@@ -56,7 +55,7 @@ const STATUS_APPEARANCE: Record<SubscriptionStatus, StatusAppearance> = {
   expired: { icon: XCircle, variant: 'destructive', label: 'Expired' },
 };
 
-const PAYMENT_METHOD_LABELS: Record<PaymentMethodKind, string> = {
+const PAYMENT_METHOD_LABELS: Record<PaymentMethodKindDto, string> = {
   card: 'Card',
   pix_automatico: 'Pix Automático',
   pix_manual: 'Pix',
@@ -64,32 +63,89 @@ const PAYMENT_METHOD_LABELS: Record<PaymentMethodKind, string> = {
   other: 'Other',
 };
 
-const SOURCE_TYPE_LABELS: Record<EntitlementSourceType, string> = {
+const SOURCE_TYPE_LABELS: Record<EntitlementSourceTypeDto, string> = {
   subscription: 'Subscription',
   one_time_payment: 'One-time payment',
   manual_grant: 'Manual grant',
   free_tier: 'Free tier',
 };
 
-const props = defineProps<BillingSubscriptionPageProps>();
+const ACTIVE_SUBSCRIPTION_STATUSES = new Set<SubscriptionStatusDto>([
+  'active',
+  'trialing',
+  'past_due',
+  'awaiting_mandate',
+  'paused',
+]);
+
+const props = defineProps<BillingOverviewPageProps>();
 const { t, formatDate, formatMoney } = useI18n();
 
-const cancelForm = useForm({});
-const portalForm = useForm({});
+const cancelForm = useForm({
+  provider: '',
+  environment: '',
+  providerSubscriptionId: '',
+  atPeriodEnd: true,
+});
+const portalForm = useForm({
+  provider: '',
+  environment: '',
+  returnUrl: '',
+});
 const cancelOpen = ref(false);
 
-const subscription = computed(() => props.subscription ?? null);
-const hasCustomerPortal = computed(() => Boolean(props.providerCapabilities?.customerPortal));
-const canCancelAtPeriodEnd = computed(() => Boolean(props.providerCapabilities?.cancelAtPeriodEnd));
+const subscription = computed<SubscriptionDto | null>(() => {
+  const preferred = props.subscriptions.find((sub) =>
+    ACTIVE_SUBSCRIPTION_STATUSES.has(sub.status),
+  );
+  return preferred ?? props.subscriptions[0] ?? null;
+});
+
+const providerCapabilities = computed<ProviderCapabilities | null>(() => {
+  const current = subscription.value;
+  if (!current) {
+    return null;
+  }
+  return (
+    props.providers.find(
+      (entry) =>
+        entry.provider === current.provider && entry.environment === current.environment,
+    )?.capabilities ?? null
+  );
+});
+
+const hasCustomerPortal = computed(() => Boolean(providerCapabilities.value?.customerPortal));
+const canCancelAtPeriodEnd = computed(() =>
+  Boolean(providerCapabilities.value?.cancelAtPeriodEnd),
+);
 const canCancel = computed(
-  () => canCancelAtPeriodEnd.value && subscription.value !== null && !subscription.value.cancelAtPeriodEnd,
+  () =>
+    canCancelAtPeriodEnd.value &&
+    subscription.value !== null &&
+    !subscription.value.cancelAtPeriodEnd,
 );
 
-function intervalLabel(interval: BillingInterval): string {
+function providerLabel(id: string): string {
+  return id
+    .split('_')
+    .filter((part) => part.length > 0)
+    .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
+    .join(' ');
+}
+
+function intervalLabel(interval: BillingIntervalDto): string {
   return t(`billing.interval.${interval}`);
 }
 
 function confirmCancel(): void {
+  const current = subscription.value;
+  if (!current) {
+    return;
+  }
+  cancelForm.provider = current.provider;
+  cancelForm.environment = current.environment;
+  cancelForm.providerSubscriptionId = current.providerSubscriptionId;
+  cancelForm.atPeriodEnd = true;
   cancelForm.post('/billing/subscription/cancel', {
     preserveScroll: true,
     onSuccess: () => {
@@ -99,18 +155,26 @@ function confirmCancel(): void {
 }
 
 function openCustomerPortal(): void {
+  const current = subscription.value;
+  if (!current) {
+    return;
+  }
+  portalForm.provider = current.provider;
+  portalForm.environment = current.environment;
+  portalForm.returnUrl =
+    typeof window !== 'undefined' ? window.location.href : '/billing/subscription';
   portalForm.post('/billing/portal', { preserveScroll: true });
 }
 
-function entitlementSourceLabel(source: EntitlementSourceType): string {
+function entitlementSourceLabel(source: EntitlementSourceTypeDto): string {
   return SOURCE_TYPE_LABELS[source];
 }
 
-function entitlementState(entitlement: BillingEntitlementDto): 'revoked' | 'expired' | 'active' {
+function entitlementState(entitlement: EntitlementDto): 'revoked' | 'expired' | 'active' {
   if (entitlement.revokedAt !== null) {
     return 'revoked';
   }
-  if (entitlement.expiresAt !== null && new Date(entitlement.expiresAt).getTime() < Date.now()) {
+  if (!entitlement.active) {
     return 'expired';
   }
   return 'active';
@@ -138,11 +202,6 @@ function entitlementState(entitlement: BillingEntitlementDto): 'revoked' | 'expi
           {{ t('nav.plans') }}
         </Link>
       </header>
-
-      <Alert v-if="props.status" variant="info" role="status">
-        <CircleAlert class="mt-0.5 size-5 shrink-0 text-info" aria-hidden="true" />
-        <AlertDescription class="text-foreground/90">{{ props.status }}</AlertDescription>
-      </Alert>
 
       <Card v-if="!subscription">
         <CardHeader>
@@ -179,7 +238,7 @@ function entitlementState(entitlement: BillingEntitlementDto): 'revoked' | 'expi
             </Badge>
           </div>
           <CardDescription>
-            {{ subscription.provider }} · {{ subscription.environment }}
+            {{ providerLabel(subscription.provider) }} · {{ subscription.environment }}
           </CardDescription>
         </CardHeader>
 
