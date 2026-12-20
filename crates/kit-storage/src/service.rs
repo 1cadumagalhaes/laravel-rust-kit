@@ -1,5 +1,7 @@
 //! Tenant-scoped storage service and privacy hook over PostgreSQL 17.
 
+use std::collections::BTreeSet;
+
 use kit_core::extensions::{
     AuditEvent, AuditRegistry, PrivacyError, PrivacyExportBundle, PrivacyHook,
     PrivacyOperationReport, PrivacySubject,
@@ -7,7 +9,7 @@ use kit_core::extensions::{
 use kit_core::i18n::IsoDateTime;
 use kit_core::storage::{
     SignedUrlMethod, SignedUrlOptions, StorageDriver, StorageError, TenantScopedStorage,
-    normalize_object_path,
+    normalize_object_path, tenant_storage_key,
 };
 use kit_core::tenancy::{AccountId, ActorContext, UserId, with_tenant_tx};
 use laravel::db;
@@ -68,6 +70,21 @@ struct StorageObjectRow {
     metadata: serde_json::Value,
     created_at: jiff::Timestamp,
     updated_at: jiff::Timestamp,
+}
+
+enum DeleteByIdOutcome {
+    Deleted(String),
+    NotFound,
+    DiskMismatch(String),
+}
+
+struct ObjectRowInput<'a> {
+    uploaded_by_user_id: Option<UserId>,
+    normalized: &'a str,
+    size: u64,
+    sha256_hex: &'a str,
+    original_filename: Option<&'a str>,
+    content_type: Option<&'a str>,
 }
 
 impl StorageObjectRow {
@@ -155,45 +172,28 @@ impl StorageService {
         }
     }
 
-    /// Upload an object for the tenant and upsert its metadata row.
-    ///
-    /// # Errors
-    ///
-    /// Fails when the object exceeds the upload cap, path validation fails, the driver fails, or
-    /// the database transaction fails.
-    pub async fn upload(
+    async fn upsert_object_row(
         &self,
         account_id: AccountId,
-        actor_user_id: Option<UserId>,
-        key: &str,
-        body: bytes::Bytes,
-        content_type: Option<&str>,
-        original_filename: Option<&str>,
-    ) -> Result<StorageObjectDto, StorageServiceError> {
-        let size = u64::try_from(body.len()).unwrap_or(u64::MAX);
-        if size > self.config.max_upload_bytes {
-            return Err(StorageServiceError::UploadTooLarge {
-                size,
-                max: self.config.max_upload_bytes,
-            });
-        }
-        let normalized = normalize_object_path(key, false)?;
-        let scoped = self.driver_for(account_id);
-        scoped
-            .put(&normalized, body.clone(), content_type)
-            .await
-            .map_err(StorageServiceError::Storage)?;
-
-        let sha256_hex = hex::encode(Sha256::digest(&body));
+        input: ObjectRowInput<'_>,
+    ) -> Result<StorageObjectRow, StorageServiceError> {
+        let ObjectRowInput {
+            uploaded_by_user_id,
+            normalized,
+            size,
+            sha256_hex,
+            original_filename,
+            content_type,
+        } = input;
         let id = Uuid::now_v7();
         let account_uuid = account_id.as_uuid();
-        let uploaded_by = actor_user_id.map(|user| user.as_uuid());
+        let uploaded_by = uploaded_by_user_id.map(|user| user.as_uuid());
         let disk = self.config.driver.as_str().to_owned();
-        let object_key = normalized.clone();
+        let object_key = normalized.to_owned();
+        let sha256_hex = sha256_hex.to_owned();
         let filename = original_filename.map(str::to_owned);
         let content_type = content_type.map(str::to_owned);
         let metadata = json!({});
-
         let result = with_tenant_tx(account_id, async move |tx| {
             let size_bytes = i64::try_from(size).unwrap_or(i64::MAX);
             db::query!(
@@ -228,16 +228,15 @@ impl StorageService {
             .ok_or_else(|| laravel::Error::msg("storage_objects upsert returned no row"))
         })
         .await;
+        result.map_err(StorageServiceError::from)
+    }
 
-        let row = match result {
-            Ok(row) => row,
-            Err(error) => {
-                // Best-effort cleanup so a database failure doesn't leave an untracked object.
-                let _ = scoped.delete(&normalized).await;
-                return Err(StorageServiceError::from(error));
-            }
-        };
-        let dto = row.into_dto();
+    async fn emit_uploaded_audit(
+        &self,
+        account_id: AccountId,
+        actor_user_id: Option<UserId>,
+        dto: &StorageObjectDto,
+    ) {
         self.emit_audit(
             AUDIT_OBJECT_UPLOADED,
             account_id,
@@ -253,6 +252,110 @@ impl StorageService {
             }),
         )
         .await;
+    }
+
+    /// Upload an object for the tenant and upsert its metadata row.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the object exceeds the upload cap, path validation fails, the driver fails, or
+    /// the database transaction fails.
+    pub async fn upload(
+        &self,
+        account_id: AccountId,
+        actor_user_id: Option<UserId>,
+        key: &str,
+        body: bytes::Bytes,
+        content_type: Option<&str>,
+        original_filename: Option<&str>,
+    ) -> Result<StorageObjectDto, StorageServiceError> {
+        let size = u64::try_from(body.len()).unwrap_or(u64::MAX);
+        if size > self.config.max_upload_bytes {
+            return Err(StorageServiceError::UploadTooLarge {
+                size,
+                max: self.config.max_upload_bytes,
+            });
+        }
+        let normalized = normalize_object_path(key, false)?;
+        let scoped = self.driver_for(account_id);
+        let existed = scoped
+            .exists(&normalized)
+            .await
+            .map_err(StorageServiceError::Storage)?;
+        scoped
+            .put(&normalized, body.clone(), content_type)
+            .await
+            .map_err(StorageServiceError::Storage)?;
+
+        let sha256_hex = hex::encode(Sha256::digest(&body));
+        let row = match self
+            .upsert_object_row(
+                account_id,
+                ObjectRowInput {
+                    uploaded_by_user_id: actor_user_id,
+                    normalized: &normalized,
+                    size,
+                    sha256_hex: &sha256_hex,
+                    original_filename,
+                    content_type,
+                },
+            )
+            .await
+        {
+            Ok(row) => row,
+            Err(error) => {
+                // Only remove the blob when this upload created it; never destroy a previously
+                // committed object on a failed metadata write.
+                if !existed {
+                    let _ = scoped.delete(&normalized).await;
+                }
+                return Err(error);
+            }
+        };
+        let dto = row.into_dto();
+        self.emit_uploaded_audit(account_id, actor_user_id, &dto).await;
+        Ok(dto)
+    }
+
+    /// Record metadata for an object uploaded through a signed PUT URL.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the object exceeds the upload cap, path validation fails, or the database
+    /// transaction fails.
+    pub async fn record_signed_upload(
+        &self,
+        account_id: AccountId,
+        uploaded_by_user_id: Option<UserId>,
+        key: &str,
+        body: &[u8],
+        content_type: Option<&str>,
+    ) -> Result<StorageObjectDto, StorageServiceError> {
+        let size = u64::try_from(body.len()).unwrap_or(u64::MAX);
+        if size > self.config.max_upload_bytes {
+            return Err(StorageServiceError::UploadTooLarge {
+                size,
+                max: self.config.max_upload_bytes,
+            });
+        }
+        let normalized = normalize_object_path(key, false)?;
+        let sha256_hex = hex::encode(Sha256::digest(body));
+        let row = self
+            .upsert_object_row(
+                account_id,
+                ObjectRowInput {
+                    uploaded_by_user_id,
+                    normalized: &normalized,
+                    size,
+                    sha256_hex: &sha256_hex,
+                    original_filename: None,
+                    content_type,
+                },
+            )
+            .await?;
+        let dto = row.into_dto();
+        self.emit_uploaded_audit(account_id, uploaded_by_user_id, &dto)
+            .await;
         Ok(dto)
     }
 
@@ -267,30 +370,42 @@ impl StorageService {
         prefix: Option<&str>,
     ) -> Result<Vec<StorageObjectDto>, StorageServiceError> {
         let account_uuid = account_id.as_uuid();
+        let disk = self.config.driver.as_str().to_owned();
+        let prefix_pattern = prefix.map(|value| format!("{}%", escape_like(value)));
         let rows = with_tenant_tx(account_id, async move |tx| {
-            db::query!(
-                tx,
-                "SELECT id, account_id, uploaded_by_user_id, disk, object_key,
-                    original_filename, content_type, size_bytes, sha256_hex,
-                    visibility, metadata, created_at, updated_at
-                FROM storage_objects
-                WHERE account_id = {account_uuid}
-                ORDER BY created_at DESC, id DESC"
-            )
-            .select_as::<StorageObjectRow>()
-            .await
+            if let Some(pattern) = prefix_pattern {
+                db::query!(
+                    tx,
+                    "SELECT id, account_id, uploaded_by_user_id, disk, object_key,
+                        original_filename, content_type, size_bytes, sha256_hex,
+                        visibility, metadata, created_at, updated_at
+                    FROM storage_objects
+                    WHERE account_id = {account_uuid}
+                      AND disk = {disk}
+                      AND object_key LIKE {pattern} ESCAPE E'\\\\'
+                    ORDER BY created_at DESC, id DESC
+                    LIMIT 1000"
+                )
+                .select_as::<StorageObjectRow>()
+                .await
+            } else {
+                db::query!(
+                    tx,
+                    "SELECT id, account_id, uploaded_by_user_id, disk, object_key,
+                        original_filename, content_type, size_bytes, sha256_hex,
+                        visibility, metadata, created_at, updated_at
+                    FROM storage_objects
+                    WHERE account_id = {account_uuid}
+                      AND disk = {disk}
+                    ORDER BY created_at DESC, id DESC
+                    LIMIT 1000"
+                )
+                .select_as::<StorageObjectRow>()
+                .await
+            }
         })
         .await?;
-        let prefix = prefix.map(str::to_owned);
-        Ok(rows
-            .into_iter()
-            .filter(|row| {
-                prefix
-                    .as_deref()
-                    .is_none_or(|value| row.object_key.starts_with(value))
-            })
-            .map(StorageObjectRow::into_dto)
-            .collect())
+        Ok(rows.into_iter().map(StorageObjectRow::into_dto).collect())
     }
 
     /// Fetch metadata by tenant-relative key.
@@ -394,16 +509,41 @@ impl StorageService {
         content_type: Option<&str>,
         ttl_secs: Option<u64>,
     ) -> Result<SignedUrlDto, StorageServiceError> {
+        self.signed_upload_url_for(account_id, None, key, content_type, ttl_secs)
+            .await
+    }
+
+    /// Mint a signed upload URL binding an optional uploader identifier (local driver only).
+    ///
+    /// # Errors
+    ///
+    /// Fails on invalid key, out-of-range TTL, or signing failure.
+    pub async fn signed_upload_url_for(
+        &self,
+        account_id: AccountId,
+        actor_user_id: Option<UserId>,
+        key: &str,
+        content_type: Option<&str>,
+        ttl_secs: Option<u64>,
+    ) -> Result<SignedUrlDto, StorageServiceError> {
         let normalized = normalize_object_path(key, false)?;
         let ttl = ttl_secs.unwrap_or(self.config.default_signed_url_ttl_secs);
         let mut options = SignedUrlOptions::new(SignedUrlMethod::Put, ttl)?;
         if let Some(content_type) = content_type {
             options = options.with_content_type(content_type);
         }
-        let url = self
-            .driver_for(account_id)
-            .signed_url(&normalized, options)
-            .await?;
+        let url = if let Some(local) = self.driver.local_driver() {
+            let scoped_key = tenant_storage_key(account_id.as_uuid().to_string().as_str(), &normalized)?;
+            let uploader = actor_user_id.map(|user| user.to_string());
+            local.sign_at_binding(
+                &scoped_key,
+                &options,
+                jiff::Timestamp::now().as_second(),
+                uploader.as_deref(),
+            )?
+        } else {
+            self.driver_for(account_id).signed_url(&normalized, options).await?
+        };
         Ok(SignedUrlDto {
             url,
             method: "PUT".to_owned(),
@@ -427,33 +567,32 @@ impl StorageService {
         let account_uuid = account_id.as_uuid();
         let disk = self.config.driver.as_str().to_owned();
         let disk_for_tx = disk.clone();
-        let scoped = self.driver_for(account_id);
         let key_for_query = normalized.clone();
-        let key_for_driver = normalized.clone();
-        let (id, object_key) = with_tenant_tx(account_id, async move |tx| {
-            let id = db::query!(
+        let id = with_tenant_tx(account_id, async move |tx| {
+            db::query!(
                 tx,
                 "DELETE FROM storage_objects
                  WHERE account_id = {account_uuid} AND disk = {disk_for_tx} AND object_key = {key_for_query}
                  RETURNING id"
             )
             .scalar::<Uuid>()
-            .await?
-            .ok_or_else(|| laravel::Error::msg("storage object not found"))?;
-            match scoped.delete(&key_for_driver).await {
-                Ok(()) | Err(StorageError::NotFound { .. }) => {}
-                Err(error) => return Err(laravel::Error::msg(error.to_string())),
-            }
-            Ok::<_, laravel::Error>((id, key_for_driver))
+            .await
         })
-        .await
-        .map_err(|error| {
-            if error.to_string().contains("storage object not found") {
-                StorageServiceError::NotFound(normalized.clone())
-            } else {
-                StorageServiceError::from(error)
+        .await?;
+        let Some(id) = id else {
+            return Err(StorageServiceError::NotFound(normalized));
+        };
+        let scoped = self.driver_for(account_id);
+        if let Err(error) = scoped.delete(&normalized).await {
+            match error {
+                StorageError::NotFound { .. } => {}
+                other => tracing::warn!(
+                    key = %normalized,
+                    error = %other,
+                    "failed to delete storage blob after metadata delete"
+                ),
             }
-        })?;
+        }
         self.emit_audit(
             AUDIT_OBJECT_DELETED,
             account_id,
@@ -461,7 +600,7 @@ impl StorageService {
             id.to_string(),
             json!({
                 "id": id.to_string(),
-                "key": object_key,
+                "key": normalized,
                 "disk": disk,
             }),
         )
@@ -482,8 +621,27 @@ impl StorageService {
     ) -> Result<(), StorageServiceError> {
         let account_uuid = account_id.as_uuid();
         let disk = self.config.driver.as_str().to_owned();
-        let scoped = self.driver_for(account_id);
-        let (object_key, disk_row) = with_tenant_tx(account_id, async move |tx| {
+        let expected_disk = disk.clone();
+        let outcome = with_tenant_tx(account_id, async move |tx| {
+            #[derive(Debug, db::FromRow)]
+            struct DiskRow {
+                disk: String,
+            }
+            let existing = db::query!(
+                tx,
+                "SELECT disk FROM storage_objects
+                 WHERE account_id = {account_uuid} AND id = {id}"
+            )
+            .select_as::<DiskRow>()
+            .await?
+            .into_iter()
+            .next();
+            let Some(existing) = existing else {
+                return Ok::<_, laravel::Error>(DeleteByIdOutcome::NotFound);
+            };
+            if existing.disk != expected_disk {
+                return Ok(DeleteByIdOutcome::DiskMismatch(existing.disk));
+            }
             let object_key = db::query!(
                 tx,
                 "DELETE FROM storage_objects
@@ -491,22 +649,35 @@ impl StorageService {
                  RETURNING object_key"
             )
             .scalar::<String>()
-            .await?
-            .ok_or_else(|| laravel::Error::msg("storage object not found"))?;
-            match scoped.delete(&object_key).await {
-                Ok(()) | Err(StorageError::NotFound { .. }) => {}
-                Err(error) => return Err(laravel::Error::msg(error.to_string())),
+            .await?;
+            match object_key {
+                Some(object_key) => Ok(DeleteByIdOutcome::Deleted(object_key)),
+                None => Ok(DeleteByIdOutcome::NotFound),
             }
-            Ok::<_, laravel::Error>((object_key, disk))
         })
-        .await
-        .map_err(|error| {
-            if error.to_string().contains("storage object not found") {
-                StorageServiceError::NotFound(id.to_string())
-            } else {
-                StorageServiceError::from(error)
+        .await?;
+        let object_key = match outcome {
+            DeleteByIdOutcome::Deleted(object_key) => object_key,
+            DeleteByIdOutcome::NotFound => {
+                return Err(StorageServiceError::NotFound(id.to_string()));
             }
-        })?;
+            DeleteByIdOutcome::DiskMismatch(row_disk) => {
+                return Err(StorageServiceError::InvalidRequest(format!(
+                    "storage object disk `{row_disk}` does not match configured disk `{disk}`"
+                )));
+            }
+        };
+        let scoped = self.driver_for(account_id);
+        if let Err(error) = scoped.delete(&object_key).await {
+            match error {
+                StorageError::NotFound { .. } => {}
+                other => tracing::warn!(
+                    key = %object_key,
+                    error = %other,
+                    "failed to delete storage blob after metadata delete"
+                ),
+            }
+        }
         self.emit_audit(
             AUDIT_OBJECT_DELETED,
             account_id,
@@ -515,7 +686,7 @@ impl StorageService {
             json!({
                 "id": id.to_string(),
                 "key": object_key,
-                "disk": disk_row,
+                "disk": disk,
             }),
         )
         .await;
@@ -542,6 +713,17 @@ impl StorageService {
             can_delete: actor.has_permission(PERM_STORAGE_DELETE),
         })
     }
+}
+
+fn escape_like(value: &str) -> String {
+    let mut out = String::with_capacity(value.len());
+    for character in value.chars() {
+        if matches!(character, '\\' | '%' | '_') {
+            out.push('\\');
+        }
+        out.push(character);
+    }
+    out
 }
 
 fn expiry_from_now(ttl_secs: u64) -> Result<IsoDateTime, StorageServiceError> {
@@ -571,49 +753,46 @@ impl PrivacyHook for StoragePrivacyHook {
     }
 
     async fn export(&self, subject: &PrivacySubject) -> Result<PrivacyExportBundle, PrivacyError> {
-        let records = match subject.account_id {
-            None => Vec::new(),
-            Some(account_id) => {
-                let account_uuid = account_id.as_uuid();
-                let user_uuid = subject.user_id.as_uuid();
-                let rows = with_tenant_tx(account_id, async move |tx| {
-                    db::query!(
-                        tx,
-                        "SELECT id, account_id, uploaded_by_user_id, disk, object_key,
-                            original_filename, content_type, size_bytes, sha256_hex,
-                            visibility, metadata, created_at, updated_at
-                        FROM storage_objects
-                        WHERE account_id = {account_uuid}
-                          AND uploaded_by_user_id = {user_uuid}
-                        ORDER BY created_at ASC, id ASC"
-                    )
-                    .select_as::<StorageObjectRow>()
-                    .await
-                })
+        let accounts = subject_accounts(subject, "export").await?;
+        let user_uuid = subject.user_id.as_uuid();
+        let mut records = Vec::new();
+        for account_id in accounts {
+            let account_uuid = account_id.as_uuid();
+            let rows = with_tenant_tx(account_id, async move |tx| {
+                db::query!(
+                    tx,
+                    "SELECT id, account_id, uploaded_by_user_id, disk, object_key,
+                        original_filename, content_type, size_bytes, sha256_hex,
+                        visibility, metadata, created_at, updated_at
+                    FROM storage_objects
+                    WHERE account_id = {account_uuid}
+                      AND uploaded_by_user_id = {user_uuid}
+                    ORDER BY created_at ASC, id ASC"
+                )
+                .select_as::<StorageObjectRow>()
                 .await
-                .map_err(|error| PrivacyError::HookFailed {
-                    module_id: MODULE_ID.to_owned(),
-                    operation: "export",
-                    message: error.to_string(),
-                })?;
-                rows.into_iter()
-                    .map(|row| {
-                        json!({
-                            "id": row.id.to_string(),
-                            "disk": row.disk,
-                            "objectKey": row.object_key,
-                            "originalFilename": row.original_filename,
-                            "contentType": row.content_type,
-                            "sizeBytes": row.size_bytes,
-                            "sha256Hex": row.sha256_hex,
-                            "visibility": row.visibility,
-                            "createdAt": IsoDateTime::from_timestamp(row.created_at).to_rfc3339(),
-                            "updatedAt": IsoDateTime::from_timestamp(row.updated_at).to_rfc3339(),
-                        })
-                    })
-                    .collect::<Vec<_>>()
-            }
-        };
+            })
+            .await
+            .map_err(|error| PrivacyError::HookFailed {
+                module_id: MODULE_ID.to_owned(),
+                operation: "export",
+                message: error.to_string(),
+            })?;
+            records.extend(rows.into_iter().map(|row| {
+                json!({
+                    "id": row.id.to_string(),
+                    "disk": row.disk,
+                    "objectKey": row.object_key,
+                    "originalFilename": row.original_filename,
+                    "contentType": row.content_type,
+                    "sizeBytes": row.size_bytes,
+                    "sha256Hex": row.sha256_hex,
+                    "visibility": row.visibility,
+                    "createdAt": IsoDateTime::from_timestamp(row.created_at).to_rfc3339(),
+                    "updatedAt": IsoDateTime::from_timestamp(row.updated_at).to_rfc3339(),
+                })
+            }));
+        }
         Ok(PrivacyExportBundle {
             module_id: MODULE_ID.to_owned(),
             records: serde_json::Value::Array(records),
@@ -632,52 +811,124 @@ impl PrivacyHook for StoragePrivacyHook {
     }
 }
 
+async fn subject_accounts(
+    subject: &PrivacySubject,
+    operation: &'static str,
+) -> Result<Vec<AccountId>, PrivacyError> {
+    if let Some(account_id) = subject.account_id {
+        return Ok(vec![account_id]);
+    }
+    let user_uuid = subject.user_id.as_uuid();
+    let present = db::query!(
+        "SELECT CASE WHEN to_regclass('public.accounts') IS NOT NULL
+               AND to_regprocedure('public.app_user_memberships(uuid)') IS NOT NULL
+             THEN 1::bigint ELSE 0::bigint END"
+    )
+    .scalar::<i64>()
+    .await
+    .map_err(|error| PrivacyError::HookFailed {
+        module_id: MODULE_ID.to_owned(),
+        operation,
+        message: error.to_string(),
+    })?
+    .unwrap_or(0);
+    if present != 0 {
+        #[derive(Debug, db::FromRow)]
+        struct MembershipAccountRow {
+            account_id: Uuid,
+        }
+        #[derive(Debug, db::FromRow)]
+        struct OwnedAccountRow {
+            id: Uuid,
+        }
+        let memberships = db::query!(
+            "SELECT account_id FROM app_user_memberships({user_uuid})"
+        )
+        .select_as::<MembershipAccountRow>()
+        .await
+        .map_err(|error| PrivacyError::HookFailed {
+            module_id: MODULE_ID.to_owned(),
+            operation,
+            message: error.to_string(),
+        })?;
+        let owned = db::query!(
+            "SELECT id FROM accounts WHERE owner_user_id = {user_uuid}"
+        )
+        .select_as::<OwnedAccountRow>()
+        .await
+        .map_err(|error| PrivacyError::HookFailed {
+            module_id: MODULE_ID.to_owned(),
+            operation,
+            message: error.to_string(),
+        })?;
+        let mut accounts = BTreeSet::new();
+        for row in memberships {
+            accounts.insert(AccountId::from_uuid(row.account_id));
+        }
+        for row in owned {
+            accounts.insert(AccountId::from_uuid(row.id));
+        }
+        if !accounts.is_empty() {
+            return Ok(accounts.into_iter().collect());
+        }
+    } else if let Some(raw) = kit_core::tenancy::current_account_id()
+        && let Ok(account_id) = AccountId::parse(raw.trim())
+    {
+        return Ok(vec![account_id]);
+    }
+    Err(PrivacyError::HookFailed {
+        module_id: MODULE_ID.to_owned(),
+        operation,
+        message: "global privacy scope could not be resolved to any account".to_owned(),
+    })
+}
+
 async fn clear_uploader(
     subject: &PrivacySubject,
     operation: &'static str,
 ) -> Result<PrivacyOperationReport, PrivacyError> {
     const RETAINED_REASON: &str =
         "tenant storage objects and metadata are retained until the account is deleted";
-    let Some(account_id) = subject.account_id else {
-        return Ok(PrivacyOperationReport {
-            module_id: MODULE_ID.to_owned(),
-            records_affected: 0,
-            retained_reason: None,
-        });
-    };
-    let account_uuid = account_id.as_uuid();
+    let accounts = subject_accounts(subject, operation).await?;
     let user_uuid = subject.user_id.as_uuid();
-    let (affected, remaining) = with_tenant_tx(account_id, async move |tx| {
-        let cleared = db::query!(
-            tx,
-            "UPDATE storage_objects
-             SET uploaded_by_user_id = NULL, updated_at = now()
-             WHERE account_id = {account_uuid}
-               AND uploaded_by_user_id = {user_uuid}
-             RETURNING id"
-        )
-        .select_as::<Uuid>()
-        .await?;
-        let affected = cleared.len() as u64;
-        let remaining = db::query!(
-            tx,
-            "SELECT count(*) AS count FROM storage_objects WHERE account_id = {account_uuid}"
-        )
-        .scalar::<i64>()
-        .await?
-        .unwrap_or(0);
-        Ok::<_, laravel::Error>((affected, remaining))
-    })
-    .await
-    .map_err(|error| PrivacyError::HookFailed {
-        module_id: MODULE_ID.to_owned(),
-        operation,
-        message: error.to_string(),
-    })?;
+    let mut total_affected = 0_u64;
+    let mut any_remaining = false;
+    for account_id in accounts {
+        let account_uuid = account_id.as_uuid();
+        let (affected, remaining) = with_tenant_tx(account_id, async move |tx| {
+            let cleared = db::query!(
+                tx,
+                "UPDATE storage_objects
+                 SET uploaded_by_user_id = NULL, updated_at = now()
+                 WHERE account_id = {account_uuid}
+                   AND uploaded_by_user_id = {user_uuid}
+                 RETURNING id"
+            )
+            .select_as::<Uuid>()
+            .await?;
+            let affected = cleared.len() as u64;
+            let remaining = db::query!(
+                tx,
+                "SELECT count(*) AS count FROM storage_objects WHERE account_id = {account_uuid}"
+            )
+            .scalar::<i64>()
+            .await?
+            .unwrap_or(0);
+            Ok::<_, laravel::Error>((affected, remaining))
+        })
+        .await
+        .map_err(|error| PrivacyError::HookFailed {
+            module_id: MODULE_ID.to_owned(),
+            operation,
+            message: error.to_string(),
+        })?;
+        total_affected = total_affected.saturating_add(affected);
+        any_remaining |= remaining > 0;
+    }
     Ok(PrivacyOperationReport {
         module_id: MODULE_ID.to_owned(),
-        records_affected: affected,
-        retained_reason: (remaining > 0).then(|| RETAINED_REASON.to_owned()),
+        records_affected: total_affected,
+        retained_reason: any_remaining.then(|| RETAINED_REASON.to_owned()),
     })
 }
 

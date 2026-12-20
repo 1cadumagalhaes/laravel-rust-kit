@@ -3,8 +3,8 @@
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64_STANDARD;
 use kit_core::inertia::render_page;
-use kit_core::storage::{SignedUrlMethod, StorageDriver, StorageError};
-use kit_core::tenancy::{ActorContext, TenantContext};
+use kit_core::storage::{SignedUrlMethod, StorageDriver, StorageError, normalize_object_path};
+use kit_core::tenancy::{AccountId, ActorContext, TenantContext, UserId};
 use laravel::container::Inject;
 use laravel::http::{IntoResponse, Json, Request, Response, StatusCode};
 use laravel::routing::{Params, Router};
@@ -100,6 +100,11 @@ async fn upload_object(service: Inject<StorageService>, request: Request) -> Res
         let Some(encoded) = optional_non_empty(&input, &["contentBase64", "content_base64"]) else {
             return error_json(StatusCode::BAD_REQUEST, "contentBase64 is required");
         };
+        let max_encoded_len = (service.config().max_upload_bytes.saturating_add(2) / 3)
+            .saturating_mul(4);
+        if u64::try_from(encoded.len()).unwrap_or(u64::MAX) > max_encoded_len {
+            return error_json(StatusCode::PAYLOAD_TOO_LARGE, "upload exceeds maximum size");
+        }
         let Ok(body) = BASE64_STANDARD.decode(encoded.as_bytes()) else {
             return error_json(StatusCode::BAD_REQUEST, "contentBase64 is invalid");
         };
@@ -148,7 +153,9 @@ async fn signed_download(service: Inject<StorageService>, request: Request) -> R
         .signed_download_url(tenant.account_id, &key, ttl)
         .await
     {
-        Ok(dto) => Json(dto).into_response(),
+        Ok(dto) => Json(dto)
+            .into_response()
+            .with_header("cache-control", "private, no-store"),
         Err(error) => service_error_response(&error),
     }
 }
@@ -171,10 +178,18 @@ async fn signed_upload(service: Inject<StorageService>, request: Request) -> Res
         Err(response) => return response,
     };
     match service
-        .signed_upload_url(tenant.account_id, &key, content_type.as_deref(), ttl)
+        .signed_upload_url_for(
+            tenant.account_id,
+            Some(tenant.user_id),
+            &key,
+            content_type.as_deref(),
+            ttl,
+        )
         .await
     {
-        Ok(dto) => Json(dto).into_response(),
+        Ok(dto) => Json(dto)
+            .into_response()
+            .with_header("cache-control", "private, no-store"),
         Err(error) => service_error_response(&error),
     }
 }
@@ -238,20 +253,24 @@ async fn signed_get(service: Inject<StorageService>, request: Request) -> Respon
     if verified.method != SignedUrlMethod::Get {
         return error_json(StatusCode::FORBIDDEN, "signed URL method mismatch");
     }
-    match driver.metadata(&verified.key).await {
-        Ok(metadata) => match driver.get(&verified.key).await {
-            Ok(body) => {
-                let content_type = metadata
-                    .content_type
-                    .unwrap_or_else(|| "application/octet-stream".to_owned());
-                Response::new(body)
-                    .with_status(StatusCode::OK)
-                    .with_header("content-type", content_type)
-                    .with_header("cache-control", "private, no-store")
-                    .with_header("x-content-type-options", "nosniff")
+    let content_type = match driver.content_type(&verified.key).await {
+        Ok(content_type) => content_type,
+        Err(error) => return signed_error_response(&error),
+    };
+    match driver.get(&verified.key).await {
+        Ok(body) => {
+            let content_type = content_type.unwrap_or_else(|| "application/octet-stream".to_owned());
+            let response = Response::new(body)
+                .with_status(StatusCode::OK)
+                .with_header("content-type", content_type.clone())
+                .with_header("cache-control", "private, no-store")
+                .with_header("x-content-type-options", "nosniff");
+            if is_active_content_type(&content_type) {
+                response.with_header("content-disposition", "attachment")
+            } else {
+                response
             }
-            Err(error) => signed_error_response(&error),
-        },
+        }
         Err(error) => signed_error_response(&error),
     }
 }
@@ -273,14 +292,50 @@ async fn signed_put(service: Inject<StorageService>, request: Request) -> Respon
     let Some(body) = request.content().cloned() else {
         return error_json(StatusCode::BAD_REQUEST, "request body is required");
     };
-    match driver
-        .put(&verified.key, body, content_type.as_deref())
+    let size = u64::try_from(body.len()).unwrap_or(u64::MAX);
+    if size > service.config().max_upload_bytes {
+        return error_json(StatusCode::PAYLOAD_TOO_LARGE, "upload exceeds maximum size");
+    }
+    let (account_id, object_key) = match parse_tenant_signed_key(&verified.key) {
+        Ok(parsed) => parsed,
+        Err(response) => return response,
+    };
+    let uploaded_by = match verified.uploader.as_deref() {
+        Some(raw) => match Uuid::parse_str(raw) {
+            Ok(user_id) => Some(UserId::from_uuid(user_id)),
+            Err(_) => return error_json(StatusCode::FORBIDDEN, "signed URL uploader is invalid"),
+        },
+        None => None,
+    };
+    let existed = match driver.exists(&verified.key).await {
+        Ok(existed) => existed,
+        Err(error) => return signed_error_response(&error),
+    };
+    if let Err(error) = driver
+        .put(&verified.key, body.clone(), content_type.as_deref())
         .await
     {
-        Ok(()) => Response::new(StatusCode::NO_CONTENT)
+        return signed_error_response(&error);
+    }
+    match service
+        .record_signed_upload(
+            account_id,
+            uploaded_by,
+            &object_key,
+            &body,
+            content_type.as_deref(),
+        )
+        .await
+    {
+        Ok(_) => Response::new(StatusCode::NO_CONTENT)
             .with_header("cache-control", "private, no-store")
             .with_header("x-content-type-options", "nosniff"),
-        Err(error) => signed_error_response(&error),
+        Err(error) => {
+            if !existed {
+                let _ = driver.delete(&verified.key).await;
+            }
+            service_error_response(&error)
+        }
     }
 }
 
@@ -347,12 +402,65 @@ fn query_param(query: Option<&str>, name: &str) -> Option<String> {
     let query = query?;
     for pair in query.split('&') {
         let (key, value) = pair.split_once('=').unwrap_or((pair, ""));
-        let decoded_key = percent_decode(key).ok()?;
+        let Ok(decoded_key) = percent_decode(key) else {
+            continue;
+        };
         if decoded_key == name {
             return percent_decode(value).ok();
         }
     }
     None
+}
+
+fn parse_tenant_signed_key(key: &str) -> Result<(AccountId, String), Response> {
+    let Some(rest) = key.strip_prefix("tenants/") else {
+        return Err(error_json(
+            StatusCode::FORBIDDEN,
+            "signed URL key is not tenant scoped",
+        ));
+    };
+    let Some((account_segment, object_key)) = rest.split_once('/') else {
+        return Err(error_json(
+            StatusCode::FORBIDDEN,
+            "signed URL account is invalid",
+        ));
+    };
+    let Ok(account_uuid) = Uuid::parse_str(account_segment) else {
+        return Err(error_json(
+            StatusCode::FORBIDDEN,
+            "signed URL account is invalid",
+        ));
+    };
+    if account_uuid.to_string() != account_segment {
+        return Err(error_json(
+            StatusCode::FORBIDDEN,
+            "signed URL account is invalid",
+        ));
+    }
+    let normalized = normalize_object_path(object_key, false).map_err(|_| {
+        error_json(StatusCode::BAD_REQUEST, "invalid storage path")
+    })?;
+    if normalized != object_key {
+        return Err(error_json(StatusCode::BAD_REQUEST, "invalid storage path"));
+    }
+    Ok((AccountId::from_uuid(account_uuid), normalized))
+}
+
+fn is_active_content_type(content_type: &str) -> bool {
+    let essence = content_type
+        .split(';')
+        .next()
+        .unwrap_or("")
+        .trim()
+        .to_ascii_lowercase();
+    matches!(
+        essence.as_str(),
+        "text/html"
+            | "application/xhtml+xml"
+            | "image/svg+xml"
+            | "text/javascript"
+            | "application/javascript"
+    )
 }
 
 fn error_json(status: StatusCode, message: &'static str) -> Response {

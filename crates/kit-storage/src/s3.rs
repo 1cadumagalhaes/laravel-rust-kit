@@ -1,7 +1,8 @@
 //! S3-compatible storage driver with pure-Rust AWS SigV4 header signing and URL presigning.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::fmt;
+use std::time::Duration;
 
 use async_trait::async_trait;
 use bytes::Bytes;
@@ -22,6 +23,7 @@ type HmacSha256 = Hmac<Sha256>;
 const EMPTY_SHA256: &str =
     "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
 const UNSIGNED_PAYLOAD: &str = "UNSIGNED-PAYLOAD";
+const MAX_ERROR_BODY_BYTES: usize = 4 * 1024;
 
 /// Configuration for [`S3StorageDriver`].
 #[derive(Clone)]
@@ -126,26 +128,41 @@ impl S3Config {
     fn target(&self) -> StorageResult<Target> {
         self.validate()?;
         if let Some(endpoint) = self.endpoint.as_deref() {
-            let endpoint = endpoint.trim().trim_end_matches('/');
-            let (scheme, authority) = endpoint.split_once("://").ok_or_else(|| {
+            let endpoint = endpoint.trim();
+            let (scheme, rest) = endpoint.split_once("://").ok_or_else(|| {
                 StorageError::Config(format!("S3 endpoint `{endpoint}` is missing a scheme"))
             })?;
+            if scheme.is_empty() {
+                return Err(StorageError::Config(format!(
+                    "S3 endpoint `{endpoint}` is missing a scheme"
+                )));
+            }
+            let rest = rest.trim_end_matches('/');
+            let (authority, raw_suffix) = match rest.split_once('/') {
+                Some((authority, suffix)) => (authority, suffix.trim_matches('/')),
+                None => (rest, ""),
+            };
             if authority.is_empty() {
                 return Err(StorageError::Config(format!(
                     "S3 endpoint `{endpoint}` is missing a host"
                 )));
             }
+            let suffix = if raw_suffix.is_empty() {
+                String::new()
+            } else {
+                format!("/{raw_suffix}")
+            };
             if self.path_style {
                 Ok(Target {
                     scheme: scheme.to_owned(),
                     host_header: authority.to_owned(),
-                    base_path: format!("/{}", self.bucket),
+                    base_path: format!("{suffix}/{}", self.bucket),
                 })
             } else {
                 Ok(Target {
                     scheme: scheme.to_owned(),
                     host_header: format!("{}.{authority}", self.bucket),
-                    base_path: String::new(),
+                    base_path: suffix,
                 })
             }
         } else {
@@ -208,6 +225,7 @@ impl S3StorageDriver {
     pub fn new(config: S3Config) -> StorageResult<Self> {
         config.validate()?;
         let client = reqwest::Client::builder()
+            .timeout(Duration::from_secs(30))
             .build()
             .map_err(|err| StorageError::Config(format!("failed to build HTTP client: {err}")))?;
         Ok(Self { config, client })
@@ -231,6 +249,11 @@ impl S3StorageDriver {
         now_secs: i64,
     ) -> StorageResult<String> {
         validate_ttl(options.expires_in_seconds)?;
+        if options.method == SignedUrlMethod::Get && options.content_type.is_some() {
+            return Err(StorageError::Config(
+                "a Content-Type is only signed for PUT requests".to_owned(),
+            ));
+        }
         let key = normalize_object_path(key, false)?;
         let target = self.config.target()?;
         let path = self.config.key_path(&target, &key);
@@ -387,13 +410,14 @@ impl S3StorageDriver {
         path: &str,
     ) -> StorageResult<(reqwest::StatusCode, Bytes)> {
         let status = response.status();
+        if !status.is_success() {
+            let bytes = read_error_body(response).await;
+            return Err(status_error(status.as_u16(), &bytes, path));
+        }
         let bytes = response
             .bytes()
             .await
             .map_err(|err| StorageError::Io(format!("failed to read S3 response body: {err}")))?;
-        if !status.is_success() {
-            return Err(status_error(status.as_u16(), &bytes, path));
-        }
         Ok((status, bytes))
     }
 }
@@ -431,7 +455,7 @@ impl StorageDriver for S3StorageDriver {
             .await?;
         let status = response.status();
         if !status.is_success() {
-            let bytes = response.bytes().await.unwrap_or_default();
+            let bytes = read_error_body(response).await;
             return Err(status_error(status.as_u16(), &bytes, &normalized));
         }
         let stream = response.bytes_stream().map(move |chunk| {
@@ -450,7 +474,7 @@ impl StorageDriver for S3StorageDriver {
             200..=299 => Ok(true),
             404 => Ok(false),
             other => {
-                let bytes = response.bytes().await.unwrap_or_default();
+                let bytes = read_error_body(response).await;
                 Err(status_error(other, &bytes, &normalized))
             }
         }
@@ -464,7 +488,7 @@ impl StorageDriver for S3StorageDriver {
         let status = response.status();
         if !status.is_success() {
             let code = status.as_u16();
-            let bytes = response.bytes().await.unwrap_or_default();
+            let bytes = read_error_body(response).await;
             return Err(status_error(code, &bytes, &normalized));
         }
         let header = |name: &str| {
@@ -499,6 +523,7 @@ impl StorageDriver for S3StorageDriver {
         };
         let mut results = Vec::new();
         let mut continuation: Option<String> = None;
+        let mut seen_tokens = HashSet::new();
         loop {
             let mut query = vec![
                 ("list-type".to_owned(), "2".to_owned()),
@@ -516,7 +541,15 @@ impl StorageDriver for S3StorageDriver {
             results.extend(page.objects);
             if page.is_truncated {
                 match page.next_continuation_token {
-                    Some(token) if !token.is_empty() => continuation = Some(token),
+                    Some(token) if !token.is_empty() => {
+                        if !seen_tokens.insert(token.clone()) {
+                            return Err(StorageError::Backend {
+                                status: Some(200),
+                                message: "S3 pagination token repeated".to_owned(),
+                            });
+                        }
+                        continuation = Some(token);
+                    }
                     _ => break,
                 }
             } else {
@@ -536,7 +569,7 @@ impl StorageDriver for S3StorageDriver {
         match status {
             200..=299 | 404 => Ok(()),
             other => {
-                let bytes = response.bytes().await.unwrap_or_default();
+                let bytes = read_error_body(response).await;
                 Err(status_error(other, &bytes, &normalized))
             }
         }
@@ -593,6 +626,21 @@ fn signing_key(secret: &str, date: &str, region: &str) -> Vec<u8> {
     let k_region = hmac_sha256(&k_date, region.as_bytes());
     let k_service = hmac_sha256(&k_region, b"s3");
     hmac_sha256(&k_service, b"aws4_request")
+}
+
+async fn read_error_body(response: reqwest::Response) -> Bytes {
+    let mut stream = response.bytes_stream();
+    let mut collected = Vec::new();
+    while collected.len() < MAX_ERROR_BODY_BYTES {
+        match stream.next().await {
+            Some(Ok(chunk)) => {
+                let remaining = MAX_ERROR_BODY_BYTES - collected.len();
+                collected.extend_from_slice(&chunk[..chunk.len().min(remaining)]);
+            }
+            _ => break,
+        }
+    }
+    Bytes::from(collected)
 }
 
 fn truncate_message(bytes: &[u8]) -> String {

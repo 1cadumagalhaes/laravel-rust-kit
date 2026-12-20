@@ -65,6 +65,8 @@ pub struct VerifiedLocalSignedRequest {
     pub method: SignedUrlMethod,
     /// The content type bound in the signature, when present.
     pub content_type: Option<String>,
+    /// The user identifier bound at mint time for a signed upload, when present.
+    pub uploader: Option<String>,
     /// The expiry instant, in Unix seconds.
     pub expires_at_secs: i64,
 }
@@ -253,9 +255,7 @@ impl LocalStorageDriver {
         path: &Path,
         fs_meta: &std::fs::Metadata,
     ) -> StorageResult<ObjectMetadata> {
-        let body = tokio::fs::read(path)
-            .await
-            .map_err(|err| map_not_found_or_io(normalized, &err))?;
+        let md5 = self.md5_for_path(normalized, path).await?;
         let updated = fs_meta
             .modified()
             .ok()
@@ -268,10 +268,41 @@ impl LocalStorageDriver {
             size: fs_meta.len(),
             content_type: self.read_content_type(normalized).await,
             updated,
-            md5_hash: Some(
-                base64::engine::general_purpose::STANDARD.encode(md5_digest(&body)),
-            ),
+            md5_hash: Some(base64::engine::general_purpose::STANDARD.encode(md5)),
         })
+    }
+
+    async fn md5_for_path(&self, normalized: &str, path: &Path) -> StorageResult<[u8; 16]> {
+        use md5::Digest as _;
+        let mut file = tokio::fs::File::open(path)
+            .await
+            .map_err(|err| map_not_found_or_io(normalized, &err))?;
+        let mut hasher = md5::Md5::new();
+        let mut buffer = [0_u8; 64 * 1024];
+        loop {
+            let read = file
+                .read(&mut buffer)
+                .await
+                .map_err(|err| map_not_found_or_io(normalized, &err))?;
+            if read == 0 {
+                break;
+            }
+            hasher.update(&buffer[..read]);
+        }
+        let digest = hasher.finalize();
+        let mut out = [0_u8; 16];
+        out.copy_from_slice(&digest);
+        Ok(out)
+    }
+
+    /// Read the stored content type for an object without hashing its body.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the key is invalid, missing, or unreadable.
+    pub async fn content_type(&self, key: &str) -> StorageResult<Option<String>> {
+        let (normalized, _) = self.lstat_file(key).await?;
+        Ok(self.read_content_type(&normalized).await)
     }
 
     /// Build a signed URL with a deterministic "now" (Unix seconds).
@@ -284,6 +315,21 @@ impl LocalStorageDriver {
         key: &str,
         options: &SignedUrlOptions,
         now_secs: i64,
+    ) -> StorageResult<String> {
+        self.sign_at_binding(key, options, now_secs, None)
+    }
+
+    /// Build a signed URL binding an optional uploader identifier into the HMAC.
+    ///
+    /// # Errors
+    ///
+    /// Fails on invalid key, TTL outside `1..=604_800`, or misconfiguration.
+    pub fn sign_at_binding(
+        &self,
+        key: &str,
+        options: &SignedUrlOptions,
+        now_secs: i64,
+        uploader: Option<&str>,
     ) -> StorageResult<String> {
         validate_ttl(options.expires_in_seconds)?;
         let normalized = normalize_object_path(key, false)?;
@@ -308,6 +354,7 @@ impl LocalStorageDriver {
             &normalized,
             expires,
             options.content_type.as_deref(),
+            uploader,
         )?;
         let mut url = format!(
             "{base}/storage/signed?key={}&method={method}&expires={expires}&sig={sig}",
@@ -316,6 +363,10 @@ impl LocalStorageDriver {
         if let Some(content_type) = options.content_type.as_deref() {
             url.push_str("&content_type=");
             url.push_str(&percent_encode(content_type, false));
+        }
+        if let Some(uploader) = uploader {
+            url.push_str("&uploader=");
+            url.push_str(&percent_encode(uploader, false));
         }
         Ok(url)
     }
@@ -363,11 +414,13 @@ impl LocalStorageDriver {
             return Err(StorageError::Unauthorized("signature is malformed".to_owned()));
         }
         let bound_content_type = params.get("content_type").cloned();
+        let bound_uploader = params.get("uploader").cloned();
         let expected = self.signature(
             &requested_method,
             &normalized,
             expires,
             bound_content_type.as_deref(),
+            bound_uploader.as_deref(),
         )?;
         let valid: bool = bool::from(
             expected
@@ -403,6 +456,7 @@ impl LocalStorageDriver {
             key: normalized,
             method: signed_method,
             content_type: bound_content_type,
+            uploader: bound_uploader,
             expires_at_secs: expires,
         })
     }
@@ -427,13 +481,19 @@ impl LocalStorageDriver {
         key: &str,
         expires: i64,
         content_type: Option<&str>,
+        uploader: Option<&str>,
     ) -> StorageResult<String> {
         let mut mac = HmacSha256::new_from_slice(self.config.signing_secret.as_bytes())
             .map_err(|_| StorageError::Config("invalid HMAC key".to_owned()))?;
-        let payload = format!(
-            "{method}\n{expires}\n{key}\n{}",
-            content_type.unwrap_or("")
-        );
+        let content_type = match content_type {
+            None => "0:".to_owned(),
+            Some(value) => format!("1:{value}"),
+        };
+        let uploader = match uploader {
+            None => "0:".to_owned(),
+            Some(value) => format!("1:{value}"),
+        };
+        let payload = format!("{method}\n{expires}\n{key}\n{content_type}\n{uploader}");
         mac.update(payload.as_bytes());
         Ok(hex::encode(mac.finalize().into_bytes()))
     }
@@ -599,7 +659,31 @@ impl StorageDriver for LocalStorageDriver {
             normalized
         };
         let mut results = Vec::new();
-        self.walk(&self.root, "", &match_prefix, &mut results).await?;
+        let dir_rel = match match_prefix.rfind('/') {
+            Some(index) => &match_prefix[..index],
+            None => "",
+        };
+        let mut start_dir = self.root.clone();
+        let mut valid = true;
+        for component in dir_rel.split('/').filter(|part| !part.is_empty()) {
+            start_dir.push(component);
+            match tokio::fs::symlink_metadata(&start_dir).await {
+                Ok(meta) if meta.file_type().is_symlink() || !meta.is_dir() => {
+                    valid = false;
+                    break;
+                }
+                Ok(_) => {}
+                Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+                    valid = false;
+                    break;
+                }
+                Err(err) => return Err(io_error(start_dir.display().to_string(), &err)),
+            }
+        }
+        if valid {
+            self.walk(&start_dir, dir_rel, &match_prefix, &mut results)
+                .await?;
+        }
         results.sort_by(|left, right| left.key.cmp(&right.key));
         Ok(results)
     }
@@ -655,14 +739,6 @@ fn parse_query(query: &str) -> StorageResult<std::collections::HashMap<String, S
 
 fn now_secs() -> i64 {
     jiff::Timestamp::now().as_second()
-}
-
-fn md5_digest(bytes: &[u8]) -> [u8; 16] {
-    use md5::Digest as _;
-    let digest = md5::Md5::digest(bytes);
-    let mut out = [0_u8; 16];
-    out.copy_from_slice(&digest);
-    out
 }
 
 async fn random_hex() -> StorageResult<String> {

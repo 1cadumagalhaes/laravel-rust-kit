@@ -1,8 +1,9 @@
 //! Google Cloud Storage driver over the JSON API plus GCS V4 (`GOOG4-RSA-SHA256`) URL signing.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::fmt;
 use std::sync::Arc;
+use std::time::Duration;
 
 use async_trait::async_trait;
 use base64::Engine as _;
@@ -27,6 +28,7 @@ const TERMINAL: &str = "goog4_request";
 const PAYLOAD: &str = "UNSIGNED-PAYLOAD";
 const DEFAULT_ENDPOINT: &str = "https://storage.googleapis.com";
 const DEFAULT_IAM_BASE_URL: &str = "https://iamcredentials.googleapis.com";
+const MAX_ERROR_BODY_BYTES: usize = 4 * 1024;
 
 /// A source of GCS OAuth bearer tokens.
 #[async_trait]
@@ -291,9 +293,11 @@ impl ReqwestSignBlobTransport {
     /// Build with a fresh HTTP client.
     #[must_use]
     pub fn new() -> Self {
-        Self {
-            client: reqwest::Client::new(),
-        }
+        let client = reqwest::Client::builder()
+            .timeout(Duration::from_secs(30))
+            .build()
+            .unwrap_or_else(|_| reqwest::Client::new());
+        Self { client }
     }
 }
 
@@ -309,11 +313,9 @@ impl SignBlobTransport for ReqwestSignBlobTransport {
             .await
             .map_err(|err| StorageError::Signing(format!("signBlob call failed: {err}")))?;
         let status = response.status();
-        let body = response
-            .text()
-            .await
-            .map_err(|err| StorageError::Signing(format!("signBlob body failed: {err}")))?;
         if !status.is_success() {
+            let bytes = read_error_body(response).await;
+            let body = String::from_utf8_lossy(&bytes);
             let code = status.as_u16();
             let message: String = body.chars().take(512).collect();
             return match code {
@@ -324,6 +326,10 @@ impl SignBlobTransport for ReqwestSignBlobTransport {
                 }),
             };
         }
+        let body = response
+            .text()
+            .await
+            .map_err(|err| StorageError::Signing(format!("signBlob body failed: {err}")))?;
         let value: serde_json::Value = serde_json::from_str(&body)
             .map_err(|err| StorageError::Signing(format!("signBlob response is not JSON: {err}")))?;
         value
@@ -534,11 +540,12 @@ pub fn prepare_v4_signed_url(
     object: &str,
     request: &GcsV4Request,
 ) -> StorageResult<GcsV4Prepared> {
-    if bucket.is_empty() {
+    if bucket.trim().is_empty() {
         return Err(StorageError::Config(
             "a signed URL needs a bucket".to_owned(),
         ));
     }
+    let object = normalize_object_path(object, true)?;
     if request.expires_in == 0 || request.expires_in > MAX_SIGNED_URL_SECONDS {
         return Err(StorageError::ExpirationOutOfRange {
             seconds: request.expires_in,
@@ -553,7 +560,7 @@ pub fn prepare_v4_signed_url(
     let (scheme, host) = url_style.scheme_and_host(bucket);
     // GCS signs the bare host; the URL keeps the port.
     let canonical_host = host_without_port(&host);
-    let canonical_uri = url_style.canonical_uri(bucket, object);
+    let canonical_uri = url_style.canonical_uri(bucket, &object);
 
     let mut headers: BTreeMap<String, String> = BTreeMap::new();
     headers.insert("host".to_owned(), canonical_host);
@@ -779,6 +786,7 @@ impl GcsStorageDriver {
             )));
         }
         let client = reqwest::Client::builder()
+            .timeout(Duration::from_secs(30))
             .build()
             .map_err(|err| StorageError::Config(format!("failed to build HTTP client: {err}")))?;
         Ok(Self { config, client })
@@ -815,15 +823,16 @@ impl GcsStorageDriver {
 
     async fn failure(&self, response: reqwest::Response, key: &str) -> StorageError {
         let status = response.status().as_u16();
-        let body = response.text().await.unwrap_or_default();
+        let bytes = read_error_body(response).await;
+        let message: String = String::from_utf8_lossy(&bytes).chars().take(512).collect();
         match status {
             404 => StorageError::NotFound {
                 path: key.to_owned(),
             },
-            401 | 403 => StorageError::Unauthorized(body.chars().take(512).collect()),
+            401 | 403 => StorageError::Unauthorized(message),
             other => StorageError::Backend {
                 status: Some(other),
-                message: body.chars().take(512).collect(),
+                message,
             },
         }
     }
@@ -922,6 +931,7 @@ impl StorageDriver for GcsStorageDriver {
         };
         let mut objects = Vec::new();
         let mut page_token: Option<String> = None;
+        let mut seen_tokens = HashSet::new();
         loop {
             let mut url = format!(
                 "{}?prefix={}&maxResults=1000&fields=items(name%2Csize%2CcontentType%2Cupdated%2Cmd5Hash)%2CnextPageToken",
@@ -941,7 +951,15 @@ impl StorageDriver for GcsStorageDriver {
             })?;
             objects.extend(page.items.into_iter().map(ObjectResource::into_metadata));
             match page.next_page_token {
-                Some(token) if !token.is_empty() => page_token = Some(token),
+                Some(token) if !token.is_empty() => {
+                    if !seen_tokens.insert(token.clone()) {
+                        return Err(StorageError::Backend {
+                            status: Some(200),
+                            message: "GCS pagination token repeated".to_owned(),
+                        });
+                    }
+                    page_token = Some(token);
+                }
                 _ => break,
             }
         }
@@ -1043,6 +1061,21 @@ struct ListPage {
     items: Vec<ObjectResource>,
     #[serde(default, rename = "nextPageToken")]
     next_page_token: Option<String>,
+}
+
+async fn read_error_body(response: reqwest::Response) -> Bytes {
+    let mut stream = response.bytes_stream();
+    let mut collected = Vec::new();
+    while collected.len() < MAX_ERROR_BODY_BYTES {
+        match stream.next().await {
+            Some(Ok(chunk)) => {
+                let remaining = MAX_ERROR_BODY_BYTES - collected.len();
+                collected.extend_from_slice(&chunk[..chunk.len().min(remaining)]);
+            }
+            _ => break,
+        }
+    }
+    Bytes::from(collected)
 }
 
 #[cfg(test)]

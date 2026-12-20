@@ -125,6 +125,11 @@ pub fn build_driver_from_env(env: &Env) -> StorageResult<SharedStorageDriver> {
                         .to_owned(),
                 )
             })?;
+            if signing_secret.len() < 32 {
+                return Err(StorageError::Config(
+                    "STORAGE_LOCAL_SIGNING_SECRET must be at least 32 bytes".to_owned(),
+                ));
+            }
             let base_url = env_str(env, "STORAGE_LOCAL_BASE_URL")
                 .or_else(|| env_str(env, "APP_URL"))
                 .unwrap_or_else(|| "http://localhost".to_owned());

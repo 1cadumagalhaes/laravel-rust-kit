@@ -133,6 +133,9 @@ async fn mock_handler(State(state): State<MockState>, request: Request) -> Respo
         if key == "forbidden.txt" {
             return (StatusCode::FORBIDDEN, "forbidden").into_response();
         }
+        if key == "server-error.txt" {
+            return (StatusCode::INTERNAL_SERVER_ERROR, "internal boom").into_response();
+        }
         match method {
             Method::GET => {
                 let Some((bytes, content_type)) = state.objects.lock().expect("objects").get(&key).cloned()
@@ -298,6 +301,24 @@ async fn gcs_v4_signing_and_json_api_contract() {
         prepare_v4_signed_url(&*signer, "test-bucket", "x.txt", &bad_get),
         Err(StorageError::Config(_))
     ));
+    assert!(matches!(
+        prepare_v4_signed_url(&*signer, "  ", "x.txt", &GcsV4Request::get(60, fixed_time())),
+        Err(StorageError::Config(_))
+    ));
+    let normalized_object = prepare_v4_signed_url(
+        &*signer,
+        "test-bucket",
+        "dir//./a b.txt",
+        &GcsV4Request::get(60, fixed_time()),
+    )
+    .expect("normalized object");
+    assert!(
+        normalized_object
+            .unsigned_url
+            .contains("/test-bucket/dir/a%20b.txt?"),
+        "{}",
+        normalized_object.unsigned_url
+    );
 
     // Expiry bounds 1..=604_800.
     for bad_expiry in [0_u64, 604_801] {
@@ -380,8 +401,13 @@ async fn gcs_v4_signing_and_json_api_contract() {
         driver.put("forbidden.txt", Bytes::from_static(b"x"), None).await,
         Err(StorageError::Unauthorized(_))
     ));
-    let backend = driver.metadata("other-error.txt").await;
-    assert!(matches!(backend, Err(StorageError::NotFound { .. })));
+    let missing_metadata = driver.metadata("other-error.txt").await;
+    assert!(matches!(missing_metadata, Err(StorageError::NotFound { .. })));
+    let backend = driver.get("server-error.txt").await;
+    assert!(matches!(
+        backend,
+        Err(StorageError::Backend { status: Some(500), .. })
+    ));
 
     // Idempotent delete.
     driver.delete("dir/hello world.txt").await.expect("delete");

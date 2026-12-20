@@ -50,7 +50,8 @@ async fn mock_handler(State(state): State<MockState>, request: Request) -> Respo
         .expect("requests")
         .push((method.clone(), format!("{path}?{query}"), headers.clone()));
 
-    // Verify AWS SigV4 Authorization header shape on every live request.
+    // Verify AWS SigV4 Authorization header shape and cryptographic signature on every live
+    // request.
     let auth = headers
         .get("authorization")
         .and_then(|value| value.to_str().ok())
@@ -62,6 +63,7 @@ async fn mock_handler(State(state): State<MockState>, request: Request) -> Respo
     let sig = auth.rsplit("Signature=").next().unwrap_or("");
     assert_eq!(sig.len(), 64, "signature length: {auth}");
     assert!(sig.bytes().all(|b| b.is_ascii_hexdigit()));
+    verify_live_sigv4(&method, &path, &query, &headers);
     assert!(
         headers.get("x-amz-date").is_some(),
         "x-amz-date must be signed"
@@ -126,6 +128,9 @@ async fn mock_handler(State(state): State<MockState>, request: Request) -> Respo
         .to_owned();
     if key == "forbidden.txt" {
         return (StatusCode::FORBIDDEN, "access denied").into_response();
+    }
+    if key == "server-error.txt" {
+        return (StatusCode::INTERNAL_SERVER_ERROR, "internal boom").into_response();
     }
     match method.as_str() {
         "PUT" => {
@@ -194,6 +199,70 @@ fn hmac_sha256(key: &[u8], data: &[u8]) -> Vec<u8> {
     let mut mac = HmacSha256::new_from_slice(key).expect("hmac");
     mac.update(data);
     mac.finalize().into_bytes().to_vec()
+}
+
+fn verify_live_sigv4(method: &str, path: &str, query: &str, headers: &HeaderMap) {
+    let auth = headers
+        .get("authorization")
+        .and_then(|value| value.to_str().ok())
+        .unwrap_or("");
+    let rest = auth
+        .strip_prefix("AWS4-HMAC-SHA256 ")
+        .unwrap_or_else(|| panic!("missing sigv4 auth: {auth}"));
+    let mut credential = "";
+    let mut signed_headers = "";
+    let mut signature = "";
+    for part in rest.split(',') {
+        let part = part.trim();
+        if let Some(value) = part.strip_prefix("Credential=") {
+            credential = value;
+        } else if let Some(value) = part.strip_prefix("SignedHeaders=") {
+            signed_headers = value;
+        } else if let Some(value) = part.strip_prefix("Signature=") {
+            signature = value;
+        }
+    }
+    let scope_parts: Vec<&str> = credential.split('/').collect();
+    assert_eq!(scope_parts.len(), 5, "credential scope: {credential}");
+    assert_eq!(scope_parts[0], "test-access");
+    let date = scope_parts[1];
+    let region = scope_parts[2];
+    let service = scope_parts[3];
+    let terminal = scope_parts[4];
+    assert_eq!(region, "us-east-1");
+    assert_eq!(service, "s3");
+    assert_eq!(terminal, "aws4_request");
+    let amz_date = headers
+        .get("x-amz-date")
+        .and_then(|value| value.to_str().ok())
+        .expect("x-amz-date");
+    assert!(amz_date.starts_with(date), "date scope mismatch: {amz_date}");
+    let payload_hash = headers
+        .get("x-amz-content-sha256")
+        .and_then(|value| value.to_str().ok())
+        .expect("x-amz-content-sha256");
+    let mut canonical_headers = String::new();
+    for name in signed_headers.split(';') {
+        let value = headers
+            .get(name)
+            .and_then(|value| value.to_str().ok())
+            .unwrap_or_else(|| panic!("signed header `{name}` is missing"));
+        canonical_headers.push_str(&format!("{name}:{}\n", value.trim()));
+    }
+    let canonical_request = format!(
+        "{method}\n{path}\n{query}\n{canonical_headers}\n{signed_headers}\n{payload_hash}"
+    );
+    let scope = format!("{date}/{region}/{service}/{terminal}");
+    let string_to_sign = format!(
+        "AWS4-HMAC-SHA256\n{amz_date}\n{scope}\n{}",
+        hex::encode(Sha256::digest(canonical_request.as_bytes()))
+    );
+    let k_date = hmac_sha256(b"AWS4test-secret", date.as_bytes());
+    let k_region = hmac_sha256(&k_date, region.as_bytes());
+    let k_service = hmac_sha256(&k_region, service.as_bytes());
+    let signing_key = hmac_sha256(&k_service, terminal.as_bytes());
+    let expected = hex::encode(hmac_sha256(&signing_key, string_to_sign.as_bytes()));
+    assert_eq!(signature, expected, "live SigV4 signature must verify");
 }
 
 fn verify_presigned(url: &str, method: &str, content_type: Option<&str>) {
@@ -287,6 +356,11 @@ async fn s3_driver_contract_sigv4_pagination_presign_and_errors() {
     ));
     let err = driver.put("forbidden.txt", Bytes::from_static(b"x"), None).await;
     assert!(matches!(err, Err(StorageError::Unauthorized(_))));
+    let backend = driver.get("server-error.txt").await;
+    assert!(matches!(
+        backend,
+        Err(StorageError::Backend { status: Some(500), .. })
+    ));
 
     // Paginated list with XML entities and trailing slash.
     {
@@ -343,6 +417,28 @@ async fn s3_driver_contract_sigv4_pagination_presign_and_errors() {
         .expect("presign put");
     assert!(put_url.contains("X-Amz-SignedHeaders=content-type%3Bhost"));
     verify_presigned(&put_url, "PUT", Some("text/plain"));
+
+    // GET presigned URLs reject a bound content type.
+    let bad_get_options = SignedUrlOptions::new(SignedUrlMethod::Get, 60)
+        .expect("bad get opts")
+        .with_content_type("text/plain");
+    assert!(matches!(
+        driver.presign_at("dir/upload.txt", &bad_get_options, 1_700_000_000),
+        Err(StorageError::Config(_))
+    ));
+
+    // Custom endpoint path suffixes are preserved in the request path.
+    let suffix_driver = S3StorageDriver::new(base_config(
+        "http://example.test:9000/prefix".to_owned(),
+    ))
+    .expect("suffix driver");
+    let suffix_url = suffix_driver
+        .presign_at("file.txt", &get_options, 1_700_000_000)
+        .expect("suffix presign");
+    assert!(
+        suffix_url.starts_with("http://example.test:9000/prefix/test-bucket/file.txt?"),
+        "suffix URL: {suffix_url}"
+    );
 
     // Expiry bounds.
     assert!(matches!(

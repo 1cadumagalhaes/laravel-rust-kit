@@ -8,7 +8,8 @@ use std::sync::{Arc, Mutex};
 use async_trait::async_trait;
 use bytes::Bytes;
 use kit_core::extensions::{
-    AuditError, AuditEvent, AuditHook, AuditRegistry, PrivacyHook, PrivacySubject,
+    AuditError, AuditEvent, AuditHook, AuditRegistry, PrivacyError, PrivacyHook,
+    PrivacySubject,
 };
 use kit_core::provider::{KitCoreBootState, KitCoreServiceProvider};
 use kit_core::registries::{
@@ -237,8 +238,14 @@ async fn postgres_storage_rls_service_http_privacy_provider_and_types() {
     let capture = Arc::new(CapturingAuditHook::default());
     let mut audit = AuditRegistry::default();
     audit.register(capture.clone());
-    let service = StorageService::new(driver, StorageConfig::default())
-        .with_audit_registry(audit);
+    let service = StorageService::new(
+        driver,
+        StorageConfig {
+            max_upload_bytes: 1024,
+            ..StorageConfig::default()
+        },
+    )
+    .with_audit_registry(audit);
 
     let service_for_app = service.clone();
     let app = db_builder()
@@ -413,6 +420,82 @@ async fn postgres_storage_rls_service_http_privacy_provider_and_types() {
         assert!(!serialized.contains("secret"));
     }
 
+    // Overwriting an existing object when the DB upsert fails must not delete the prior blob.
+    app.scope(async || {
+        service
+            .upload(
+                account_a,
+                Some(user_a),
+                "docs/overwrite.txt",
+                Bytes::from_static(b"old-body"),
+                Some("text/plain"),
+                None,
+            )
+            .await
+            .expect("upload overwrite base");
+        let su = db::connection("superuser").expect("superuser");
+        su.query(
+            "CREATE FUNCTION tmp_block_overwrite_fn() RETURNS trigger LANGUAGE plpgsql AS $$
+             BEGIN
+                 IF NEW.object_key = 'docs/overwrite.txt' THEN
+                     RAISE EXCEPTION 'blocked overwrite';
+                 END IF;
+                 RETURN NEW;
+             END
+             $$",
+        )
+        .statement()
+        .await
+        .expect("create blocking trigger function");
+        su.query(
+            "CREATE TRIGGER tmp_block_overwrite BEFORE INSERT OR UPDATE ON storage_objects
+             FOR EACH ROW EXECUTE FUNCTION tmp_block_overwrite_fn()",
+        )
+        .statement()
+        .await
+        .expect("create blocking trigger");
+        let failed = service
+            .upload(
+                account_a,
+                Some(user_a),
+                "docs/overwrite.txt",
+                Bytes::from_static(b"new-body-longer"),
+                Some("text/plain"),
+                None,
+            )
+            .await;
+        assert!(matches!(
+            failed,
+            Err(kit_storage::StorageServiceError::Database(_))
+        ));
+        assert!(
+            service
+                .driver_for(account_a)
+                .exists("docs/overwrite.txt")
+                .await
+                .expect("exists after failed overwrite"),
+            "compensating delete must not run for a previously existing key"
+        );
+        let preserved_meta = service
+            .get_metadata(account_a, "docs/overwrite.txt")
+            .await
+            .expect("metadata preserved");
+        assert_eq!(preserved_meta.size_bytes, 8);
+        su.query("DROP TRIGGER tmp_block_overwrite ON storage_objects")
+            .statement()
+            .await
+            .expect("drop blocking trigger");
+        su.query("DROP FUNCTION tmp_block_overwrite_fn()")
+            .statement()
+            .await
+            .expect("drop blocking trigger function");
+        service
+            .delete_object(account_a, Some(user_a), "docs/overwrite.txt")
+            .await
+            .expect("cleanup overwrite object");
+    })
+    .await;
+
     // HTTP RBAC and endpoints.
     let headers_read = [
         ("x-test-account-id", account_a.to_string()),
@@ -499,6 +582,17 @@ async fn postgres_storage_rls_service_http_privacy_provider_and_types() {
     assert_eq!(json_object["object"]["objectKey"], "http/json.txt");
     assert_eq!(json_object["object"]["sizeBytes"], 5);
 
+    // Base64 payloads over the encoded cap are rejected before decoding.
+    let too_big_json = apply_headers(
+        app.post("/storage/objects").json(json!({
+            "key": "http/too-big.txt",
+            "contentBase64": "!".repeat(2000),
+        })),
+        &headers_write,
+    )
+    .await;
+    too_big_json.assert_status(StatusCode::PAYLOAD_TOO_LARGE);
+
     // Signed download HTTP -> auth mint -> signed GET roundtrip.
     let signed_download_resp = apply_headers(
         app.post("/storage/objects/signed-download")
@@ -507,6 +601,10 @@ async fn postgres_storage_rls_service_http_privacy_provider_and_types() {
     )
     .await;
     signed_download_resp.assert_ok();
+    assert_eq!(
+        signed_download_resp.header("cache-control"),
+        Some("private, no-store")
+    );
     let download_url = signed_download_resp.json()["url"]
         .as_str()
         .expect("url")
@@ -535,6 +633,10 @@ async fn postgres_storage_rls_service_http_privacy_provider_and_types() {
     )
     .await;
     signed_upload_resp.assert_ok();
+    assert_eq!(
+        signed_upload_resp.header("cache-control"),
+        Some("private, no-store")
+    );
     let upload_url = signed_upload_resp.json()["url"]
         .as_str()
         .expect("url")
@@ -542,25 +644,125 @@ async fn postgres_storage_rls_service_http_privacy_provider_and_types() {
     assert_eq!(signed_upload_resp.json()["method"], "PUT");
     assert_eq!(signed_upload_resp.json()["contentType"], "text/plain");
     let upload_path = path_and_query(&upload_url);
-    app.put(&upload_path)
+    let signed_put_resp = app
+        .put(&upload_path)
         .header("content-type", "text/plain")
         .body(Bytes::from_static(b"uploaded via signed"))
-        .await
-        .assert_no_content();
+        .await;
+    signed_put_resp.assert_no_content();
+    assert_eq!(
+        signed_put_resp.header("cache-control"),
+        Some("private, no-store")
+    );
     app.put(&upload_path)
         .header("content-type", "image/png")
         .body(Bytes::from_static(b"wrong type"))
         .await
         .assert_status(StatusCode::FORBIDDEN);
-    app.scope(async || {
-        assert_eq!(
-            service
-                .driver_for(account_a)
-                .get("uploads/new.txt")
+
+    // Signed PUT over the configured upload cap returns 413 before writing.
+    let oversize_path = app
+        .scope(async || {
+            let url = service
+                .signed_upload_url(
+                    account_a,
+                    "uploads/too-big.txt",
+                    Some("text/plain"),
+                    Some(90),
+                )
                 .await
-                .expect("signed upload stored"),
-            Bytes::from_static(b"uploaded via signed")
-        );
+                .expect("signed upload oversize url");
+            path_and_query(&url.url)
+        })
+        .await;
+    let oversized = app
+        .put(&oversize_path)
+        .header("content-type", "text/plain")
+        .body(Bytes::from(vec![b'x'; 1025]))
+        .await;
+    oversized.assert_status(StatusCode::PAYLOAD_TOO_LARGE);
+    app.scope(async || {
+        assert!(!service
+            .driver_for(account_a)
+            .exists("uploads/too-big.txt")
+            .await
+            .expect("exists"));
+        let listed = service
+            .list_objects(account_a, Some("uploads/"))
+            .await
+            .expect("list uploads");
+        assert!(listed
+            .iter()
+            .all(|row| row.object_key != "uploads/too-big.txt"));
+    })
+    .await;
+
+    let signed_download_path = app
+        .scope(async || {
+            assert_eq!(
+                service
+                    .driver_for(account_a)
+                    .get("uploads/new.txt")
+                    .await
+                    .expect("signed upload stored"),
+                Bytes::from_static(b"uploaded via signed")
+            );
+            let listed = service
+                .list_objects(account_a, Some("uploads/"))
+                .await
+                .expect("list signed uploads");
+            let signed_row = listed
+                .iter()
+                .find(|row| row.object_key == "uploads/new.txt")
+                .expect("signed upload row is listed");
+            assert_eq!(signed_row.size_bytes, 19);
+            assert_eq!(signed_row.content_type.as_deref(), Some("text/plain"));
+            assert_eq!(
+                signed_row.uploaded_by_user_id,
+                Some(user_http.to_string())
+            );
+            let download = service
+                .signed_download_url(account_a, "uploads/new.txt", Some(60))
+                .await
+                .expect("signed download of signed upload");
+            let hook = StoragePrivacyHook::new();
+            let exported = PrivacyHook::export(
+                &hook,
+                &PrivacySubject {
+                    user_id: user_http,
+                    account_id: Some(account_a),
+                },
+            )
+            .await
+            .expect("privacy export includes signed upload");
+            let records = exported.records.as_array().expect("records");
+            assert!(records
+                .iter()
+                .any(|record| record["objectKey"] == "uploads/new.txt"));
+            path_and_query(&download.url)
+        })
+        .await;
+    let downloaded_signed_upload = app.get(&signed_download_path).await;
+    downloaded_signed_upload.assert_ok();
+    assert_eq!(downloaded_signed_upload.text(), "uploaded via signed");
+
+    // Deleting the signed-uploaded object removes both the row and the blob.
+    apply_headers(
+        app.delete("/storage/objects")
+            .json(json!({ "key": "uploads/new.txt" })),
+        &headers_delete,
+    )
+    .await
+    .assert_no_content();
+    app.scope(async || {
+        assert!(matches!(
+            service.driver_for(account_a).get("uploads/new.txt").await,
+            Err(kit_core::storage::StorageError::NotFound { .. })
+        ));
+        assert!(matches!(
+            service.get_metadata(account_a, "uploads/new.txt").await,
+            Err(kit_storage::StorageServiceError::NotFound(_))
+        ));
     })
     .await;
 
@@ -675,8 +877,8 @@ async fn postgres_storage_rls_service_http_privacy_provider_and_types() {
             user_id: user_privacy,
             account_id: None,
         };
-        let empty = PrivacyHook::export(&hook, &empty_subject).await.expect("no tenant");
-        assert_eq!(empty.records.as_array().expect("array").len(), 0);
+        let empty = PrivacyHook::export(&hook, &empty_subject).await;
+        assert!(matches!(empty, Err(PrivacyError::HookFailed { .. })));
     })
     .await;
 
@@ -753,5 +955,173 @@ async fn postgres_storage_rls_service_http_privacy_provider_and_types() {
     let barrel = &files1["storage.ts"];
     assert!(!barrel.contains(".ts'"));
     assert_eq!(barrel.matches("export type {").count(), STORAGE_TYPE_FILES.len());
-
 }
+
+#[tokio::test]
+async fn postgres_storage_global_privacy_hook_resolves_memberships_and_owned_accounts() {
+    let _guard = PG_LOCK.lock().await;
+    let temp = TempDir::new().expect("tempdir");
+    let root = temp.path().join("storage-root");
+    let local = LocalStorageDriver::new(LocalStorageConfig::new(
+        &root,
+        "pg-global-privacy-signing-secret-value",
+        "http://localhost:8000",
+    ))
+    .expect("local driver");
+    let service = StorageService::new(
+        SharedStorageDriver::from_local(local),
+        StorageConfig::default(),
+    );
+    let service_for_app = service.clone();
+    let app = db_builder()
+        .with_providers(|providers| {
+            providers.add(KitCoreServiceProvider);
+        })
+        .with_services(move |app| {
+            app.migrations().add(kit_storage::migrations());
+            app.instance(service_for_app);
+        })
+        .create();
+    app.boot().await.expect("boot");
+    app.scope(async || prepare_database().await.expect("prepare db"))
+        .await;
+    app.command("migrate --database admin --force")
+        .await
+        .assert_successful();
+
+    let user = UserId::new();
+    let other_user = UserId::new();
+    let member_account = AccountId::new();
+    let owned_account = AccountId::new();
+    let both_account = AccountId::new();
+    let other_account = AccountId::new();
+
+    app.scope(async || {
+        let admin = db::connection("admin").expect("admin connection");
+        for sql in [
+            "CREATE TABLE accounts (id UUID PRIMARY KEY, owner_user_id UUID NOT NULL)",
+            "CREATE TABLE account_memberships (account_id UUID NOT NULL, user_id UUID NOT NULL, role TEXT NOT NULL, PRIMARY KEY (account_id, user_id))",
+            "ALTER TABLE accounts ENABLE ROW LEVEL SECURITY",
+            "ALTER TABLE accounts FORCE ROW LEVEL SECURITY",
+            "CREATE POLICY accounts_read ON accounts FOR SELECT USING (true)",
+            "ALTER TABLE account_memberships ENABLE ROW LEVEL SECURITY",
+            "ALTER TABLE account_memberships FORCE ROW LEVEL SECURITY",
+            "CREATE POLICY tenant_isolation ON account_memberships
+                USING (account_id = NULLIF(current_setting('app.current_account_id', true), '')::uuid)
+                WITH CHECK (account_id = NULLIF(current_setting('app.current_account_id', true), '')::uuid)",
+            "GRANT SELECT, INSERT, UPDATE, DELETE ON accounts, account_memberships TO app_user",
+            "CREATE FUNCTION app_user_memberships(p_user_id uuid)
+             RETURNS TABLE (account_id uuid, role text)
+             LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog, public
+             AS $$
+                 SELECT m.account_id, m.role
+                 FROM public.account_memberships AS m
+                 WHERE m.user_id = p_user_id
+                 ORDER BY m.account_id
+             $$",
+            "GRANT EXECUTE ON FUNCTION app_user_memberships(uuid) TO app_user",
+        ] {
+            admin.query(sql).statement().await.expect("setup sql");
+        }
+        for (account_id, owner) in [
+            (member_account, other_user),
+            (owned_account, user),
+            (both_account, user),
+            (other_account, other_user),
+        ] {
+            let account_uuid = account_id.as_uuid();
+            let owner_uuid = owner.as_uuid();
+            admin
+                .query("INSERT INTO accounts (id, owner_user_id) VALUES ($1, $2)")
+                .bind(account_uuid)
+                .bind(owner_uuid)
+                .statement()
+                .await
+                .expect("insert account");
+        }
+        for (account_id, member) in [
+            (member_account, user),
+            (both_account, user),
+            (other_account, other_user),
+        ] {
+            let account_uuid = account_id.as_uuid();
+            let member_uuid = member.as_uuid();
+            admin
+                .query("INSERT INTO account_memberships (account_id, user_id, role) VALUES ($1, $2, 'member')")
+                .bind(account_uuid)
+                .bind(member_uuid)
+                .statement()
+                .await
+                .expect("insert membership");
+        }
+    })
+    .await;
+
+    app.scope(async || {
+        for (account_id, key) in [
+            (member_account, "member.txt"),
+            (owned_account, "owned.txt"),
+            (both_account, "both.txt"),
+            (other_account, "other-secret.txt"),
+        ] {
+            service
+                .upload(
+                    account_id,
+                    Some(user),
+                    key,
+                    Bytes::from_static(key.as_bytes()),
+                    Some("text/plain"),
+                    None,
+                )
+                .await
+                .expect("seed object");
+        }
+        let hook = StoragePrivacyHook::new();
+        let subject = PrivacySubject {
+            user_id: user,
+            account_id: None,
+        };
+        let bundle = PrivacyHook::export(&hook, &subject)
+            .await
+            .expect("global export");
+        let records = bundle.records.as_array().expect("records");
+        let mut keys: Vec<&str> = records
+            .iter()
+            .map(|record| record["objectKey"].as_str().expect("object key"))
+            .collect();
+        keys.sort_unstable();
+        assert_eq!(keys, vec!["both.txt", "member.txt", "owned.txt"]);
+        assert!(!keys.contains(&"other-secret.txt"));
+
+        let anonymized = PrivacyHook::anonymize(&hook, &subject)
+            .await
+            .expect("global anonymize");
+        assert_eq!(anonymized.records_affected, 3);
+        assert!(anonymized.retained_reason.is_some());
+        let after = PrivacyHook::export(&hook, &subject)
+            .await
+            .expect("export after anonymize");
+        assert_eq!(after.records.as_array().expect("array").len(), 0);
+        let deleted = PrivacyHook::delete(&hook, &subject)
+            .await
+            .expect("global delete");
+        assert_eq!(deleted.records_affected, 0);
+        assert!(deleted.retained_reason.is_some());
+
+        let lonely = PrivacySubject {
+            user_id: UserId::new(),
+            account_id: None,
+        };
+        assert!(matches!(
+            PrivacyHook::export(&hook, &lonely).await,
+            Err(PrivacyError::HookFailed { .. })
+        ));
+        let other_meta = service
+            .get_metadata(other_account, "other-secret.txt")
+            .await
+            .expect("other account object intact");
+        assert_eq!(other_meta.uploaded_by_user_id, Some(user.to_string()));
+    })
+    .await;
+}
+

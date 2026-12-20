@@ -80,6 +80,35 @@ fn lock_string(slot: &Mutex<Option<String>>) -> Option<String> {
     slot.lock().unwrap_or_else(PoisonError::into_inner).clone()
 }
 
+const STORAGE_DRIVER_ENV_KEYS: [&str; 20] = [
+    "STORAGE_DRIVER",
+    "STORAGE_LOCAL_ROOT",
+    "STORAGE_LOCAL_SIGNING_SECRET",
+    "STORAGE_LOCAL_BASE_URL",
+    "STORAGE_S3_BUCKET",
+    "STORAGE_S3_REGION",
+    "STORAGE_S3_ACCESS_KEY_ID",
+    "STORAGE_S3_SECRET_ACCESS_KEY",
+    "STORAGE_S3_PATH_STYLE",
+    "STORAGE_S3_ENDPOINT",
+    "STORAGE_S3_SESSION_TOKEN",
+    "STORAGE_GCS_BUCKET",
+    "STORAGE_GCS_ENDPOINT",
+    "STORAGE_GCS_URL_STYLE",
+    "STORAGE_GCS_SERVICE_ACCOUNT_JSON",
+    "STORAGE_GCS_CLIENT_EMAIL",
+    "STORAGE_GCS_PRIVATE_KEY",
+    "STORAGE_GCS_PRIVATE_KEY_PEM",
+    "STORAGE_GCS_BEARER_TOKEN",
+    "STORAGE_GCS_ACCESS_TOKEN",
+];
+
+fn has_driver_env(env: &Env) -> bool {
+    STORAGE_DRIVER_ENV_KEYS
+        .iter()
+        .any(|key| env.get::<String>(key).is_some())
+}
+
 impl ServiceProvider for StorageServiceProvider {
     fn providers(&self, providers: &mut Providers) {
         providers.add(KitCoreServiceProvider);
@@ -90,15 +119,20 @@ impl ServiceProvider for StorageServiceProvider {
             Ok(value) => (value, None),
             Err(error) => (StorageConfig::default(), Some(error.to_string())),
         };
-        let driver = match build_driver_from_env(env) {
-            Ok(driver) => {
-                lock_set(&self.driver_error, None);
-                Some(driver)
+        let driver = if has_driver_env(env) {
+            match build_driver_from_env(env) {
+                Ok(driver) => {
+                    lock_set(&self.driver_error, None);
+                    Some(driver)
+                }
+                Err(error) => {
+                    lock_set(&self.driver_error, Some(error.to_string()));
+                    None
+                }
             }
-            Err(error) => {
-                lock_set(&self.driver_error, Some(error.to_string()));
-                None
-            }
+        } else {
+            lock_set(&self.driver_error, None);
+            None
         };
         lock_set(&self.driver, driver);
         lock_set(&self.config_error, config_err);
@@ -182,6 +216,9 @@ impl ServiceProvider for StorageServiceProvider {
 
     async fn boot(&self, app: &laravel::container::Container) -> laravel::Result<()> {
         if let Some(message) = lock_string(&self.config_error) {
+            return Err(laravel::Error::msg(message));
+        }
+        if let Some(message) = lock_string(&self.driver_error) {
             return Err(laravel::Error::msg(message));
         }
         let _config = app.resolve::<StorageConfig>().await?;
