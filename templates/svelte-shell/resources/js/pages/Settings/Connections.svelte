@@ -120,8 +120,9 @@
         return;
       }
       const data = payload as { authorizationUrl?: string } | null;
-      if (data?.authorizationUrl && isSafeHttpUrl(data.authorizationUrl)) {
-        window.location.assign(data.authorizationUrl);
+      const authorizationUrl = data?.authorizationUrl?.trim() ?? '';
+      if (authorizationUrl !== '' && isSafeHttpUrl(authorizationUrl)) {
+        window.location.assign(authorizationUrl);
       } else {
         errorMessage = t('connections.errors.authorize');
       }

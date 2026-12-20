@@ -9,6 +9,10 @@ dist/
 **/dist/
 .vite/
 **/.vite/
+templates/react-shell/node_modules/
+templates/react-shell/public/build/
+templates/svelte-shell/node_modules/
+templates/svelte-shell/public/build/
 
 # Secrets & local environment
 .env

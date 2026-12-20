@@ -22,13 +22,27 @@ const inlineLinkClass =
 
 const DEFAULT_CONFIRM_URL = '/auth/magic-link/confirm';
 
+const CONTROL_CHAR_RE = /[\u0000-\u001f\u007f]/;
+
 function safeConfirmationUrl(raw: string): string | null {
   const trimmed = raw.trim();
-  if (trimmed === '' || trimmed.includes('\\')) {
+  if (trimmed === '' || trimmed.includes('\\') || CONTROL_CHAR_RE.test(trimmed)) {
     return null;
   }
   if (trimmed.startsWith('/')) {
-    return trimmed.startsWith('//') ? null : trimmed;
+    if (trimmed.startsWith('//')) {
+      return null;
+    }
+    if (typeof window !== 'undefined') {
+      try {
+        if (new URL(trimmed, window.location.origin).origin !== window.location.origin) {
+          return null;
+        }
+      } catch {
+        return null;
+      }
+    }
+    return trimmed;
   }
   try {
     const parsed = new URL(trimmed);
