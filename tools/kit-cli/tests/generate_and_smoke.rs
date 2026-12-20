@@ -735,6 +735,29 @@ fn package_name_matches_token(name: &str, token: &str) -> bool {
     false
 }
 
+fn strip_override_version_suffix(spec: &str) -> &str {
+    // Preserve a leading scope `@` (e.g. `@vue/shared@3.5.0` -> `@vue/shared`),
+    // while stripping version selectors from unscoped names (`react@^19` -> `react`).
+    let search_from = usize::from(spec.starts_with('@'));
+    spec[search_from..]
+        .find('@')
+        .map_or(spec, |idx| &spec[..search_from + idx])
+}
+
+fn collect_override_dependency_names(
+    map: &serde_json::Map<String, Value>,
+    out: &mut Vec<String>,
+) {
+    for (key, value) in map {
+        if key != "." {
+            out.push(strip_override_version_suffix(key).to_owned());
+        }
+        if let Some(nested) = value.as_object() {
+            collect_override_dependency_names(nested, out);
+        }
+    }
+}
+
 fn package_json_dependency_names(package_json: &Value) -> Vec<String> {
     let mut names = Vec::new();
     for section in [
@@ -742,11 +765,15 @@ fn package_json_dependency_names(package_json: &Value) -> Vec<String> {
         "devDependencies",
         "peerDependencies",
         "optionalDependencies",
-        "overrides",
     ] {
         if let Some(map) = package_json.get(section).and_then(Value::as_object) {
             names.extend(map.keys().cloned());
         }
+    }
+    // `overrides` nests arbitrary depth, and npm allows `pkg@range` keys and
+    // `.` self-entries whose values are themselves override maps.
+    if let Some(map) = package_json.get("overrides").and_then(Value::as_object) {
+        collect_override_dependency_names(map, &mut names);
     }
     names
 }
@@ -787,6 +814,82 @@ fn assert_dependencies_avoid(
             );
         }
     }
+}
+
+#[test]
+fn package_json_dependency_names_walks_nested_overrides() {
+    let package_json: Value = serde_json::json!({
+        "dependencies": { "vue": "^3.5.0" },
+        "devDependencies": { "vite": "^7.0.0" },
+        "peerDependencies": { "laravel-vite-plugin": "^1.0.0" },
+        "optionalDependencies": { "fsevents": "^2.3.0" },
+        "overrides": {
+            "react@^19.0.0": "19.0.0",
+            "@vue/shared@3.5.0": "3.5.0",
+            "foo": {
+                ".": { "nested@1.2.3": "1.2.3" },
+                "bar": {
+                    ".": "2.0.0",
+                    "@vue/reactivity@3.5.0": "3.5.0",
+                    "baz": { "qux@0.1.0": "0.1.0" }
+                }
+            }
+        }
+    });
+    let names = package_json_dependency_names(&package_json);
+
+    for expected in [
+        "vue",
+        "vite",
+        "laravel-vite-plugin",
+        "fsevents",
+        "react",
+        "@vue/shared",
+        "foo",
+        "bar",
+        "@vue/reactivity",
+        "baz",
+        "qux",
+        "nested",
+    ] {
+        assert!(
+            names.iter().any(|name| name == expected),
+            "missing `{expected}` in {names:?}"
+        );
+    }
+    assert!(
+        !names.iter().any(|name| name == "."),
+        "`.` override keys must not become dependency names: {names:?}"
+    );
+    assert!(
+        !names.iter().any(|name| name.contains('^')),
+        "override keys must lose their version range: {names:?}"
+    );
+    for raw in [
+        "react@^19.0.0",
+        "@vue/shared@3.5.0",
+        "@vue/reactivity@3.5.0",
+        "nested@1.2.3",
+        "qux@0.1.0",
+    ] {
+        assert!(
+            !names.iter().any(|name| name == raw),
+            "versioned override key `{raw}` must be stripped: {names:?}"
+        );
+    }
+
+    // `@vue/reactivity` shares the `react` prefix but is a different package.
+    assert!(names.iter().any(|name| package_name_matches_token(name, "react")));
+    assert!(!package_name_matches_token("@vue/reactivity", "react"));
+    assert!(!package_name_matches_token("@vue/shared", "react"));
+
+    let caught = std::panic::catch_unwind(|| {
+        assert_dependencies_avoid("nested-override", "package.json", &names, &["react"]);
+    });
+    assert!(
+        caught.is_err(),
+        "assert_dependencies_avoid must flag the nested `react` override: {names:?}"
+    );
 }
 
 fn assert_package_slug(app_dir: &Path, expected_slug: &str) {
@@ -916,16 +1019,86 @@ fn assert_no_cross_frontend_contamination(app_dir: &Path, frontend: &str) {
     let security_headers =
         fs::read_to_string(app_dir.join("src/http/middleware/security_headers.rs"))
             .expect("read src/http/middleware/security_headers.rs");
-    for needle in [
-        "laravel::str::random(32)",
-        "laravel::view::use_csp_nonce(&nonce)",
-        "'nonce-{nonce}'",
-    ] {
+    let script_src_start = security_headers
+        .find("let script_src = if is_debug {")
+        .unwrap_or_else(|| {
+            panic!(
+                "{frontend}: security_headers.rs must declare `let script_src = if is_debug {{`: \
+                 {security_headers}"
+            )
+        });
+    let style_src_start = script_src_start
+        + security_headers[script_src_start..]
+            .find("let style_src")
+            .unwrap_or_else(|| {
+                panic!(
+                    "{frontend}: `let style_src` must follow `let script_src`: {security_headers}"
+                )
+            });
+    let script_src_block = &security_headers[script_src_start..style_src_start];
+    let mut branches = script_src_block.splitn(3, "} else {");
+    let debug_branch = branches.next().expect("script_src debug branch");
+    let prod_branch = branches.next().unwrap_or_else(|| {
+        panic!(
+            "{frontend}: `let script_src` must branch on `}} else {{`: {script_src_block}"
+        )
+    });
+    assert!(
+        branches.next().is_none(),
+        "{frontend}: `let script_src` must contain exactly one `}} else {{`: {script_src_block}"
+    );
+
+    // Debug: generate the nonce, register it, then stamp it on the inline scripts.
+    let random_pos = debug_branch
+        .find("laravel::str::random(32)")
+        .unwrap_or_else(|| {
+            panic!("{frontend}: debug `script_src` must generate the nonce: {debug_branch}")
+        });
+    let use_nonce_pos = debug_branch
+        .find("laravel::view::use_csp_nonce(&nonce)")
+        .unwrap_or_else(|| {
+            panic!("{frontend}: debug `script_src` must register the nonce: {debug_branch}")
+        });
+    let format_nonce_pos = debug_branch
+        .find("'nonce-{nonce}'")
+        .unwrap_or_else(|| {
+            panic!("{frontend}: debug `script_src` must stamp the nonce: {debug_branch}")
+        });
+    assert!(
+        random_pos < use_nonce_pos && use_nonce_pos < format_nonce_pos,
+        "{frontend}: debug `script_src` must run random -> use_csp_nonce -> format: {debug_branch}"
+    );
+
+    // Production: `'self'` only, never a nonce and never `'unsafe-inline'`.
+    assert!(
+        prod_branch.contains("'self'"),
+        "{frontend}: production `script_src` must allow `'self'`: {prod_branch}"
+    );
+    for needle in ["use_csp_nonce", "'nonce-", "'unsafe-inline'"] {
         assert!(
-            security_headers.contains(needle),
-            "{frontend}: security_headers.rs must contain `{needle}`: {security_headers}"
+            !prod_branch.contains(needle),
+            "{frontend}: production `script_src` must not contain `{needle}`: {prod_branch}"
         );
     }
+
+    // Exactly one nonce call site, and it must run before the response is built.
+    assert_eq!(
+        security_headers
+            .matches("laravel::view::use_csp_nonce(")
+            .count(),
+        1,
+        "{frontend}: `use_csp_nonce` must be called exactly once: {security_headers}"
+    );
+    let use_nonce_pos = security_headers
+        .find("laravel::view::use_csp_nonce(")
+        .expect("use_csp_nonce position");
+    let next_run_pos = security_headers
+        .find("next.run(request)")
+        .unwrap_or_else(|| panic!("{frontend}: security_headers.rs must call `next.run`: {security_headers}"));
+    assert!(
+        use_nonce_pos < next_run_pos,
+        "{frontend}: `use_csp_nonce` must run before `next.run(request)`"
+    );
     assert!(
         app_dir.join(".gitignore").is_file(),
         "{frontend}: missing .gitignore"
