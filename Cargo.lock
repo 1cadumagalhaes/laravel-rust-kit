@@ -2628,6 +2628,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "kit-billing-polar"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "axum",
+ "base64 0.23.1",
+ "hmac",
+ "http",
+ "jiff 1.1.1",
+ "kit-core",
+ "percent-encoding",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "sha2",
+ "subtle",
+ "tokio",
+ "uuid",
+]
+
+[[package]]
 name = "kit-billing-stripe"
 version = "0.1.0"
 dependencies = [
@@ -2645,6 +2666,30 @@ dependencies = [
  "sha2",
  "subtle",
  "thiserror 2.0.21",
+ "tokio",
+ "tracing",
+ "uuid",
+]
+
+[[package]]
+name = "kit-billing-woovi"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "axum",
+ "base64 0.23.1",
+ "hmac",
+ "http",
+ "kit-core",
+ "percent-encoding",
+ "rand",
+ "reqwest",
+ "rsa",
+ "serde",
+ "serde_json",
+ "sha2",
+ "signature",
+ "subtle",
  "tokio",
  "tracing",
  "uuid",

@@ -4,7 +4,9 @@ members = [
     "crates/kit-auth",
     "crates/kit-billing",
     "crates/kit-billing-abacatepay",
+    "crates/kit-billing-polar",
     "crates/kit-billing-stripe",
+    "crates/kit-billing-woovi",
     "crates/kit-core",
     "crates/kit-integration-tests",
     "crates/kit-mail-smtp",
@@ -29,6 +31,8 @@ publish = false
 [workspace.dependencies]
 kit-auth = { path = "crates/kit-auth" }
 kit-billing = { path = "crates/kit-billing" }
+kit-billing-polar = { path = "crates/kit-billing-polar" }
+kit-billing-woovi = { path = "crates/kit-billing-woovi" }
 kit-core = { path = "crates/kit-core" }
 kit-mail-smtp = { path = "crates/kit-mail-smtp" }
 kit-tenancy = { path = "crates/kit-tenancy" }
