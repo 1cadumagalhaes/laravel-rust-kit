@@ -57,7 +57,7 @@ const simKindOptions = computed<SelectOption[]>(() => [
   { value: 'info', label: t('notifications.simulator.kind.info') },
   { value: 'success', label: t('notifications.simulator.kind.success') },
   { value: 'warning', label: t('notifications.simulator.kind.warning') },
-  { value: 'billing', label: t('notifications.simulator.kind.billing') },
+  { value: 'error', label: t('flash.error') },
 ]);
 
 async function sendTestNow(): Promise<void> {
