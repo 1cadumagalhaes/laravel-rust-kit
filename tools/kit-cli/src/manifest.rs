@@ -107,7 +107,7 @@ impl Manifest {
     /// # Errors
     ///
     /// Returns [`KitError::InvalidManifest`] for malformed JSON, invalid
-    /// `appSlug`/`accountMode`/`mailDriver`, or unsafe paths, and
+    /// `appSlug`/`frontend`/`accountMode`/`mailDriver`, or unsafe paths, and
     /// [`KitError::UnsupportedSchemaVersion`] when `schemaVersion != 1`.
     pub fn parse(raw: &str) -> Result<Self, KitError> {
         let manifest: Manifest =

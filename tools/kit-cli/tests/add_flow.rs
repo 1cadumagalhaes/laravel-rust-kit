@@ -2294,6 +2294,7 @@ fn add_scaffolds_frontend_pages_without_vue_leaks() {
         for module in [
             "auth",
             "tenancy",
+            "billing",
             "storage",
             "privacy",
             "oauth",
@@ -2326,6 +2327,10 @@ fn add_scaffolds_frontend_pages_without_vue_leaks() {
             "Organizations/Invitations",
             "Organizations/Members",
             "Organizations/Settings",
+            "Billing/Overview",
+            "Billing/Payments",
+            "Billing/Plans",
+            "Billing/Subscription",
             "Storage/Index",
             "Settings/Privacy",
             "Settings/Connections",
@@ -2405,9 +2410,11 @@ fn export_types_matches_all_three_frontend_templates_byte_for_byte() {
     let mut exported: BTreeMap<String, (Vec<u8>, String)> = BTreeMap::new();
     for entry in fs::read_dir(tmp.path()).unwrap() {
         let path = entry.unwrap().path();
-        if path.extension().and_then(|ext| ext.to_str()) != Some("ts") {
-            continue;
-        }
+        assert!(
+            path.is_file() && path.extension().and_then(|ext| ext.to_str()) == Some("ts"),
+            "export_types wrote a non-.ts entry into the generated tree: {}",
+            path.display()
+        );
         let name = path.file_name().unwrap().to_str().unwrap().to_owned();
         let bytes = fs::read(&path).unwrap();
         let text = std::str::from_utf8(&bytes).unwrap();
@@ -2434,9 +2441,11 @@ fn export_types_matches_all_three_frontend_templates_byte_for_byte() {
             .unwrap_or_else(|err| panic!("failed to read {}: {err}", dir.display()))
         {
             let path = entry.unwrap().path();
-            if path.extension().and_then(|ext| ext.to_str()) != Some("ts") {
-                continue;
-            }
+            assert!(
+                path.is_file() && path.extension().and_then(|ext| ext.to_str()) == Some("ts"),
+                "{frontend}: non-.ts entry inside resources/js/types/generated: {}",
+                path.display()
+            );
             let name = path.file_name().unwrap().to_str().unwrap().to_owned();
             let bytes = fs::read(&path).unwrap();
             let text = std::str::from_utf8(&bytes).unwrap();

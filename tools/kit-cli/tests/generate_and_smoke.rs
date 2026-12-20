@@ -737,7 +737,13 @@ fn package_name_matches_token(name: &str, token: &str) -> bool {
 
 fn package_json_dependency_names(package_json: &Value) -> Vec<String> {
     let mut names = Vec::new();
-    for section in ["dependencies", "devDependencies"] {
+    for section in [
+        "dependencies",
+        "devDependencies",
+        "peerDependencies",
+        "optionalDependencies",
+        "overrides",
+    ] {
         if let Some(map) = package_json.get(section).and_then(Value::as_object) {
             names.extend(map.keys().cloned());
         }
@@ -748,11 +754,17 @@ fn package_json_dependency_names(package_json: &Value) -> Vec<String> {
 fn package_lock_names(lock_json: &Value) -> Vec<String> {
     let mut names = Vec::new();
     if let Some(packages) = lock_json.get("packages").and_then(Value::as_object) {
-        for key in packages.keys() {
-            if key.is_empty() {
-                continue;
+        for (key, entry) in packages {
+            if !key.is_empty() {
+                names.push(key.rsplit("node_modules/").next().unwrap_or(key).to_owned());
             }
-            names.push(key.rsplit("node_modules/").next().unwrap_or(key).to_owned());
+            // Resolution entries also carry peer/optional edges that never appear
+            // as their own `packages` keys when they are unmet or dev-only.
+            for section in ["dependencies", "peerDependencies", "optionalDependencies"] {
+                if let Some(map) = entry.get(section).and_then(Value::as_object) {
+                    names.extend(map.keys().cloned());
+                }
+            }
         }
     }
     if let Some(dependencies) = lock_json.get("dependencies").and_then(Value::as_object) {
@@ -885,6 +897,34 @@ fn assert_no_cross_frontend_contamination(app_dir: &Path, frontend: &str) {
             "{frontend} app.html must reference resources/js/app.ts: {app_html}"
         ),
         other => panic!("unexpected frontend `{other}`"),
+    }
+    // React Fast Refresh is the only frontend that needs the dev preamble.
+    if frontend == "react" {
+        assert!(
+            app_html.contains("vite_react_refresh()"),
+            "react app.html must call vite_react_refresh(): {app_html}"
+        );
+    } else {
+        assert!(
+            !app_html.contains("vite_react_refresh()"),
+            "{frontend} app.html must not call vite_react_refresh(): {app_html}"
+        );
+    }
+
+    // Debug-only CSP nonce keeps the Vite dev / Fast Refresh inline scripts alive
+    // without loosening production's `script-src 'self'`.
+    let security_headers =
+        fs::read_to_string(app_dir.join("src/http/middleware/security_headers.rs"))
+            .expect("read src/http/middleware/security_headers.rs");
+    for needle in [
+        "laravel::str::random(32)",
+        "laravel::view::use_csp_nonce(&nonce)",
+        "'nonce-{nonce}'",
+    ] {
+        assert!(
+            security_headers.contains(needle),
+            "{frontend}: security_headers.rs must contain `{needle}`: {security_headers}"
+        );
     }
     assert!(
         app_dir.join(".gitignore").is_file(),

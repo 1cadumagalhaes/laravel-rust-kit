@@ -1937,6 +1937,12 @@ pub fn new_app(target_dir: &Path, opts: &NewOptions) -> Result<NewPlan, KitError
 /// filtering, and marker substitution even when `templates/vue-shell` is not
 /// yet present in the worktree.
 ///
+/// Callers must pass a `template_files` slice that matches `opts.frontend`, as
+/// [`new_app`] does with [`embedded_templates_for_frontend`]. A mismatched slice
+/// is not rejected here because tests pass synthetic minimal slices; the
+/// frontend only decides which pages, generated types, and overlay files the
+/// plan adds on top of whatever the slice provides.
+///
 /// # Errors
 ///
 /// Returns validation errors for bad options/dependencies,
