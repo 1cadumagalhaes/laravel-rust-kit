@@ -28,6 +28,7 @@ export const pwywEnMessages: Readonly<Record<string, string>> = {
     'Your access will be unlocked immediately at no cost — no credit card or tax ID required.',
   'billing.pwyw.emailOptionalHint':
     'Optional for free access — defaults to your account e-mail.',
+  'billing.pwyw.nameOptional': 'Name (optional)',
   'billing.pwyw.submitFree': 'Get free access (0)',
   'billing.pwyw.submitPaid': 'Pay {amount}',
   'billing.pwyw.successBannerTitle': 'Access unlocked for free',
@@ -65,6 +66,7 @@ export const pwywPtBrMessages: Readonly<Record<string, string>> = {
     'Seu acesso será liberado na hora, sem custo — sem precisar de cartão ou CPF/CNPJ.',
   'billing.pwyw.emailOptionalHint':
     'Opcional para acesso gratuito — usa o e-mail da sua conta por padrão.',
+  'billing.pwyw.nameOptional': 'Nome (opcional)',
   'billing.pwyw.submitFree': 'Liberar acesso gratuito (0)',
   'billing.pwyw.submitPaid': 'Pagar {amount}',
   'billing.pwyw.successBannerTitle': 'Acesso gratuito liberado',

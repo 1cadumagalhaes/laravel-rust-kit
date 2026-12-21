@@ -15,6 +15,7 @@ import {
   KeyRound,
   LayoutDashboard,
   LayoutGrid,
+  LifeBuoy,
   Link as LinkIcon,
   ListChecks,
   Mail,
@@ -81,6 +82,8 @@ const ICONS: Record<string, Component> = {
   chat: MessageSquare,
   'message-square': MessageSquare,
   'message-circle': MessageSquare,
+  'life-buoy': LifeBuoy,
+  support: LifeBuoy,
 };
 
 const KNOWN_LABELS_BY_PATH: Readonly<Record<string, string>> = {
@@ -185,15 +188,28 @@ function resolveIcon(name: string): Component {
 }
 
 function normalizePath(rawUrl: string): string {
-  const path = rawUrl.split('?')[0] ?? '/';
+  const path = rawUrl.split('?')[0]?.split('#')[0] ?? '/';
   const trimmed = path.replace(/\/+$/, '');
   return trimmed === '' ? '/' : trimmed;
+}
+
+function extractQueryParam(rawUrl: string, key: string): string | null {
+  const withoutHash = rawUrl.split('#')[0] ?? '';
+  const queryIndex = withoutHash.indexOf('?');
+  if (queryIndex === -1) {
+    return null;
+  }
+  return new URLSearchParams(withoutHash.slice(queryIndex + 1)).get(key);
 }
 
 function resolveItemLabel(item: NavItemDto): string {
   const path = normalizePath(item.href);
   if (path === '/chat') {
-    return translateChat(shell.value.locale, 'chat.navLabel') || item.label;
+    const key =
+      extractQueryParam(item.href, 'mode') === 'support'
+        ? 'chat.supportNavLabel'
+        : 'chat.navLabel';
+    return translateChat(shell.value.locale, key) || item.label;
   }
   const labelKey = KNOWN_LABELS_BY_PATH[path];
   return labelKey ? t(labelKey) : item.label;
@@ -227,6 +243,17 @@ const adminRootPath = computed<string>(() => {
 function isActive(href: string): boolean {
   const current = normalizePath(page.url ?? '/');
   const target = normalizePath(href);
+  if (target === '/chat') {
+    if (!pathMatches(current, '/chat')) {
+      return false;
+    }
+    const currentMode = extractQueryParam(page.url ?? '/', 'mode');
+    const targetMode = extractQueryParam(href, 'mode');
+    if (targetMode === 'support') {
+      return currentMode === 'support';
+    }
+    return currentMode !== 'support';
+  }
   if (target === '/billing') {
     return pathMatches(current, '/billing');
   }

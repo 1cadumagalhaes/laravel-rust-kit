@@ -26,7 +26,9 @@ use std::time::Duration;
 
 use kit_core::inertia::NavItemDto;
 use kit_core::provider::KitCoreServiceProvider;
-use kit_core::registries::{NavigationRegistryExt, PageContractDef, PageContractRegistryExt};
+use kit_core::registries::{
+    NavigationRegistry, NavigationRegistryExt, PageContractDef, PageContractRegistryExt,
+};
 use kit_core::tenancy::{AccountId, ActorContext, TenantContext, UserId, with_tenant_tx};
 use laravel::container::Registrar;
 use laravel::db;
@@ -47,6 +49,10 @@ pub const PERMISSION_READ: &str = "account.read";
 const PERMISSION_BILLING_READ: &str = "billing.read";
 /// Route prefix for chat pages and endpoints.
 pub const ROUTE_PREFIX: &str = "/chat";
+
+const SUPPORT_NAV_ID: &str = "chat-support";
+/// Route used by the sidebar shortcut that opens chat in support mode.
+pub const SUPPORT_ROUTE: &str = "/chat?mode=support";
 
 const MODE_ASSISTANT: &str = "assistant";
 const MODE_SUPPORT: &str = "support";
@@ -71,7 +77,7 @@ const DEFAULT_TITLE_SUPPORT_PT: &str = "Chamado de suporte";
 /// Boxed future returned by [`ChatResponder::respond`].
 pub type ChatResponderFuture<'a> = Pin<Box<dyn Future<Output = ChatReply> + Send + 'a>>;
 
-/// Registers the chat module, navigation entry, page contract, and default
+/// Registers the chat module, navigation entries, page contract, and default
 /// [`ChatResponderRegistry`].
 #[derive(Debug, Default, Clone, Copy)]
 pub struct ChatServiceProvider;
@@ -82,15 +88,7 @@ impl ServiceProvider for ChatServiceProvider {
     }
 
     fn register(&self, app: &mut Registrar) {
-        app.navigation().register(NavItemDto::new(
-            MODULE_ID,
-            MODULE_ID,
-            "Chat",
-            ROUTE_PREFIX,
-            "message-square",
-            Some(PERMISSION_READ.to_owned()),
-            15,
-        ));
+        register_navigation(app.navigation());
         app.page_contracts().register(PageContractDef::new(
             COMPONENT_INDEX,
             "ChatIndexPageProps",
@@ -98,6 +96,29 @@ impl ServiceProvider for ChatServiceProvider {
         ));
         app.instance(ChatResponderRegistry::new(Arc::new(WorkspaceChatResponder)));
     }
+}
+
+/// Registers the chat navigation entries: the main `Chat` link and the
+/// `Support` shortcut that opens chat already in support mode.
+fn register_navigation(navigation: &mut NavigationRegistry) {
+    navigation.register(NavItemDto::new(
+        MODULE_ID,
+        MODULE_ID,
+        "Chat",
+        ROUTE_PREFIX,
+        "message-square",
+        Some(PERMISSION_READ.to_owned()),
+        15,
+    ));
+    navigation.register(NavItemDto::new(
+        SUPPORT_NAV_ID,
+        MODULE_ID,
+        "Support",
+        SUPPORT_ROUTE,
+        "life-buoy",
+        Some(PERMISSION_READ.to_owned()),
+        16,
+    ));
 }
 
 /// Safe relative action link attached to an assistant/support message.
@@ -514,6 +535,18 @@ async fn resolve_responder_registry() -> ChatResponderRegistry {
     }
 }
 
+/// Picks the conversation the page opens when no explicit conversation was
+/// requested: the newest conversation in `default_mode`, or `None`.
+fn select_default_conversation(
+    conversations: &[ChatConversationDto],
+    default_mode: &str,
+) -> Option<ChatConversationDto> {
+    conversations
+        .iter()
+        .find(|conv| conv.mode == default_mode)
+        .cloned()
+}
+
 async fn index_page(request: Request) -> Response {
     let context = match require_context(&request) {
         Ok(context) => context,
@@ -537,11 +570,11 @@ async fn index_page(request: Request) -> Response {
         Some(conv_id) => {
             match fetch_conversation_by_id(context.account_id, context.user_id, conv_id).await {
                 Ok(Some(conv)) => Some(conv),
-                Ok(None) => conversations.first().cloned(),
+                Ok(None) => select_default_conversation(&conversations, &default_mode),
                 Err(error) => return internal_error(&error),
             }
         }
-        None => conversations.first().cloned(),
+        None => select_default_conversation(&conversations, &default_mode),
     };
 
     let messages = match &active_conversation {
@@ -2767,5 +2800,101 @@ mod tests {
         assert!(is_default_title("Chamado de suporte"));
         assert!(is_default_title("  Nova conversa  "));
         assert!(!is_default_title("Custom thread"));
+    }
+
+    fn conversation(id: &str, mode: &str) -> ChatConversationDto {
+        ChatConversationDto {
+            id: id.to_owned(),
+            account_id: "acct".to_owned(),
+            user_id: "user".to_owned(),
+            title: format!("thread {id}"),
+            mode: mode.to_owned(),
+            status: STATUS_OPEN.to_owned(),
+            pinned: false,
+            message_count: 0,
+            last_message_preview: None,
+            created_at: "2026-01-01T00:00:00Z".to_owned(),
+            updated_at: "2026-01-01T00:00:00Z".to_owned(),
+        }
+    }
+
+    #[test]
+    fn select_default_conversation_picks_newest_matching_mode() {
+        // `fetch_conversations` returns pinned and newest first.
+        let conversations = vec![
+            conversation("support-newest", MODE_SUPPORT),
+            conversation("assistant-newest", MODE_ASSISTANT),
+            conversation("support-older", MODE_SUPPORT),
+            conversation("assistant-older", MODE_ASSISTANT),
+        ];
+
+        let support = select_default_conversation(&conversations, MODE_SUPPORT);
+        assert_eq!(
+            support.map(|conv| conv.id),
+            Some("support-newest".to_owned())
+        );
+
+        let assistant = select_default_conversation(&conversations, MODE_ASSISTANT);
+        assert_eq!(
+            assistant.map(|conv| conv.id),
+            Some("assistant-newest".to_owned())
+        );
+    }
+
+    #[test]
+    fn select_default_conversation_never_mixes_modes() {
+        let assistant_only = vec![conversation("a1", MODE_ASSISTANT)];
+        assert!(select_default_conversation(&assistant_only, MODE_SUPPORT).is_none());
+        assert_eq!(
+            select_default_conversation(&assistant_only, MODE_ASSISTANT).map(|conv| conv.id),
+            Some("a1".to_owned())
+        );
+
+        let support_only = vec![conversation("s1", MODE_SUPPORT)];
+        assert!(select_default_conversation(&support_only, MODE_ASSISTANT).is_none());
+        assert_eq!(
+            select_default_conversation(&support_only, MODE_SUPPORT).map(|conv| conv.id),
+            Some("s1".to_owned())
+        );
+
+        assert!(select_default_conversation(&[], MODE_ASSISTANT).is_none());
+        assert!(select_default_conversation(&[], MODE_SUPPORT).is_none());
+    }
+
+    #[test]
+    fn provider_registers_chat_and_support_navigation_entries() {
+        // `laravel::container::Registrar` has no public constructor, so this
+        // exercises the exact helper `ChatServiceProvider::register` calls.
+        let mut navigation = NavigationRegistry::default();
+        register_navigation(&mut navigation);
+
+        let items = navigation.all();
+        assert_eq!(items.len(), 2, "{items:?}");
+
+        let chat = items
+            .iter()
+            .find(|item| item.id == MODULE_ID)
+            .expect("chat nav entry registered");
+        assert_eq!(chat.module_id, MODULE_ID);
+        assert_eq!(chat.href, "/chat");
+        assert_eq!(chat.order, 15);
+        assert_eq!(chat.icon, "message-square");
+        assert_eq!(chat.required_permission, Some(PERMISSION_READ.to_owned()));
+
+        let support = items
+            .iter()
+            .find(|item| item.id == SUPPORT_NAV_ID)
+            .expect("chat-support nav entry registered");
+        assert_ne!(support.id, chat.id);
+        assert_eq!(support.module_id, MODULE_ID);
+        assert_eq!(support.href, SUPPORT_ROUTE);
+        assert_eq!(support.href, "/chat?mode=support");
+        assert_eq!(support.order, 16);
+        assert_eq!(support.icon, "life-buoy");
+        assert_eq!(
+            support.required_permission,
+            Some(PERMISSION_READ.to_owned())
+        );
+        assert!(support.order > chat.order);
     }
 }

@@ -12,6 +12,7 @@ import { formatDate as formatShellDate } from '@/lib/i18n';
 export const chatEnMessages: Readonly<Record<string, string>> = {
   // Navigation & page shell
   'chat.navLabel': 'Chat',
+  'chat.supportNavLabel': 'Support',
   'chat.pageTitle': 'Chat',
   'chat.pageDescription': 'Switch between the platform assistant and workspace support in one place.',
 
@@ -125,6 +126,7 @@ export const chatEnMessages: Readonly<Record<string, string>> = {
 export const chatPtBrMessages: Readonly<Record<string, string>> = {
   // Navigation & page shell
   'chat.navLabel': 'Chat',
+  'chat.supportNavLabel': 'Suporte',
   'chat.pageTitle': 'Chat',
   'chat.pageDescription': 'Alterne entre o assistente da plataforma e o suporte do workspace em um só lugar.',
 

@@ -13,6 +13,7 @@ import {
   Trash2,
   X,
 } from 'lucide-vue-next';
+import { stripMarkdownPreview } from './markdown';
 import { Badge, Button, Dialog, DropdownMenu, Input, type DropdownMenuAction } from '@/components/ui';
 import { useChatI18n } from '@/lib/i18n-chat';
 import { cn } from '@/lib/utils';
@@ -68,7 +69,7 @@ const filteredConversations = computed(() => {
   }
   return props.conversations.filter((conv) => {
     const title = conv.title.toLowerCase();
-    const preview = (conv.lastMessagePreview ?? '').toLowerCase();
+    const preview = conversationPreview(conv).toLowerCase();
     return title.includes(query) || preview.includes(query);
   });
 });
@@ -118,6 +119,10 @@ function setRenameInputRef(instance: Element | ComponentPublicInstance | null): 
 
 function conversationTitle(conv: ChatConversationDto): string {
   return conv.title.trim() || t('chat.sidebar.untitled');
+}
+
+function conversationPreview(conv: ChatConversationDto): string {
+  return stripMarkdownPreview(conv.lastMessagePreview ?? '');
 }
 
 function isActive(id: string): boolean {
@@ -422,10 +427,10 @@ watch(deleteDialogOpen, (isOpen) => {
                   </div>
 
                   <p
-                    v-if="conv.lastMessagePreview"
+                    v-if="conversationPreview(conv)"
                     class="w-full truncate text-xs text-muted-foreground"
                   >
-                    {{ conv.lastMessagePreview }}
+                    {{ conversationPreview(conv) }}
                   </p>
 
                   <div class="flex w-full min-w-0 flex-wrap items-center gap-x-2 gap-y-1 pt-0.5">

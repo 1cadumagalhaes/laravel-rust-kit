@@ -298,6 +298,143 @@ export function parseMarkdown(input: string): MarkdownBlock[] {
 }
 
 /**
+ * Flatten Markdown down to a single-line plain-text preview.
+ *
+ * Single linear pass, no backtracking regexes. Never throws.
+ */
+export function stripMarkdownPreview(input: string): string {
+  if (typeof input !== 'string' || input === '') {
+    return '';
+  }
+
+  const len = input.length;
+  const parts: string[] = [];
+  let index = 0;
+
+  const lastPart = (): string | undefined => parts[parts.length - 1];
+  const atWordBoundary = (): boolean => parts.length === 0 || lastPart() === ' ';
+
+  // Whitespace runs collapse to one space; leading/trailing space is trimmed at the end.
+  const pushSpace = (): void => {
+    if (parts.length > 0 && lastPart() !== ' ') {
+      parts.push(' ');
+    }
+  };
+
+  const isBreakChar = (code: number): boolean =>
+    code === 32 || // space
+    code === 9 || // tab
+    code === 10 || // \n
+    code === 13 || // \r
+    code === 12 || // \f
+    code === 11 || // \v
+    code === 0xa0; // non-breaking space
+
+  const isAsciiAlnum = (ch: string | undefined): boolean => {
+    if (ch === undefined) {
+      return false;
+    }
+    const code = ch.charCodeAt(0);
+    return (
+      (code >= 48 && code <= 57) || (code >= 65 && code <= 90) || (code >= 97 && code <= 122)
+    );
+  };
+
+  while (index < len) {
+    const ch = input[index] as string;
+    const code = input.charCodeAt(index);
+
+    if (isBreakChar(code)) {
+      pushSpace();
+      index += 1;
+      continue;
+    }
+
+    // Backslash escapes markdown punctuation: emit the escaped char literally.
+    if (ch === '\\' && index + 1 < len) {
+      const next = input[index + 1] as string;
+      const escapable =
+        next === '*' ||
+        next === '_' ||
+        next === '`' ||
+        next === '#' ||
+        next === '[' ||
+        next === ']' ||
+        next === '<' ||
+        next === '>' ||
+        next === '\\';
+      if (escapable) {
+        parts.push(next);
+        index += 2;
+        continue;
+      }
+    }
+
+    // ATX heading marker at start of text or after whitespace: `# ` .. `###### `.
+    if (ch === '#' && atWordBoundary()) {
+      let hashes = 0;
+      while (hashes < 6 && index + hashes < len && input[index + hashes] === '#') {
+        hashes += 1;
+      }
+      const afterHashes = input[index + hashes];
+      if (hashes > 0 && afterHashes !== undefined && isBreakChar(afterHashes.charCodeAt(0))) {
+        index += hashes;
+        continue;
+      }
+    }
+
+    // Unordered list prefixes `- `, `* `, `+ `, `• ` at start or after whitespace.
+    if (
+      (ch === '-' || ch === '*' || ch === '+' || ch === '\u2022') &&
+      atWordBoundary()
+    ) {
+      const afterMarker = input[index + 1];
+      if (afterMarker !== undefined && isBreakChar(afterMarker.charCodeAt(0))) {
+        index += 1;
+        continue;
+      }
+    }
+
+    // Code fences and inline code markers carry no preview value.
+    if (ch === '`') {
+      index += 1;
+      continue;
+    }
+
+    // Strong emphasis: `**` and `__`.
+    if ((ch === '*' || ch === '_') && input[index + 1] === ch) {
+      index += 2;
+      while (index < len && input[index] === ch) {
+        index += 1;
+      }
+      continue;
+    }
+
+    // Single `*` emphasis marker: always dropped.
+    if (ch === '*') {
+      index += 1;
+      continue;
+    }
+
+    // `_` emphasis marker: keep intra-word underscores such as `account_id` / `SUP_123`.
+    if (ch === '_') {
+      const before = index > 0 ? input[index - 1] : undefined;
+      const next = input[index + 1];
+      if (isAsciiAlnum(before) && isAsciiAlnum(next)) {
+        parts.push('_');
+      }
+      index += 1;
+      continue;
+    }
+
+    parts.push(ch);
+    index += 1;
+  }
+
+  return parts.join('').trim();
+}
+
+/**
  * Validate and normalize an internal app-relative href.
  * Rejects protocol-relative URLs, external origins, backslashes, and control chars.
  */
