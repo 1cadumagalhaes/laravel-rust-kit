@@ -240,7 +240,10 @@ export function resolveChartTheme(): ChartThemeTokens {
   const info = readCssColor(styles, '--info', base.info);
 
   let fontFamily = FALLBACK_FONT_FAMILY;
-  if (isClient && typeof window.getComputedStyle === 'function') {
+  const chartFont = styles?.getPropertyValue('--font-chart').trim() ?? '';
+  if (chartFont && !chartFont.startsWith('var(')) {
+    fontFamily = chartFont;
+  } else if (isClient && typeof window.getComputedStyle === 'function') {
     const bodyEl = document.body ?? root;
     if (bodyEl) {
       const computed = window.getComputedStyle(bodyEl).fontFamily.trim();
@@ -317,7 +320,15 @@ function attachThemeListeners(): void {
     });
     themeObserver.observe(document.documentElement, {
       attributes: true,
-      attributeFilter: ['class', 'data-theme'],
+      attributeFilter: [
+        'class',
+        'data-theme',
+        'data-font',
+        'data-radius',
+        'data-border',
+        'data-shadow',
+        'data-sidebar',
+      ],
     });
   }
   if (!colorSchemeMedia && typeof window.matchMedia === 'function') {
@@ -339,8 +350,9 @@ function detachThemeListeners(): void {
 
 /**
  * Reactive, ref-counted singleton composable returning live chart theme tokens.
- * Observes `class` and `data-theme` on `<html>` plus OS color-scheme changes
- * while at least one scoped consumer is mounted.
+ * Observes `class` plus every Theme Studio `data-*` axis (`theme`, `font`,
+ * `radius`, `border`, `shadow`, `sidebar`) on `<html>` and OS color-scheme
+ * changes while at least one scoped consumer is mounted.
  */
 export function useChartTheme(): Ref<ChartThemeTokens> {
   if (getCurrentScope()) {
