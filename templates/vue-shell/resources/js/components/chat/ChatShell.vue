@@ -186,7 +186,7 @@ function modeButtonClass(active: boolean): string {
   <section
     :class="
       cn(
-        'flex h-[calc(100dvh-7.5rem)] min-h-[28rem] w-full min-w-0 overflow-hidden rounded-xl border border-border bg-card text-card-foreground shadow-2xs md:h-[calc(100dvh-4.5rem)]',
+        'kit-card flex h-[calc(100dvh-7.5rem)] min-h-[28rem] w-full min-w-0 overflow-hidden rounded-xl bg-card text-card-foreground md:h-[calc(100dvh-4.5rem)]',
         props.class,
       )
     "

@@ -249,12 +249,12 @@ watch(deleteDialogOpen, (isOpen) => {
 
 <template>
   <aside
-    class="flex min-h-0 min-w-0 flex-1 flex-col bg-sidebar text-sidebar-foreground"
+    class="flex min-h-0 min-w-0 flex-1 flex-col bg-transparent text-foreground"
     :aria-label="t('chat.sidebar.title')"
   >
     <!-- Header -->
-    <div class="flex shrink-0 items-center justify-between gap-2 border-b border-sidebar-border px-3 py-3">
-      <h2 class="min-w-0 truncate text-sm font-semibold tracking-tight text-sidebar-foreground">
+    <div class="flex shrink-0 items-center justify-between gap-2 border-b border-border px-3 py-3">
+      <h2 class="min-w-0 truncate text-sm font-semibold tracking-tight text-foreground">
         {{ t('chat.sidebar.title') }}
       </h2>
       <Button
@@ -269,7 +269,7 @@ watch(deleteDialogOpen, (isOpen) => {
     </div>
 
     <!-- Search -->
-    <div class="shrink-0 border-b border-sidebar-border/80 p-3">
+    <div class="shrink-0 border-b border-border/80 p-3">
       <label :for="searchId" class="sr-only">
         {{ t('chat.sidebar.searchLabel') }}
       </label>
@@ -288,7 +288,7 @@ watch(deleteDialogOpen, (isOpen) => {
         <button
           v-if="searchQuery.length > 0"
           type="button"
-          class="absolute end-0 inline-flex min-h-10 min-w-10 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-sidebar-accent hover:text-sidebar-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-sidebar"
+          class="absolute end-0 inline-flex min-h-10 min-w-10 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
           :aria-label="t('chat.sidebar.clearSearch')"
           @click="resetSearch"
         >
@@ -315,7 +315,7 @@ watch(deleteDialogOpen, (isOpen) => {
         v-else-if="props.conversations.length === 0"
         class="flex flex-col items-center gap-1.5 px-4 py-8 text-center"
       >
-        <p class="text-sm font-medium text-sidebar-foreground">
+        <p class="text-sm font-medium text-foreground">
           {{ t('chat.sidebar.empty') }}
         </p>
         <p class="text-xs leading-relaxed text-muted-foreground">
@@ -362,7 +362,7 @@ watch(deleteDialogOpen, (isOpen) => {
                   'flex min-w-0 items-start gap-0.5 rounded-lg border transition-colors',
                   isActive(conv.id)
                     ? 'border-primary/30 bg-primary/10'
-                    : 'border-transparent hover:bg-sidebar-accent/70',
+                    : 'border-transparent hover:bg-accent/70',
                 )
               "
             >
@@ -421,7 +421,7 @@ watch(deleteDialogOpen, (isOpen) => {
                       class="size-3.5 shrink-0 text-primary"
                       aria-hidden="true"
                     />
-                    <span class="min-w-0 flex-1 truncate text-sm font-medium text-sidebar-foreground">
+                    <span class="min-w-0 flex-1 truncate text-sm font-medium text-foreground">
                       {{ conversationTitle(conv) }}
                     </span>
                   </div>
