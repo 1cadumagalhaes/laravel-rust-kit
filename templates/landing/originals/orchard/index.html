@@ -1,0 +1,391 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none';">
+  <meta name="description" content="Enxerto: oficina ilustrada de fruticultura de quintal. Protótipo offline demonstrativo em litografia botânica brasileira.">
+  <title>Enxerto — Oficina ilustrada de fruticultura de quintal</title>
+  <link rel="icon" type="image/svg+xml" href="assets/favicon.svg">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <a class="skip-link" href="#escolha-ramo">Pular para a escolha do ramo</a>
+
+  <main class="orchard" id="topo" data-variety="limao">
+    <!-- Continuous monumental lithographic background wash & tree plates -->
+    <div class="art-layer art-paper" aria-hidden="true">
+      <picture>
+        <source media="(max-width: 760px)" srcset="assets/mobile-bg-paper.webp" width="750" height="4750">
+        <img src="assets/desktop-bg-paper.webp" alt="" width="1440" height="3800" decoding="sync">
+      </picture>
+    </div>
+
+    <div class="art-layer art-tree-back" aria-hidden="true">
+      <picture>
+        <source media="(max-width: 760px)" srcset="assets/mobile-tree-back.webp" width="750" height="4750">
+        <img src="assets/desktop-tree-back.webp" alt="" width="1440" height="3800" decoding="sync">
+      </picture>
+    </div>
+
+    <!-- Giant carved woodcut title BEHIND the diagonal branch & foreground leaves -->
+    <h1 class="wordmark-plate">
+      <picture>
+        <source media="(max-width: 760px)" srcset="assets/mobile-enxerto.webp" width="700" height="390">
+        <img src="assets/desktop-enxerto.webp" alt="Enxerto — oficina ilustrada de fruticultura de quintal" width="1360" height="360" decoding="sync">
+      </picture>
+    </h1>
+
+    <!-- Foreground diagonal sweeping branch, blossoms, bees, amber sap & twine -->
+    <div class="art-layer art-tree-front" aria-hidden="true">
+      <picture>
+        <source media="(max-width: 760px)" srcset="assets/mobile-tree-front.webp" width="750" height="1520">
+        <img src="assets/desktop-tree-front.webp" alt="" width="1440" height="1460" decoding="sync">
+      </picture>
+    </div>
+
+    <!-- Variety-specific fruits (whole + cut cross-section) and distinct citrus leaves -->
+    <div class="art-layer art-variety art-variety-limao" aria-hidden="true">
+      <picture>
+        <source media="(max-width: 760px)" srcset="assets/mobile-variety-limao.webp" width="750" height="1520">
+        <img src="assets/desktop-variety-limao.webp" alt="" width="1440" height="1460" decoding="sync">
+      </picture>
+    </div>
+    <div class="art-layer art-variety art-variety-laranja" aria-hidden="true">
+      <picture>
+        <source media="(max-width: 760px)" srcset="assets/mobile-variety-laranja.webp" width="750" height="1520">
+        <img src="assets/desktop-variety-laranja.webp" alt="" width="1440" height="1460" decoding="sync">
+      </picture>
+    </div>
+    <div class="art-layer art-variety art-variety-mexerica" aria-hidden="true">
+      <picture>
+        <source media="(max-width: 760px)" srcset="assets/mobile-variety-mexerica.webp" width="750" height="1520">
+        <img src="assets/desktop-variety-mexerica.webp" alt="" width="1440" height="1460" decoding="sync">
+      </picture>
+    </div>
+
+    <!-- Subtle marginal opening note (orchardist voice in upper negative space) -->
+    <section class="intro-note" aria-label="Apresentação da oficina">
+      <p class="eyebrow-mark">Oficina de quintal · protótipo demonstrativo</p>
+      <p class="voice-lead">Traz o olho pra cá. Uma árvore só já carrega três pomares.</p>
+      <p class="voice-sub">Puxa uma etiqueta no galho e desce pelo tronco comigo.</p>
+    </section>
+
+    <!-- FIRST GESTURE: Tied hanging tags along the diagonal branch -->
+    <section class="choice-zone" id="escolha-ramo" aria-labelledby="choice-heading">
+      <h2 id="choice-heading" class="sr-only">Escolha o ramo cítrico</h2>
+      <fieldset class="tag-rack">
+        <legend class="sr-only">Qual ramo você quer enxertar neste tronco?</legend>
+
+        <label class="hanging-tag tag-limao" for="opt-limao">
+          <input class="sr-only" type="radio" id="opt-limao" name="variedade" value="limao" checked>
+          <span class="tag-eyelet" aria-hidden="true"></span>
+          <span class="tag-stamp" aria-hidden="true"></span>
+          <span class="tag-name">Limão-taiti</span>
+          <span class="tag-note">Folha pontuda · ácido</span>
+          <span class="tag-selected-mark" aria-hidden="true">✓ escolhido</span>
+        </label>
+
+        <label class="hanging-tag tag-laranja" for="opt-laranja">
+          <input class="sr-only" type="radio" id="opt-laranja" name="variedade" value="laranja">
+          <span class="tag-eyelet" aria-hidden="true"></span>
+          <span class="tag-stamp" aria-hidden="true"></span>
+          <span class="tag-name">Laranja-pera</span>
+          <span class="tag-note">Folha alada · doce de caldo</span>
+          <span class="tag-selected-mark" aria-hidden="true">✓ escolhido</span>
+        </label>
+
+        <label class="hanging-tag tag-mexerica" for="opt-mexerica">
+          <input class="sr-only" type="radio" id="opt-mexerica" name="variedade" value="mexerica">
+          <span class="tag-eyelet" aria-hidden="true"></span>
+          <span class="tag-stamp" aria-hidden="true"></span>
+          <span class="tag-name">Mexerica-poncã</span>
+          <span class="tag-note">Folha estreita · gomo solto</span>
+          <span class="tag-selected-mark" aria-hidden="true">✓ escolhido</span>
+        </label>
+      </fieldset>
+
+      <p class="variety-readout" id="variety-readout" role="status" aria-live="polite">
+        <strong id="readout-name">Limão-taiti</strong>
+        <span class="readout-latin" id="readout-latin">Citrus × latifolia</span> —
+        <span id="readout-desc">casca fina verde-limão, polpa amarelada e folha oval pontuda.</span>
+      </p>
+    </section>
+
+    <!-- Mid-trunk continuous descent narration -->
+    <section class="trunk-note" id="descida-tronco" aria-label="Como a seiva conversa">
+      <p class="voice-label">Descendo pelo tronco</p>
+      <p class="voice-body">
+        O pé de baixo é limão-cravo, forte de raiz. A gente não apressa a seiva:
+        primeiro encosta <em>casca com casca</em>. É essa linha verde fina, o câmbio,
+        que cola um galho no outro.
+      </p>
+      <p class="voice-aside">Mais abaixo abri uma cicatriz pra você testar com a mão.</p>
+    </section>
+
+    <!-- SECOND GESTURE: Enlarged trunk grafting scar mini-lesson -->
+    <section class="scar-zone" id="oficina-enxerto" aria-labelledby="scar-heading">
+      <div class="scar-stage">
+        <img class="scar-bg" src="assets/scar-rootstock.webp" alt="Corte ampliado no porta-enxerto de limão-cravo com fenda em V" width="680" height="680">
+
+        <svg class="scar-svg" id="scar-svg" viewBox="0 0 680 680" role="group" aria-labelledby="scar-svg-title scar-svg-desc">
+          <title id="scar-svg-title">Prática de enxertia na cicatriz do tronco</title>
+          <desc id="scar-svg-desc">Ramo cítrico selecionado posicionado sobre a fenda em V do porta-enxerto, fita de amarração e evolução do broto conforme o tempo passa.</desc>
+
+          <!-- Cambium alignment guides -->
+          <g id="cambium-guides" class="cambium-guides">
+            <path d="M286 346 L336 462" fill="none" stroke="#6aa847" stroke-width="6" stroke-linecap="round" stroke-dasharray="9 9"/>
+            <path d="M394 346 L344 462" fill="none" stroke="#6aa847" stroke-width="6" stroke-linecap="round" stroke-dasharray="9 9"/>
+            <circle cx="292" cy="356" r="10" fill="none" stroke="#f1c435" stroke-width="3"/>
+            <circle cx="388" cy="356" r="10" fill="none" stroke="#f1c435" stroke-width="3"/>
+          </g>
+
+          <!-- Callus healing ring (visible after day 10) -->
+          <g id="callus-layer" class="growth-hidden" aria-hidden="true">
+            <ellipse cx="340" cy="355" rx="68" ry="18" fill="#d6c87a" stroke="#4f6d31" stroke-width="2.5"/>
+            <path d="M284 352 Q314 368 340 364 Q366 368 396 352" fill="none" stroke="#85a64d" stroke-width="4" stroke-linecap="round"/>
+          </g>
+
+          <!-- Movable citrus scion (cavaleiro) — drag down or press button -->
+          <g id="graft-scion" class="scion-group scion-limao" tabindex="0" role="button" aria-label="Arraste para baixo ou pressione Enter para encaixar o ramo na fenda">
+            <!-- Wedge cut entering V-cleft -->
+            <path d="M294 282 L386 282 L340 412 Z" fill="#ebd298" stroke="#182217" stroke-width="3"/>
+            <path d="M294 282 L306 282 L340 398 L334 405 Z" fill="#68a346" opacity="0.9"/>
+            <path d="M386 282 L374 282 L340 398 L346 405 Z" fill="#68a346" opacity="0.9"/>
+            <!-- Bark shaft of the scion -->
+            <path class="scion-bark" d="M288 122 C292 178 290 232 293 284 L387 284 C390 232 388 178 392 122 Z" fill="#4f6a3c" stroke="#182217" stroke-width="3.2"/>
+            <!-- Bark highlight & woodcut lines -->
+            <path d="M306 128 C308 182 308 228 310 278" fill="none" stroke="#8bb563" stroke-width="5" stroke-linecap="round" opacity="0.58"/>
+            <path d="M342 126 C340 185 344 235 342 278" fill="none" stroke="#1e2d1b" stroke-width="2" opacity="0.45"/>
+            <path d="M366 130 C368 182 365 230 368 278" fill="none" stroke="#1e2d1b" stroke-width="3.2" opacity="0.52"/>
+            <!-- Flat pruning bevel top -->
+            <ellipse cx="340" cy="122" rx="52" ry="15" fill="#e6cfa0" stroke="#182217" stroke-width="3"/>
+            <ellipse cx="340" cy="122" rx="34" ry="8" fill="none" stroke="#b6935e" stroke-width="1.8"/>
+            <!-- Dormant bud on scion -->
+            <path class="scion-bud" d="M389 218 C406 208 416 196 410 182 C398 184 388 198 389 218 Z" fill="#6f9c3e" stroke="#182217" stroke-width="2.2"/>
+            <!-- Variety-specific tiny guide leaf on scion -->
+            <path id="scion-leaf" d="M292 184 C248 158 212 134 196 102 C236 106 276 130 292 184 Z" fill="#3a7432" stroke="#182217" stroke-width="2.4"/>
+            <path id="scion-leaf-vein" d="M290 182 C258 152 228 128 202 108" fill="none" stroke="#f0e19a" stroke-width="2" stroke-linecap="round"/>
+            <!-- Soft drag cue arrow (only visible while unseated) -->
+            <g id="drag-cue" class="drag-cue" aria-hidden="true">
+              <path d="M242 252 L242 332 M229 318 L242 334 L255 318" fill="none" stroke="#182217" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+            </g>
+          </g>
+
+          <!-- Glistening amber sap drops at seam -->
+          <g id="graft-sap" class="sap-layer" aria-hidden="true">
+            <path d="M300 356 C305 372 313 386 307 398 C301 408 289 406 289 394 C289 382 296 368 300 356 Z" fill="#e59e24" stroke="#182217" stroke-width="2"/>
+            <circle cx="297" cy="390" r="3" fill="#fff3c6"/>
+            <path d="M378 362 C382 374 387 384 383 392 C378 399 371 397 371 389 C371 381 376 372 378 362 Z" fill="#d98d1a" stroke="#182217" stroke-width="1.8"/>
+          </g>
+
+          <!-- 5 woven raffia grafting tape wraps -->
+          <g id="tape-layer" class="tape-layer" aria-hidden="true">
+            <g id="tape-wrap-1" class="tape-wrap">
+              <path d="M258 416 Q340 434 422 406 L422 426 Q340 454 258 436 Z" fill="#efe2c1" stroke="#3c2a1b" stroke-width="2.4"/>
+              <path d="M268 424 Q340 442 412 416" fill="none" stroke="#c7b084" stroke-width="1.8" stroke-dasharray="6 5"/>
+            </g>
+            <g id="tape-wrap-2" class="tape-wrap">
+              <path d="M256 392 Q340 412 424 384 L424 404 Q340 432 256 412 Z" fill="#f3e9d0" stroke="#3c2a1b" stroke-width="2.4"/>
+              <path d="M266 400 Q340 420 414 394" fill="none" stroke="#c7b084" stroke-width="1.8" stroke-dasharray="6 5"/>
+            </g>
+            <g id="tape-wrap-3" class="tape-wrap">
+              <path d="M254 368 Q340 388 426 360 L426 380 Q340 408 254 388 Z" fill="#efe2c1" stroke="#3c2a1b" stroke-width="2.4"/>
+              <path d="M264 376 Q340 396 416 370" fill="none" stroke="#c7b084" stroke-width="1.8" stroke-dasharray="6 5"/>
+            </g>
+            <g id="tape-wrap-4" class="tape-wrap">
+              <path d="M255 344 Q340 364 425 336 L425 356 Q340 384 255 364 Z" fill="#f5ecd6" stroke="#3c2a1b" stroke-width="2.4"/>
+              <path d="M265 352 Q340 372 415 346" fill="none" stroke="#c7b084" stroke-width="1.8" stroke-dasharray="6 5"/>
+            </g>
+            <g id="tape-wrap-5" class="tape-wrap">
+              <path d="M258 320 Q340 340 422 312 L422 332 Q340 360 258 340 Z" fill="#efe2c1" stroke="#3c2a1b" stroke-width="2.4"/>
+              <path d="M268 328 Q340 348 412 322" fill="none" stroke="#c7b084" stroke-width="1.8" stroke-dasharray="6 5"/>
+              <!-- Knotted raffia tail -->
+              <path d="M418 328 C446 334 468 360 462 384" fill="none" stroke="#efe2c1" stroke-width="10" stroke-linecap="round"/>
+              <path d="M418 328 C446 334 468 360 462 384" fill="none" stroke="#3c2a1b" stroke-width="2.2" stroke-linecap="round"/>
+            </g>
+          </g>
+
+          <!-- Swollen bud (day 21) -->
+          <g id="bud-layer" class="growth-hidden" aria-hidden="true">
+            <path d="M386 244 C414 232 432 214 426 190 C406 194 388 216 386 244 Z" fill="#9bc24a" stroke="#182217" stroke-width="2.6"/>
+            <path d="M389 240 C406 226 416 212 421 198" fill="none" stroke="#f6ea9c" stroke-width="2"/>
+          </g>
+
+          <!-- First true sprout (day 45) — leaf morphology updates per variety -->
+          <g id="sprout-layer" class="growth-hidden" aria-hidden="true">
+            <path d="M386 240 C414 214 446 184 472 138" fill="none" stroke="#5b8434" stroke-width="6" stroke-linecap="round"/>
+            <path id="sprout-leaf-1" d="M422 204 C448 164 494 148 532 162 C498 198 456 216 422 204 Z" fill="#4f993e" stroke="#182217" stroke-width="2.5"/>
+            <path id="sprout-leaf-2" d="M454 166 C462 118 494 82 536 74 C528 118 494 156 454 166 Z" fill="#68ae46" stroke="#182217" stroke-width="2.5"/>
+            <path id="sprout-leaf-3" d="M466 146 C446 106 414 82 376 80 C392 118 428 144 466 146 Z" fill="#3a7f34" stroke="#182217" stroke-width="2.4"/>
+            <!-- Small 5-petal citrus blossom -->
+            <g id="sprout-flower" transform="translate(492,150)">
+              <circle cx="0" cy="-11" r="7" fill="#fbf3df" stroke="#182217" stroke-width="1.5"/>
+              <circle cx="10" cy="-3" r="7" fill="#fbf3df" stroke="#182217" stroke-width="1.5"/>
+              <circle cx="6" cy="9" r="7" fill="#fbf3df" stroke="#182217" stroke-width="1.5"/>
+              <circle cx="-6" cy="9" r="7" fill="#fbf3df" stroke="#182217" stroke-width="1.5"/>
+              <circle cx="-10" cy="-3" r="7" fill="#fbf3df" stroke="#182217" stroke-width="1.5"/>
+              <circle cx="0" cy="0" r="5" fill="#f1c435"/>
+            </g>
+          </g>
+
+          <!-- ~2 years yard fruit consequence (explicitly never claimed instant) -->
+          <g id="fruit-layer" class="growth-hidden" aria-hidden="true">
+            <path d="M468 188 L468 232" stroke="#2d5928" stroke-width="4" stroke-linecap="round"/>
+            <ellipse id="mini-fruit-shadow" cx="474" cy="284" rx="44" ry="42" fill="#18381d" opacity="0.24"/>
+            <ellipse id="mini-fruit-body" cx="468" cy="274" rx="44" ry="40" fill="#6d9e30" stroke="#182217" stroke-width="3"/>
+            <ellipse id="mini-fruit-highlight" cx="452" cy="256" rx="14" ry="8" transform="rotate(-32 452 256)" fill="#f7efa8" opacity="0.58"/>
+            <circle cx="484" cy="288" r="2" fill="#2c4e1f" opacity="0.45"/>
+            <circle cx="492" cy="270" r="1.8" fill="#2c4e1f" opacity="0.4"/>
+            <circle cx="472" cy="296" r="1.8" fill="#2c4e1f" opacity="0.4"/>
+            <circle cx="452" cy="292" r="1.6" fill="#2c4e1f" opacity="0.4"/>
+            <path d="M462 234 L468 226 L474 234 Z" fill="#244f28"/>
+          </g>
+        </svg>
+
+        <!-- Direct touch/pointer wrap drag zone over seam (overlays tape height) -->
+        <div class="wrap-pad" id="wrap-pad" aria-hidden="true"></div>
+      </div>
+
+      <!-- Editorial marginal controls (open on rosa goiaba paper — zero card box!) -->
+      <div class="scar-controls">
+        <p class="voice-label" id="scar-step-label">Passo 1 de 3 · Encaixe</p>
+        <h2 id="scar-heading" class="scar-title">Encaixa <span id="scar-variety-article">o</span> <span id="scar-variety-name">limão-taiti</span> na fenda</h2>
+        <p class="scar-guidance" id="scar-guidance">
+          Puxe o ramo para baixo (ou use o botão) até alinhar casca com casca no limão-cravo.
+        </p>
+
+        <div class="control-row">
+          <button type="button" class="wood-btn" id="btn-seat">Encaixar o ramo</button>
+        </div>
+
+        <div class="control-step" id="wrap-controls">
+          <label class="range-label" for="tape-range">
+            Voltas da fita: <strong class="tabular" id="tape-count">0</strong> de 5
+          </label>
+          <input class="kraft-range" id="tape-range" type="range" min="0" max="5" step="1" value="0">
+          <div class="control-row">
+            <button type="button" class="wood-btn wood-btn-secondary" id="btn-wrap">Enrolar +1 volta</button>
+          </div>
+        </div>
+
+        <div class="control-step" id="time-controls">
+          <label class="range-label" for="time-range">
+            Tempo no quintal: <strong class="tabular" id="time-label">Agora (dia 0)</strong>
+          </label>
+          <input class="kraft-range" id="time-range" type="range" min="0" max="4" step="1" value="0">
+          <div class="control-row">
+            <button type="button" class="wood-btn wood-btn-secondary" id="btn-advance-time">Avançar dias</button>
+            <button type="button" class="text-btn" id="btn-reset-graft">Recomeçar prática</button>
+          </div>
+        </div>
+
+        <p class="honest-note" id="time-caption">
+          Aqui na tela aceleramos o calendário. No quintal real, a brotação leva de 21 a 45 dias e a primeira fruta pede cerca de 2 anos.
+        </p>
+        <p class="sr-only" id="graft-status" role="status" aria-live="polite"></p>
+      </div>
+
+      <p class="trunk-honesty" aria-hidden="true">
+        “Enxerto bom não corre. Primeiro fecha a ferida, depois abre o broto.”
+      </p>
+    </section>
+
+    <!-- THIRD SECTION: Roots & Stamped Seed Envelope -->
+    <section class="roots-zone" id="envelope-sementes" aria-labelledby="envelope-heading">
+      <div class="seed-envelope" id="seed-envelope">
+        <img class="envelope-texture" src="assets/envelope-paper.webp" alt="" width="760" height="560" aria-hidden="true">
+
+        <!-- Distressed vermilion rubber stamp seal -->
+        <svg class="seal-stamp seal-feira" viewBox="0 0 180 180" aria-hidden="true">
+          <circle cx="90" cy="90" r="80" fill="none" stroke="#a63222" stroke-width="5" stroke-dasharray="14 4 38 3 22 4"/>
+          <circle cx="90" cy="90" r="66" fill="none" stroke="#a63222" stroke-width="2"/>
+          <text x="90" y="64" text-anchor="middle" fill="#a63222" font-size="14" font-family="Noto Sans Mono, monospace" letter-spacing="2">OFICINA</text>
+          <text x="90" y="96" text-anchor="middle" fill="#a63222" font-size="25" font-weight="700" font-family="Noto Serif Display, Georgia, serif">ENXERTO</text>
+          <text x="90" y="122" text-anchor="middle" fill="#a63222" font-size="12" font-family="Noto Sans Mono, monospace" letter-spacing="1.5">EDIÇÃO DEMO</text>
+        </svg>
+
+        <!-- Confirmed stamp revealed after valid demo submit -->
+        <svg class="seal-stamp seal-reserved" id="seal-reserved" viewBox="0 0 220 96" aria-hidden="true" hidden>
+          <rect x="6" y="6" width="208" height="84" rx="4" fill="none" stroke="#a63222" stroke-width="5" stroke-dasharray="28 3 44 2 18 4"/>
+          <rect x="14" y="14" width="192" height="68" rx="2" fill="none" stroke="#a63222" stroke-width="2"/>
+          <text x="110" y="48" text-anchor="middle" fill="#a63222" font-size="24" font-weight="700" font-family="Noto Sans Mono, monospace" letter-spacing="2">RESERVADO</text>
+          <text x="110" y="70" text-anchor="middle" fill="#a63222" font-size="12" font-family="Noto Sans Mono, monospace" letter-spacing="2">SIMULAÇÃO LOCAL</text>
+        </svg>
+
+        <div class="envelope-body">
+          <p class="envelope-kicker">Envelope de sementes · aula experimental</p>
+          <h2 id="envelope-heading" class="envelope-title">Venha enxertar com a mão na terra</h2>
+          <p class="envelope-voice">
+            Raiz firme segura enxerto novo. Este protótipo simula a reserva da oficina presencial — tudo fictício e local no seu navegador.
+          </p>
+
+          <dl class="format-ledger">
+            <div class="ledger-row">
+              <dt>Formato</dt>
+              <dd>Encontro presencial (fictício) · <span class="tabular">2h30</span> · até <span class="tabular">12</span> pessoas</dd>
+            </div>
+            <div class="ledger-row">
+              <dt>Material</dt>
+              <dd>Muda de limão-cravo, canivete de treino e fitilho incluídos</dd>
+            </div>
+            <div class="ledger-row">
+              <dt>Valor vitrine</dt>
+              <dd><span class="tabular">R$ 85</span> demonstrativo (sem cobrança real)</dd>
+            </div>
+            <div class="ledger-row">
+              <dt>Seu ramo</dt>
+              <dd><strong id="summary-variety">Limão-taiti</strong> · <span id="summary-graft">aguardando prática</span></dd>
+            </div>
+          </dl>
+
+          <form class="reserve-form" id="reserve-form" novalidate>
+            <div class="field-group">
+              <label for="res-name">Seu nome</label>
+              <input id="res-name" type="text" autocomplete="name" required aria-describedby="err-name">
+              <p class="field-error" id="err-name" hidden></p>
+            </div>
+
+            <div class="field-group">
+              <label for="res-email">E-mail (apenas simulação)</label>
+              <input id="res-email" type="email" inputmode="email" autocomplete="email" required aria-describedby="email-hint err-email">
+              <p class="field-hint" id="email-hint">Nenhum dado sai deste navegador.</p>
+              <p class="field-error" id="err-email" hidden></p>
+            </div>
+
+            <div class="field-group">
+              <label for="res-slot">Sábado fictício</label>
+              <select id="res-slot" required aria-describedby="err-slot">
+                <option value="">Escolha uma turma</option>
+                <option value="Sábado, 16 de maio · 9h às 11h30">Sábado, 16 de maio · 9h às 11h30 (demo)</option>
+                <option value="Sábado, 23 de maio · 14h às 16h30">Sábado, 23 de maio · 14h às 16h30 (demo)</option>
+                <option value="Sábado, 30 de maio · 9h às 11h30">Sábado, 30 de maio · 9h às 11h30 (demo)</option>
+              </select>
+              <p class="field-error" id="err-slot" hidden></p>
+            </div>
+
+            <button type="submit" class="wood-btn wood-btn-stamp" id="btn-submit-reserve" data-demo-js-submit disabled>
+              Carimbar reserva (demo)
+            </button>
+            <noscript class="click-trigger"><p class="field-hint">Ative o JavaScript para simular a reserva localmente. Nenhum dado é enviado.</p></noscript>
+            <p class="click-trigger">Sem cadastro real, sem pagamento e sem envio de e-mail.</p>
+          </form>
+
+          <div class="reserve-receipt" id="reserve-receipt" role="status" aria-live="polite" hidden>
+            <p class="receipt-title">Reserva demonstrativa carimbada</p>
+            <p id="receipt-details"></p>
+            <p class="receipt-disclaimer">Isto é uma simulação offline — nenhuma vaga foi criada e nenhum dado foi enviado.</p>
+            <button type="button" class="text-btn" id="btn-clear-reserve">Limpar simulação</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <footer class="colophon">
+      <p>Enxerto · Protótipo offline fictício · Ilustração botânica autoral · Fontes Noto OFL-1.1 locais</p>
+    </footer>
+  </main>
+
+  <script src="app.js" defer></script>
+</body>
+</html>

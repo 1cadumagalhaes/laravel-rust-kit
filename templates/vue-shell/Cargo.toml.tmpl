@@ -31,3 +31,6 @@ debug = "line-tables-only"
 
 [profile.dev.package."*"]
 debug = false
+
+# Standalone root so generated apps build cleanly even when nested inside another repo (e.g. target/).
+[workspace]

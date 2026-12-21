@@ -19,6 +19,11 @@ const TEMPLATE_SLICES: &[(&str, &str, &str)] = &[
         "../../templates/svelte-shell",
         "/// Embedded `templates/svelte-shell` files sorted by relative path.\n",
     ),
+    (
+        "LANDING_FILES",
+        "../../templates/landing",
+        "/// Embedded `templates/landing` files sorted by relative path.\n",
+    ),
 ];
 
 fn should_skip(rel_path: &str, name: &str, is_dir: bool) -> bool {

@@ -1796,6 +1796,7 @@ fn new_with_templates_filtering_markers_and_validation() {
         frontend: "vue".to_owned(),
         kit_path: None,
         dry_run: false,
+        landing: false,
     };
     let plan = ops::new_with_templates(&target, &opts, sample_templates).expect("new personal");
     assert_eq!(plan.app_slug, "my-personal-app");
@@ -1837,6 +1838,7 @@ fn new_with_templates_filtering_markers_and_validation() {
         frontend: "vue".to_owned(),
         kit_path: Some("/repo/laravel-rust-kit".into()),
         dry_run: false,
+        landing: false,
     };
     let full_plan =
         ops::new_with_templates(&full_target, &full_opts, sample_templates).expect("new full");
@@ -1967,6 +1969,7 @@ fn polar_and_woovi_providers_are_accepted_and_individually_selectable() {
             frontend: "vue".to_owned(),
             kit_path: None,
             dry_run: false,
+            landing: false,
         };
         let plan = ops::new_with_templates(&target, &opts, templates)
             .unwrap_or_else(|err| panic!("{provider}: {err}"));
@@ -2015,6 +2018,7 @@ fn polar_and_woovi_providers_are_accepted_and_individually_selectable() {
         frontend: "vue".to_owned(),
         kit_path: None,
         dry_run: true,
+        landing: false,
     };
     ops::new_with_templates(&target, &opts, templates).expect("woovi dry run");
     assert!(!target.exists());
@@ -2266,6 +2270,7 @@ fn new_dry_run_rejects_non_empty_target_dir() {
         frontend: "vue".to_owned(),
         kit_path: None,
         dry_run: true,
+        landing: false,
     };
     let sample_templates: &[(&str, &[u8])] = &[
         ("Cargo.toml.tmpl", b"[package]\nname = \"{{APP_SLUG}}\"\n"),
@@ -2369,6 +2374,7 @@ fn new_with_templates_react_and_svelte_filtering_and_markers() {
             frontend: frontend.to_owned(),
             kit_path: None,
             dry_run: false,
+            landing: false,
         };
         let plan = ops::new_with_templates(&personal_target, &personal_opts, &templates)
             .unwrap_or_else(|err| panic!("{frontend} personal: {err}"));
@@ -2478,6 +2484,7 @@ fn new_with_templates_react_and_svelte_filtering_and_markers() {
             frontend: frontend.to_owned(),
             kit_path: None,
             dry_run: false,
+            landing: false,
         };
         ops::new_with_templates(&orgs_target, &orgs_opts, &templates)
             .unwrap_or_else(|err| panic!("{frontend} orgs: {err}"));

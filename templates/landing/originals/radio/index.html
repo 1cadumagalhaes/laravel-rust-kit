@@ -1,0 +1,261 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; media-src 'self'; connect-src 'none'; base-uri 'none'; form-action 'self'">
+  <title>Insônia FM · São Paulo, 1998</title>
+  <meta name="description" content="Álbum interativo de ficção sonora de uma rádio pirata de São Paulo em 1998. Protótipo estático local sem rede externa.">
+  <link rel="icon" type="image/svg+xml" href="./assets/favicon.svg">
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+  <main class="scene-viewport" id="scene-viewport" data-power="off" data-tuned="false">
+    <!-- Full-bleed cinema stage (swaps between landscape boombox and upright mobile close-up) -->
+    <div class="scene-world" id="scene-world">
+      <picture class="scene-picture">
+        <source media="(max-aspect-ratio: 1/1)" srcset="./assets/scene-mobile.webp" width="900" height="1600">
+        <img
+          id="scene-img"
+          class="scene-img"
+          src="./assets/scene-desktop.webp"
+          width="1600"
+          height="960"
+          alt="Boombox portátil translúcido vermelho-cereja sobre banco de ônibus azul petróleo estampado, diante de janela chuvosa à noite em São Paulo com reflexos de semáforo e luz de sódio."
+          draggable="false"
+        >
+      </picture>
+
+      <!-- Subtle decorative cone shimmer aligned inside the perforated speaker grille -->
+      <div class="hw hw-speaker-pulse" id="hw-speaker" aria-hidden="true"></div>
+
+      <!-- Huge silkscreened wordmark directly on the cherry-red translucent plastic -->
+      <h1 class="hw hw-brand" id="hw-brand">
+        <span class="brand-main">INSÔNIA FM</span>
+        <span class="brand-sub">ESTÉREO · 1998 · SÃO PAULO</span>
+      </h1>
+
+      <!-- Printed clear-acrylic FM tuning dial + moving red indicator needle -->
+      <div class="hw hw-dial" id="hw-dial" aria-hidden="true">
+        <div class="dial-scale">
+          <div class="dial-marks" id="dial-marks"></div>
+          <div class="dial-labels">
+            <span>88</span>
+            <span>92</span>
+            <span>96</span>
+            <span>100</span>
+            <span>104</span>
+            <span>108</span>
+          </div>
+          <div class="dial-stations" id="dial-stations"></div>
+          <div class="dial-needle" id="dial-needle"></div>
+        </div>
+        <span class="dial-unit">FM · MHz</span>
+      </div>
+
+      <!-- Recessed smoky-glass amber 7-segment LED cavity -->
+      <div class="hw hw-led" id="hw-led" aria-hidden="true">
+        <div class="led-glass">
+          <svg id="seg-display" class="seg-svg" viewBox="0 0 212 68" role="presentation" focusable="false">
+            <g class="seg-ghosts" id="seg-ghosts"></g>
+            <g class="seg-active" id="seg-active"></g>
+          </svg>
+          <div class="led-flags">
+            <span class="led-flag" id="led-flag-fm">FM</span>
+            <span class="led-flag" id="led-flag-stereo">EST</span>
+            <span class="led-flag" id="led-flag-lock">SINAL</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- Cassette bay visual reel spin shimmer (under the crooked sticker) -->
+      <div class="hw hw-cassette" id="hw-cassette" aria-hidden="true">
+        <span class="reel reel-left"></span>
+        <span class="reel reel-right"></span>
+      </div>
+
+      <!-- Crooked masking-tape sticker: NÃO REBOBINAR -->
+      <div class="hw hw-sticker" id="hw-sticker" aria-hidden="true">
+        <span class="sticker-text">NÃO<br>REBOBINAR</span>
+        <span class="sticker-note">C-60 · SP</span>
+      </div>
+
+      <!-- Physical latching Power button -->
+      <button
+        type="button"
+        id="power-btn"
+        class="hw hw-power"
+        aria-pressed="false"
+        aria-label="Ligar rádio Insônia FM"
+      >
+        <span class="power-cap">
+          <span class="power-led" aria-hidden="true"></span>
+          <span class="power-glyph" aria-hidden="true"></span>
+        </span>
+        <span class="hw-micro-label power-label" id="power-label" aria-hidden="true">LIGAR</span>
+      </button>
+
+      <!-- Tactile Volume rotary knob backed by native range input for full a11y -->
+      <div class="hw hw-volume" id="hw-volume">
+        <div class="vol-knob-visual" id="vol-knob-visual" aria-hidden="true">
+          <span class="vol-tick"></span>
+        </div>
+        <label class="sr-only" for="volume-range">Volume do rádio</label>
+        <input
+          type="range"
+          id="volume-range"
+          class="vol-range"
+          min="0"
+          max="100"
+          step="1"
+          value="72"
+          aria-valuetext="72%"
+        >
+        <span class="hw-micro-label vol-label" id="vol-label" aria-hidden="true">VOL 72</span>
+      </div>
+
+      <!-- Protruding ribbed tuning wheel: drag with mouse/touch, scroll wheel, or arrow keys -->
+      <div class="hw hw-wheel-wrap" id="hw-wheel-wrap">
+        <div
+          id="tuning-wheel"
+          class="tuning-wheel"
+          role="slider"
+          tabindex="0"
+          aria-label="Roda de sintonia FM"
+          aria-valuemin="88.0"
+          aria-valuemax="108.0"
+          aria-valuenow="91.2"
+          aria-valuetext="91,2 MHz — estática"
+        >
+          <span class="wheel-ribs" id="wheel-ribs" aria-hidden="true"></span>
+          <span class="wheel-marker" id="wheel-marker" aria-hidden="true"></span>
+        </div>
+        <span class="wheel-hint" id="wheel-hint" aria-hidden="true">
+          <span class="wheel-hint-arrow">↑</span>
+          <span>GIRAR</span>
+          <span class="wheel-hint-arrow">↓</span>
+        </span>
+      </div>
+
+      <!-- Aged 1998 bus ticket tucked under the radio: opens cassette J-card & fictional album acquisition -->
+      <button
+        type="button"
+        id="ticket-btn"
+        class="hw hw-ticket"
+        aria-haspopup="dialog"
+        aria-controls="encarte-dialog"
+      >
+        <span class="ticket-notch ticket-notch-l" aria-hidden="true"></span>
+        <span class="ticket-notch ticket-notch-r" aria-hidden="true"></span>
+        <span class="ticket-top">
+          <span class="ticket-agency">SP · 1998</span>
+          <span class="ticket-serial">Nº 0411</span>
+        </span>
+        <span class="ticket-title">PASSAGEM · ENCARTE</span>
+        <span class="ticket-sub">Abrir faixas e álbum</span>
+      </button>
+    </div>
+
+    <!-- Subtle analog film grain sheen (halted when prefers-reduced-motion: reduce) -->
+    <div class="film-grain" aria-hidden="true"></div>
+
+    <!-- Subtle bottom cinema subtitle & quiet state prompt (no SaaS card, no header) -->
+    <section class="caption-scrim" aria-label="Legendas da transmissão">
+      <div class="caption-inner">
+        <div class="caption-meta">
+          <span class="caption-freq" id="caption-freq">DESLIGADO</span>
+          <span class="caption-station" id="caption-station">Aperte LIGAR para ouvir · gire a roda em 88,7 / 94,3 / 101,9</span>
+        </div>
+        <p class="caption-text" id="caption-text" aria-live="polite" aria-atomic="true">
+          Áudio local sintetizado só após seu clique. Sem rede externa.
+        </p>
+        <div class="caption-controls" id="caption-controls" hidden>
+          <button type="button" class="cap-btn" id="prev-beat-btn" aria-label="Trecho anterior da história">←</button>
+          <span class="cap-counter" id="cap-counter">1/6</span>
+          <button type="button" class="cap-btn" id="next-beat-btn" aria-label="Próximo trecho da história">→</button>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- Folded Cassette J-Card / Encarte & explicit fictional acquisition dialog -->
+  <dialog id="encarte-dialog" class="jcard-dialog" aria-labelledby="jcard-title">
+    <div class="jcard-sheet">
+      <button type="button" class="jcard-close" id="jcard-close-btn" aria-label="Fechar encarte">✕</button>
+
+      <div class="jcard-grid">
+        <!-- Left panel: cover art & liner notes -->
+        <div class="jcard-panel jcard-cover-panel">
+          <img
+            src="./assets/jcard-cover.webp"
+            width="560"
+            height="420"
+            alt="Capa do álbum Insônia FM: boombox vermelho-cereja no banco do ônibus à noite com chuva."
+            class="jcard-cover-img"
+          >
+          <p class="jcard-stamp">C-60 · ESTÉREO · PIRATA SP</p>
+          <h2 id="jcard-title" class="jcard-title">INSÔNIA FM</h2>
+          <p class="jcard-subtitle">São Paulo, 1998 — Ficção sonora de madrugada</p>
+          <p class="jcard-notes">
+            Três transmissões captadas entre o Terminal Bandeira, o ponto final em Santana e um nono andar na Consolação. Nenhuma faixa sai daqui — tudo sintetizado localmente no seu navegador.
+          </p>
+        </div>
+
+        <!-- Right panel: tracklist & fictional checkout simulation -->
+        <div class="jcard-panel jcard-body-panel">
+          <div class="jcard-section">
+            <h3 class="jcard-heading">Lado A · Sintonizar agora</h3>
+            <ul class="track-list" id="side-a-list"></ul>
+          </div>
+
+          <div class="jcard-section">
+            <h3 class="jcard-heading">Lado B · Registros de fita</h3>
+            <ul class="track-list track-list-muted" id="side-b-list"></ul>
+          </div>
+
+          <div class="jcard-section jcard-buy-section">
+            <div class="sim-banner" role="note">
+              SIMULAÇÃO FICTÍCIA · Nenhuma cobrança real ou envio de dados
+            </div>
+            <h3 class="jcard-heading">Adquirir edição (demo)</h3>
+
+            <form id="purchase-form" method="dialog" novalidate>
+              <fieldset class="edition-group">
+                <legend class="sr-only">Escolha a edição fictícia</legend>
+                <div id="edition-options" class="edition-options"></div>
+              </fieldset>
+
+              <div class="field-row">
+                <label for="buyer-email" class="field-label">E-mail fictício para recibo local</label>
+                <input
+                  id="buyer-email"
+                  type="email"
+                  inputmode="email"
+                  autocomplete="off"
+                  placeholder="ouvinte@exemplo.invalid"
+                  aria-describedby="buyer-email-error"
+                  required
+                >
+                <p id="buyer-email-error" class="field-error" role="alert" hidden></p>
+              </div>
+
+              <button type="submit" class="buy-submit-btn" id="buy-submit-btn" data-demo-js-submit disabled>
+                Simular aquisição · R$ 28,00
+              </button>
+              <noscript><p class="field-hint">Ative o JavaScript para simular a aquisição localmente. Nenhum dado é enviado.</p></noscript>
+            </form>
+
+            <div id="purchase-receipt" class="receipt-box" role="status" aria-live="polite" hidden>
+              <p class="receipt-stamp">RECIBO FICTÍCIO · DEMO LOCAL</p>
+              <p class="receipt-detail" id="receipt-detail"></p>
+              <button type="button" class="receipt-reset" id="receipt-reset-btn">Nova simulação</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </dialog>
+
+  <script type="module" src="./app.js"></script>
+</body>
+</html>

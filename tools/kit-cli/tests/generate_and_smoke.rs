@@ -1565,3 +1565,239 @@ fn smoke_8_matrix_full_saas_all_three_frontends() {
         maybe_run_npm_check(&app_dir, &app_name);
     }
 }
+
+#[test]
+fn landing_opt_in_default_off_unchanged() {
+    let root = workspace_root();
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let app_dir = tmp.path().join("no-landing-app");
+    let plan = stdout_json(&run_cli(&[
+        "new",
+        app_dir.to_str().unwrap(),
+        "--name",
+        "no-landing-app",
+        "--frontend",
+        "vue",
+        "--account-mode",
+        "both",
+        "--modules",
+        "auth",
+        "--kit-path",
+        root.to_str().unwrap(),
+        "--json",
+    ]));
+    assert_eq!(plan["ok"], true);
+    assert_eq!(plan["landing"], false);
+
+    let manifest: Value =
+        serde_json::from_str(&fs::read_to_string(app_dir.join(".kit/manifest.json")).unwrap())
+            .expect("parse manifest");
+    assert!(
+        manifest.get("landing").is_none(),
+        "default manifest must omit `landing`: {manifest}"
+    );
+    assert!(!app_dir.join("landing").exists());
+    assert!(!app_dir.join("public/landing").exists());
+    assert!(!app_dir.join("src/config/landing.rs").exists());
+    assert!(!app_dir.join("docs/landing.md").exists());
+
+    let pkg: Value =
+        serde_json::from_str(&fs::read_to_string(app_dir.join("package.json")).unwrap())
+            .expect("parse package.json");
+    assert_eq!(pkg["scripts"]["build"], "vite build");
+    assert!(pkg["scripts"].get("build:landing").is_none());
+    assert!(pkg["scripts"].get("build:landing:showcase").is_none());
+
+    let dockerfile = fs::read_to_string(app_dir.join("Dockerfile")).unwrap();
+    assert!(!dockerfile.contains("COPY landing ./landing"));
+    assert!(!dockerfile.contains("/app/public/landing"));
+
+    let app_html = fs::read_to_string(app_dir.join("resources/views/app.html")).unwrap();
+    assert!(app_html.contains("<html lang=\"en\">"));
+    assert!(!app_html.contains("lp_root_attrs"));
+    assert!(!app_html.contains("/landing/assets/theme.css"));
+    assert!(!app_html.contains("/landing/assets/theme-init.js"));
+
+    let welcome = fs::read_to_string(app_dir.join("src/http/handlers/welcome.rs")).unwrap();
+    assert!(welcome.contains("inertia::render("));
+    assert!(welcome.contains("\"Welcome\""));
+    assert!(!welcome.contains("landing::landing_html"));
+}
+
+#[test]
+fn landing_opt_in_all_three_frontends() {
+    let root = workspace_root();
+    let target_dir = shared_target_dir(&root);
+    let examples_root = root.join("target/landing-examples");
+    fs::create_dir_all(&examples_root).expect("create target/landing-examples");
+
+    for frontend in ["vue", "react", "svelte"] {
+        let app_name = format!("landing-{frontend}");
+        let app_dir = examples_root.join(&app_name);
+        if app_dir.exists() {
+            fs::remove_dir_all(&app_dir).expect("remove previous landing example");
+        }
+
+        let app_arg = app_dir.to_str().unwrap();
+        let plan = stdout_json(&run_cli(&[
+            "new",
+            app_arg,
+            "--name",
+            &app_name,
+            "--frontend",
+            frontend,
+            "--account-mode",
+            "both",
+            "--modules",
+            "auth,tenancy",
+            "--landing",
+            "--kit-path",
+            root.to_str().unwrap(),
+            "--json",
+        ]));
+        assert_eq!(plan["ok"], true);
+        assert_eq!(plan["frontend"], frontend);
+        assert_eq!(plan["landing"], true);
+
+        let manifest: Value =
+            serde_json::from_str(&fs::read_to_string(app_dir.join(".kit/manifest.json")).unwrap())
+                .expect("parse manifest");
+        assert_eq!(manifest["landing"], true);
+
+        // Standalone landing sources embedded with no Node execution during generation.
+        for rel in [
+            "landing/build.mjs",
+            "landing/content.default.mjs",
+            "landing/lib/html.mjs",
+            "landing/lib/render.mjs",
+            "landing/lib/showcase.mjs",
+            "landing/lib/validate.mjs",
+            "landing/src/favicon.svg",
+            "landing/src/landing.css",
+            "landing/src/landing.js",
+            "landing/src/showcase.css",
+            "landing/src/showcase.js",
+            "landing/src/theme-init.js",
+            "landing/src/theme.css",
+            "landing/types.d.ts",
+            "landing/README.md",
+            "docs/landing.md",
+        ] {
+            assert!(
+                app_dir.join(rel).is_file(),
+                "{frontend}: missing `{rel}`"
+            );
+        }
+        assert!(
+            !app_dir.join("public/landing").exists(),
+            "{frontend}: kit new must not run Node or pre-emit public/landing"
+        );
+
+        let pkg: Value =
+            serde_json::from_str(&fs::read_to_string(app_dir.join("package.json")).unwrap())
+                .expect("parse package.json");
+        assert_eq!(
+            pkg["scripts"]["build:landing"],
+            "node landing/build.mjs public/landing --asset-base /landing/"
+        );
+        assert_eq!(
+            pkg["scripts"]["build:landing:showcase"],
+            "node landing/build.mjs public/landing --asset-base /landing/ --showcase"
+        );
+        assert_eq!(pkg["scripts"]["build"], "npm run build:landing && vite build");
+
+        let dockerfile = fs::read_to_string(app_dir.join("Dockerfile")).unwrap();
+        let copy_landing_pos = dockerfile
+            .find("COPY landing ./landing")
+            .expect("Dockerfile copies landing/");
+        let run_build_pos = dockerfile
+            .find("RUN npm run build")
+            .expect("Dockerfile runs npm run build");
+        assert!(copy_landing_pos < run_build_pos);
+        assert!(dockerfile.contains("COPY --from=frontend /app/public/landing /app/public/landing"));
+
+        let gitignore = fs::read_to_string(app_dir.join(".gitignore")).unwrap();
+        assert!(gitignore.lines().any(|line| line.trim() == "/public/landing/"));
+        let dockerignore = fs::read_to_string(app_dir.join(".dockerignore")).unwrap();
+        assert!(dockerignore.lines().any(|line| line.trim() == "public/landing/"));
+
+        let app_html = fs::read_to_string(app_dir.join("resources/views/app.html")).unwrap();
+        assert!(app_html.contains("<html lang=\"en\"{{ lp_root_attrs }}>"));
+        let theme_css_pos = app_html
+            .find("<link rel=\"stylesheet\" href=\"/landing/assets/theme.css\">")
+            .expect("app.html loads generated /landing/assets/theme.css");
+        let theme_init_pos = app_html
+            .find("<script src=\"/landing/assets/theme-init.js\"></script>")
+            .expect("app.html loads generated /landing/assets/theme-init.js");
+        let vite_pos = app_html.find("{{ vite").expect("app.html calls vite");
+        assert!(theme_css_pos < vite_pos);
+        assert!(theme_init_pos < vite_pos);
+
+        let landing_doc = fs::read_to_string(app_dir.join("docs/landing.md")).unwrap();
+        assert!(landing_doc.contains("lrk-landing:scheme"));
+        assert!(landing_doc.contains("/landing/assets/theme-init.js"));
+
+        let theme_helper_rel = match frontend {
+            "vue" => "resources/js/composables/useTheme.ts",
+            "react" => "resources/js/hooks/useTheme.ts",
+            "svelte" => "resources/js/lib/theme.svelte.ts",
+            other => panic!("unexpected frontend {other}"),
+        };
+        let theme_helper = fs::read_to_string(app_dir.join(theme_helper_rel)).unwrap();
+        assert!(theme_helper.contains("lrk-landing:scheme"));
+        assert!(theme_helper.contains("data-lp-theme"));
+        assert!(theme_helper.contains("data-default-scheme"));
+
+        // Single source of truth: no duplicate LP theme setting in kit.rs.
+        let kit_cfg = fs::read_to_string(app_dir.join("src/config/kit.rs")).unwrap();
+        assert!(!kit_cfg.contains("LP_THEME"));
+        assert!(!kit_cfg.contains("data-lp-theme"));
+        assert!(!kit_cfg.contains("data-default-scheme"));
+        assert!(!kit_cfg.to_ascii_lowercase().contains("theme"));
+
+        let config_mod = fs::read_to_string(app_dir.join("src/config/mod.rs")).unwrap();
+        assert!(config_mod.contains("pub mod landing;"));
+        assert!(app_dir.join("src/config/landing.rs").is_file());
+
+        let welcome = fs::read_to_string(app_dir.join("src/http/handlers/welcome.rs")).unwrap();
+        assert!(welcome.contains("x-inertia-location"));
+        assert!(welcome.contains("landing::landing_html()"));
+        assert!(welcome.contains("SERVICE_UNAVAILABLE"));
+
+        let inertia_mw =
+            fs::read_to_string(app_dir.join("src/http/middleware/handle_inertia_requests.rs"))
+                .unwrap();
+        assert!(inertia_mw.contains("fn root_view("));
+        assert!(inertia_mw.contains("lp_root_attrs"));
+
+        assert_no_cross_frontend_contamination(&app_dir, frontend);
+        assert_package_slug(&app_dir, &app_name);
+
+        let status = stdout_json(&run_cli(&["status", "--app", app_arg, "--json"]));
+        assert_eq!(status["managedFilesClean"], true);
+        assert_eq!(status["frontend"], frontend);
+
+        cargo_check_all_targets(&app_dir.join("Cargo.toml"), &target_dir, &app_name);
+        maybe_run_npm_check(&app_dir, &app_name);
+    }
+
+    // Run the generated landing config parser unit tests on the Vue example.
+    let vue_manifest = examples_root.join("landing-vue/Cargo.toml");
+    let test_out = Command::new("cargo")
+        .args([
+            "test",
+            "--manifest-path",
+            vue_manifest.to_str().unwrap(),
+            "--lib",
+            "config::landing",
+        ])
+        .env("CARGO_TARGET_DIR", &target_dir)
+        .output()
+        .expect("run generated landing unit tests");
+    assert!(
+        test_out.status.success(),
+        "generated landing unit tests failed\nstdout:\n{}\nstderr:\n{}",
+        String::from_utf8_lossy(&test_out.stdout),
+        String::from_utf8_lossy(&test_out.stderr)
+    );
+}
