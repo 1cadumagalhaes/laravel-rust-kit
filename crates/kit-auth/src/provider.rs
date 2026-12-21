@@ -47,6 +47,14 @@ const PROFILE_STATUS_KEY: &str = "kit.settings.profile_status";
 const APPEARANCE_STATUS_KEY: &str = "kit.settings.appearance_status";
 const THEME_SESSION_KEY: &str = "kit.theme";
 const THEME_PRESET_SESSION_KEY: &str = "kit.theme_preset";
+const THEME_STYLE_SESSION_KEY: &str = "kit.theme_style";
+const THEME_RADIUS_SESSION_KEY: &str = "kit.theme_radius";
+const THEME_SHADOW_SESSION_KEY: &str = "kit.theme_shadow";
+const THEME_BORDER_SESSION_KEY: &str = "kit.theme_border";
+const THEME_FONT_SESSION_KEY: &str = "kit.theme_font";
+const THEME_DENSITY_SESSION_KEY: &str = "kit.theme_density";
+const THEME_SIDEBAR_SESSION_KEY: &str = "kit.theme_sidebar";
+const THEME_ICON_STROKE_SESSION_KEY: &str = "kit.theme_icon_stroke";
 const MAX_PROFILE_NAME_CHARS: usize = 120;
 const MAX_PROFILE_EMAIL_CHARS: usize = 254;
 const AVAILABLE_LOCALES: [&str; 2] = ["en", "pt-BR"];
@@ -63,6 +71,14 @@ const AVAILABLE_TIMEZONES: [&str; 9] = [
 ];
 const VALID_THEMES: [&str; 3] = ["light", "dark", "system"];
 const VALID_THEME_PRESETS: [&str; 5] = ["default", "zinc", "emerald", "amber", "rose"];
+const VALID_THEME_STYLES: [&str; 6] = ["default", "precision", "editorial", "forest", "brutal", "soft"];
+const VALID_THEME_RADII: [&str; 5] = ["sharp", "compact", "default", "soft", "pill"];
+const VALID_THEME_SHADOWS: [&str; 4] = ["flat", "subtle", "elevated", "brutal"];
+const VALID_THEME_BORDERS: [&str; 3] = ["subtle", "crisp", "strong"];
+const VALID_THEME_FONTS: [&str; 4] = ["instrument", "editorial", "system", "mono"];
+const VALID_THEME_DENSITIES: [&str; 3] = ["compact", "comfortable", "spacious"];
+const VALID_THEME_SIDEBARS: [&str; 3] = ["tinted", "canvas", "inverted"];
+const VALID_THEME_ICON_STROKES: [&str; 3] = ["thin", "regular", "bold"];
 
 /// Service provider for `kit-auth`.
 ///
@@ -934,6 +950,123 @@ async fn update_profile_settings(
         .into_response())
 }
 
+/// Optional enum-typed appearance axis parsed from a request payload.
+///
+/// An absent or `null` field leaves the stored session value untouched, an
+/// empty string is treated as absent, an allowlisted value is used verbatim
+/// after trimming, and anything else (including non-string JSON) is rejected.
+fn parse_optional_enum(
+    input: &Map<String, Value>,
+    key: &str,
+    allowed: &[&str],
+    error_message: &str,
+    errors: &mut ValidationErrors,
+) -> Option<String> {
+    match input.get(key) {
+        None | Some(Value::Null) => None,
+        Some(Value::String(value)) => {
+            let trimmed = value.trim();
+            if trimmed.is_empty() {
+                None
+            } else if allowed.contains(&trimmed) {
+                Some(trimmed.to_owned())
+            } else {
+                errors.add(key, error_message);
+                None
+            }
+        }
+        Some(_) => {
+            errors.add(key, error_message);
+            None
+        }
+    }
+}
+
+/// Theme Studio design axes, each optional so older clients keep working.
+#[derive(Debug, Default, PartialEq, Eq)]
+struct AppearanceThemeAxes {
+    theme_preset: Option<String>,
+    theme_style: Option<String>,
+    theme_radius: Option<String>,
+    theme_shadow: Option<String>,
+    theme_border: Option<String>,
+    theme_font: Option<String>,
+    theme_density: Option<String>,
+    theme_sidebar: Option<String>,
+    theme_icon_stroke: Option<String>,
+}
+
+fn parse_appearance_theme_axes(
+    input: &Map<String, Value>,
+    errors: &mut ValidationErrors,
+) -> AppearanceThemeAxes {
+    AppearanceThemeAxes {
+        theme_preset: parse_optional_enum(
+            input,
+            "themePreset",
+            &VALID_THEME_PRESETS,
+            "The selected theme preset is invalid.",
+            errors,
+        ),
+        theme_style: parse_optional_enum(
+            input,
+            "themeStyle",
+            &VALID_THEME_STYLES,
+            "The selected theme style is invalid.",
+            errors,
+        ),
+        theme_radius: parse_optional_enum(
+            input,
+            "themeRadius",
+            &VALID_THEME_RADII,
+            "The selected theme radius is invalid.",
+            errors,
+        ),
+        theme_shadow: parse_optional_enum(
+            input,
+            "themeShadow",
+            &VALID_THEME_SHADOWS,
+            "The selected theme shadow is invalid.",
+            errors,
+        ),
+        theme_border: parse_optional_enum(
+            input,
+            "themeBorder",
+            &VALID_THEME_BORDERS,
+            "The selected theme border is invalid.",
+            errors,
+        ),
+        theme_font: parse_optional_enum(
+            input,
+            "themeFont",
+            &VALID_THEME_FONTS,
+            "The selected theme font is invalid.",
+            errors,
+        ),
+        theme_density: parse_optional_enum(
+            input,
+            "themeDensity",
+            &VALID_THEME_DENSITIES,
+            "The selected theme density is invalid.",
+            errors,
+        ),
+        theme_sidebar: parse_optional_enum(
+            input,
+            "themeSidebar",
+            &VALID_THEME_SIDEBARS,
+            "The selected theme sidebar style is invalid.",
+            errors,
+        ),
+        theme_icon_stroke: parse_optional_enum(
+            input,
+            "themeIconStroke",
+            &VALID_THEME_ICON_STROKES,
+            "The selected theme icon stroke is invalid.",
+            errors,
+        ),
+    }
+}
+
 async fn show_appearance_settings(session: Session) -> laravel::Result<Page> {
     let current_theme = session
         .get::<String>(THEME_SESSION_KEY)
@@ -941,6 +1074,30 @@ async fn show_appearance_settings(session: Session) -> laravel::Result<Page> {
     let current_theme_preset = session
         .get::<String>(THEME_PRESET_SESSION_KEY)
         .filter(|value| VALID_THEME_PRESETS.contains(&value.as_str()));
+    let current_theme_style = session
+        .get::<String>(THEME_STYLE_SESSION_KEY)
+        .filter(|value| VALID_THEME_STYLES.contains(&value.as_str()));
+    let current_theme_radius = session
+        .get::<String>(THEME_RADIUS_SESSION_KEY)
+        .filter(|value| VALID_THEME_RADII.contains(&value.as_str()));
+    let current_theme_shadow = session
+        .get::<String>(THEME_SHADOW_SESSION_KEY)
+        .filter(|value| VALID_THEME_SHADOWS.contains(&value.as_str()));
+    let current_theme_border = session
+        .get::<String>(THEME_BORDER_SESSION_KEY)
+        .filter(|value| VALID_THEME_BORDERS.contains(&value.as_str()));
+    let current_theme_font = session
+        .get::<String>(THEME_FONT_SESSION_KEY)
+        .filter(|value| VALID_THEME_FONTS.contains(&value.as_str()));
+    let current_theme_density = session
+        .get::<String>(THEME_DENSITY_SESSION_KEY)
+        .filter(|value| VALID_THEME_DENSITIES.contains(&value.as_str()));
+    let current_theme_sidebar = session
+        .get::<String>(THEME_SIDEBAR_SESSION_KEY)
+        .filter(|value| VALID_THEME_SIDEBARS.contains(&value.as_str()));
+    let current_theme_icon_stroke = session
+        .get::<String>(THEME_ICON_STROKE_SESSION_KEY)
+        .filter(|value| VALID_THEME_ICON_STROKES.contains(&value.as_str()));
     let status = session.get::<String>(APPEARANCE_STATUS_KEY);
     Ok(laravel::inertia::render(
         "Settings/Appearance",
@@ -955,6 +1112,14 @@ async fn show_appearance_settings(session: Session) -> laravel::Result<Page> {
                 .collect::<Vec<String>>(),
             "currentTheme": current_theme,
             "currentThemePreset": current_theme_preset,
+            "currentThemeStyle": current_theme_style,
+            "currentThemeRadius": current_theme_radius,
+            "currentThemeShadow": current_theme_shadow,
+            "currentThemeBorder": current_theme_border,
+            "currentThemeFont": current_theme_font,
+            "currentThemeDensity": current_theme_density,
+            "currentThemeSidebar": current_theme_sidebar,
+            "currentThemeIconStroke": current_theme_icon_stroke,
             "status": status,
         }),
     ))
@@ -979,24 +1144,7 @@ async fn update_appearance_settings(
         errors.add("theme", "The selected theme is invalid.");
     }
 
-    let theme_preset = match input.get("themePreset") {
-        None | Some(Value::Null) => None,
-        Some(Value::String(value)) => {
-            let trimmed = value.trim();
-            if trimmed.is_empty() {
-                None
-            } else if VALID_THEME_PRESETS.contains(&trimmed) {
-                Some(trimmed.to_owned())
-            } else {
-                errors.add("themePreset", "The selected theme preset is invalid.");
-                None
-            }
-        }
-        Some(_) => {
-            errors.add("themePreset", "The selected theme preset is invalid.");
-            None
-        }
-    };
+    let axes = parse_appearance_theme_axes(&input, &mut errors);
 
     let locale = input
         .get("locale")
@@ -1036,15 +1184,47 @@ async fn update_appearance_settings(
     .map_err(|error| AuthError::Database(error.to_string()).into_laravel())?;
 
     session.put(THEME_SESSION_KEY, &theme);
-    if let Some(preset) = &theme_preset {
+    if let Some(preset) = &axes.theme_preset {
         session.put(THEME_PRESET_SESSION_KEY, preset);
+    }
+    if let Some(style) = &axes.theme_style {
+        session.put(THEME_STYLE_SESSION_KEY, style);
+    }
+    if let Some(radius) = &axes.theme_radius {
+        session.put(THEME_RADIUS_SESSION_KEY, radius);
+    }
+    if let Some(shadow) = &axes.theme_shadow {
+        session.put(THEME_SHADOW_SESSION_KEY, shadow);
+    }
+    if let Some(border) = &axes.theme_border {
+        session.put(THEME_BORDER_SESSION_KEY, border);
+    }
+    if let Some(font) = &axes.theme_font {
+        session.put(THEME_FONT_SESSION_KEY, font);
+    }
+    if let Some(density) = &axes.theme_density {
+        session.put(THEME_DENSITY_SESSION_KEY, density);
+    }
+    if let Some(sidebar) = &axes.theme_sidebar {
+        session.put(THEME_SIDEBAR_SESSION_KEY, sidebar);
+    }
+    if let Some(icon_stroke) = &axes.theme_icon_stroke {
+        session.put(THEME_ICON_STROKE_SESSION_KEY, icon_stroke);
     }
 
     if wants_pure_json(&request) {
         return Ok(Json(json!({
             "updated": true,
             "theme": theme,
-            "themePreset": theme_preset,
+            "themePreset": axes.theme_preset,
+            "themeStyle": axes.theme_style,
+            "themeRadius": axes.theme_radius,
+            "themeShadow": axes.theme_shadow,
+            "themeBorder": axes.theme_border,
+            "themeFont": axes.theme_font,
+            "themeDensity": axes.theme_density,
+            "themeSidebar": axes.theme_sidebar,
+            "themeIconStroke": axes.theme_icon_stroke,
             "locale": locale,
             "timezone": timezone,
         }))
@@ -1309,5 +1489,138 @@ mod tests {
             error.to_string().contains("AUTH_PASSKEYS_ENABLED"),
             "unexpected error: {error}"
         );
+    }
+
+    /// Every optional appearance axis with the payload key it is read from and
+    /// the allowlist that must accept it.
+    fn appearance_axis_cases() -> Vec<(&'static str, &'static [&'static str])> {
+        vec![
+            ("themePreset", &VALID_THEME_PRESETS),
+            ("themeStyle", &VALID_THEME_STYLES),
+            ("themeRadius", &VALID_THEME_RADII),
+            ("themeShadow", &VALID_THEME_SHADOWS),
+            ("themeBorder", &VALID_THEME_BORDERS),
+            ("themeFont", &VALID_THEME_FONTS),
+            ("themeDensity", &VALID_THEME_DENSITIES),
+            ("themeSidebar", &VALID_THEME_SIDEBARS),
+            ("themeIconStroke", &VALID_THEME_ICON_STROKES),
+        ]
+    }
+
+    fn appearance_axis_value<'a>(axes: &'a AppearanceThemeAxes, field: &str) -> Option<&'a str> {
+        let stored = match field {
+            "themePreset" => &axes.theme_preset,
+            "themeStyle" => &axes.theme_style,
+            "themeRadius" => &axes.theme_radius,
+            "themeShadow" => &axes.theme_shadow,
+            "themeBorder" => &axes.theme_border,
+            "themeFont" => &axes.theme_font,
+            "themeDensity" => &axes.theme_density,
+            "themeSidebar" => &axes.theme_sidebar,
+            "themeIconStroke" => &axes.theme_icon_stroke,
+            other => panic!("unknown appearance axis {other}"),
+        };
+        stored.as_deref()
+    }
+
+    fn appearance_input(payload: &Value) -> Map<String, Value> {
+        payload.as_object().cloned().expect("object payload")
+    }
+
+    fn parse_axes(payload: &Value) -> (AppearanceThemeAxes, ValidationErrors) {
+        let input = appearance_input(payload);
+        let mut errors = ValidationErrors::new();
+        let axes = parse_appearance_theme_axes(&input, &mut errors);
+        (axes, errors)
+    }
+
+    #[test]
+    fn appearance_theme_axes_legacy_payload_produces_no_errors() {
+        // Older clients (and `tests/pg_settings.rs`) omit every Theme Studio field.
+        let (axes, errors) = parse_axes(&json!({
+            "theme": "dark",
+            "locale": "en",
+            "timezone": "UTC",
+        }));
+
+        assert!(errors.is_empty(), "unexpected errors: {:?}", errors.iter().collect::<Vec<_>>());
+        assert_eq!(axes, AppearanceThemeAxes::default());
+    }
+
+    #[test]
+    fn appearance_theme_axes_accept_every_valid_value() {
+        for (field, allowed) in appearance_axis_cases() {
+            assert!(!allowed.is_empty(), "{field} has no allowlisted values");
+            for value in allowed {
+                let (axes, errors) = parse_axes(&json!({ field: value }));
+                assert!(
+                    errors.is_empty(),
+                    "{field}={value} was rejected: {:?}",
+                    errors.iter().collect::<Vec<_>>()
+                );
+                assert_eq!(
+                    appearance_axis_value(&axes, field),
+                    Some(*value),
+                    "{field}={value} was not stored"
+                );
+            }
+
+            // Surrounding whitespace is trimmed and the trimmed value is stored.
+            let padded = format!("  {}  ", allowed[0]);
+            let (axes, errors) = parse_axes(&json!({ field: padded }));
+            assert!(errors.is_empty(), "{field} padded value was rejected");
+            assert_eq!(appearance_axis_value(&axes, field), Some(allowed[0]));
+
+            // Absent, `null`, empty and whitespace-only values preserve session state.
+            for absent in [Value::Null, json!(""), json!("   ")] {
+                let (axes, errors) = parse_axes(&json!({ field: absent }));
+                assert!(
+                    errors.is_empty(),
+                    "{field}={absent} must not be an error: {:?}",
+                    errors.iter().collect::<Vec<_>>()
+                );
+                assert_eq!(appearance_axis_value(&axes, field), None, "{field}={absent}");
+            }
+        }
+
+        let (axes, errors) = parse_axes(&json!({}));
+        assert!(errors.is_empty());
+        assert_eq!(axes, AppearanceThemeAxes::default());
+    }
+
+    #[test]
+    fn appearance_theme_axes_reject_invalid_and_non_string_values() {
+        let rejected = [
+            json!("not-a-valid-option"),
+            json!("  bogus  "),
+            json!(7),
+            json!(true),
+            json!(["default"]),
+            json!({"value": "default"}),
+        ];
+
+        for (field, _) in appearance_axis_cases() {
+            for value in &rejected {
+                let (axes, errors) = parse_axes(&json!({ field: value }));
+                assert!(
+                    errors.has(field),
+                    "{field}={value} must produce a `{field}` error"
+                );
+                assert_eq!(errors.get(field).len(), 1, "{field}={value}");
+                assert!(
+                    errors
+                        .first(field)
+                        .expect("message")
+                        .ends_with("is invalid."),
+                    "unexpected message for {field}: {:?}",
+                    errors.first(field)
+                );
+                assert_eq!(
+                    appearance_axis_value(&axes, field),
+                    None,
+                    "{field}={value} must not be stored"
+                );
+            }
+        }
     }
 }
