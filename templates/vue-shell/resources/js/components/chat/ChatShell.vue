@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue';
-import { LifeBuoy, PanelLeft, Plus, Sparkles, X } from 'lucide-vue-next';
+import { computed, ref, watch } from 'vue';
+import { LifeBuoy, PanelRight, Plus, Sparkles, X } from 'lucide-vue-next';
 import {
   DialogClose,
   DialogContent,
@@ -71,8 +71,49 @@ const chat = useChat(chatOptions);
 
 const draft = ref('');
 const drawerOpen = ref(false);
+const desktopRailOpen = ref(true);
 const drawerTrigger = ref<HTMLButtonElement | null>(null);
 const composerRef = ref<InstanceType<typeof ChatComposer> | null>(null);
+
+watch(
+  [() => props.defaultMode, () => props.initialActiveConversation],
+  ([nextMode, nextActive], [prevMode, prevActive]) => {
+    const modeChanged = nextMode !== prevMode;
+    const activeIdChanged = (nextActive?.id ?? null) !== (prevActive?.id ?? null);
+    const resolvedMode: ChatMode = nextActive?.mode ?? nextMode ?? 'assistant';
+    const localDiffersFromIncoming =
+      nextActive !== prevActive &&
+      ((chat.activeConversation.value?.id ?? null) !== (nextActive?.id ?? null) ||
+        chat.activeMode.value !== resolvedMode);
+
+    if (!modeChanged && !activeIdChanged && !localDiffersFromIncoming) {
+      return;
+    }
+
+    drawerOpen.value = false;
+    draft.value = '';
+
+    if (props.initialConversations !== undefined) {
+      chat.conversations.value = [...props.initialConversations];
+    }
+    if (props.initialSuggestions !== undefined) {
+      chat.suggestions.value = [...props.initialSuggestions];
+    }
+
+    // Synchronously aborts any in-flight stream/selection/creation and resets errors & mode
+    // (do NOT call chat.setMode, which would PATCH the old conversation's mode on the server!)
+    chat.startNewConversation(resolvedMode);
+
+    if (nextActive) {
+      chat.activeConversation.value = nextActive;
+      if (props.initialMessages !== undefined) {
+        chat.messages.value = [...props.initialMessages];
+      } else {
+        void chat.selectConversation(nextActive.id);
+      }
+    }
+  },
+);
 
 const activeTitle = computed(() => {
   const current = chat.activeConversation.value;
@@ -151,80 +192,11 @@ function modeButtonClass(active: boolean): string {
     "
     :aria-label="t('chat.pageTitle')"
   >
-    <div
-      class="hidden lg:flex lg:w-72 lg:shrink-0 lg:flex-col lg:border-e lg:border-border lg:bg-surface-subtle/50"
-    >
-      <ChatConversationList
-        :conversations="chat.sortedConversations.value"
-        :active-conversation-id="chat.activeConversation.value?.id ?? null"
-        :loading="chat.isLoadingConversations.value"
-        :busy-conversation-id="chat.busyConversationId.value"
-        @select="handleSelectConversation"
-        @create="handleNewConversation"
-        @rename="handleRename"
-        @toggle-pin="handleTogglePin"
-        @delete="handleDelete"
-      />
-    </div>
-
-    <DialogRoot v-model:open="drawerOpen">
-      <DialogPortal>
-        <DialogOverlay class="fixed inset-0 z-50 bg-overlay lg:hidden" />
-        <DialogContent
-          id="chat-conversations-drawer"
-          class="fixed inset-y-0 start-0 z-50 flex w-[min(20rem,88vw)] flex-col border-e border-border bg-card text-card-foreground shadow-lg focus:outline-none lg:hidden"
-          @close-auto-focus="handleDrawerCloseAutoFocus"
-        >
-          <div class="flex min-h-14 items-center justify-between gap-2 border-b border-border px-3 py-2">
-            <DialogTitle class="truncate text-sm font-semibold text-foreground">
-              {{ t('chat.sidebar.title') }}
-            </DialogTitle>
-            <DialogDescription class="sr-only">
-              {{ t('chat.pageDescription') }}
-            </DialogDescription>
-            <DialogClose
-              class="inline-flex size-10 min-h-10 min-w-10 shrink-0 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-              :aria-label="t('chat.sidebar.close')"
-            >
-              <X class="size-4" aria-hidden="true" />
-            </DialogClose>
-          </div>
-
-          <div class="flex min-h-0 flex-1 flex-col overflow-hidden">
-            <ChatConversationList
-              :conversations="chat.sortedConversations.value"
-              :active-conversation-id="chat.activeConversation.value?.id ?? null"
-              :loading="chat.isLoadingConversations.value"
-              :busy-conversation-id="chat.busyConversationId.value"
-              @select="handleSelectConversation"
-              @create="handleNewConversation"
-              @rename="handleRename"
-              @toggle-pin="handleTogglePin"
-              @delete="handleDelete"
-            />
-          </div>
-        </DialogContent>
-      </DialogPortal>
-    </DialogRoot>
-
     <div class="flex min-h-0 min-w-0 flex-1 flex-col bg-background">
       <header
         class="flex min-w-0 flex-wrap items-center justify-between gap-2 border-b border-border bg-card px-3 py-2.5 sm:px-4"
       >
         <div class="flex min-w-0 flex-1 items-center gap-2 sm:gap-3">
-          <button
-            ref="drawerTrigger"
-            type="button"
-            class="inline-flex min-h-10 min-w-10 shrink-0 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring lg:hidden"
-            :aria-label="t('chat.sidebar.open')"
-            aria-haspopup="dialog"
-            aria-controls="chat-conversations-drawer"
-            :aria-expanded="drawerOpen"
-            @click="drawerOpen = true"
-          >
-            <PanelLeft class="size-5" aria-hidden="true" />
-          </button>
-
           <div
             role="group"
             :aria-label="t('chat.modes.label')"
@@ -263,15 +235,55 @@ function modeButtonClass(active: boolean): string {
           </p>
         </div>
 
-        <button
-          type="button"
-          class="inline-flex min-h-10 min-w-10 shrink-0 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring lg:hidden"
-          :aria-label="t('chat.sidebar.newConversation')"
-          :title="t('chat.sidebar.newConversation')"
-          @click="handleNewConversation"
-        >
-          <Plus class="size-5" aria-hidden="true" />
-        </button>
+        <div class="flex shrink-0 items-center gap-1">
+          <button
+            type="button"
+            :class="
+              cn(
+                'inline-flex min-h-10 min-w-10 shrink-0 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+                desktopRailOpen ? 'lg:hidden' : '',
+              )
+            "
+            :aria-label="t('chat.sidebar.newConversation')"
+            :title="t('chat.sidebar.newConversation')"
+            @click="handleNewConversation"
+          >
+            <Plus class="size-5" aria-hidden="true" />
+          </button>
+
+          <button
+            ref="drawerTrigger"
+            type="button"
+            class="inline-flex min-h-10 min-w-10 shrink-0 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring lg:hidden"
+            :aria-label="drawerOpen ? t('chat.sidebar.close') : t('chat.sidebar.open')"
+            :title="drawerOpen ? t('chat.sidebar.close') : t('chat.sidebar.open')"
+            aria-haspopup="dialog"
+            aria-controls="chat-conversations-drawer"
+            :aria-expanded="drawerOpen"
+            @click="drawerOpen = true"
+          >
+            <PanelRight class="size-5" aria-hidden="true" />
+          </button>
+
+          <button
+            type="button"
+            :aria-label="desktopRailOpen ? t('chat.sidebar.close') : t('chat.sidebar.open')"
+            :title="desktopRailOpen ? t('chat.sidebar.close') : t('chat.sidebar.open')"
+            aria-controls="chat-conversations-rail"
+            :aria-expanded="desktopRailOpen"
+            :class="
+              cn(
+                'hidden min-h-10 min-w-10 shrink-0 items-center justify-center rounded-lg transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring lg:inline-flex',
+                desktopRailOpen
+                  ? 'bg-accent/60 text-accent-foreground hover:bg-accent'
+                  : 'text-muted-foreground hover:bg-accent hover:text-accent-foreground',
+              )
+            "
+            @click="desktopRailOpen = !desktopRailOpen"
+          >
+            <PanelRight class="size-5" aria-hidden="true" />
+          </button>
+        </div>
       </header>
 
       <div class="flex min-h-0 min-w-0 flex-1 flex-col">
@@ -303,5 +315,63 @@ function modeButtonClass(active: boolean): string {
         @stop="chat.stopStreaming"
       />
     </div>
+
+    <div
+      v-if="desktopRailOpen"
+      id="chat-conversations-rail"
+      class="hidden lg:flex lg:w-72 lg:shrink-0 lg:flex-col lg:border-s lg:border-border lg:bg-surface-subtle/50"
+    >
+      <ChatConversationList
+        :conversations="chat.sortedConversations.value"
+        :active-conversation-id="chat.activeConversation.value?.id ?? null"
+        :loading="chat.isLoadingConversations.value"
+        :busy-conversation-id="chat.busyConversationId.value"
+        @select="handleSelectConversation"
+        @create="handleNewConversation"
+        @rename="handleRename"
+        @toggle-pin="handleTogglePin"
+        @delete="handleDelete"
+      />
+    </div>
+
+    <DialogRoot v-model:open="drawerOpen">
+      <DialogPortal>
+        <DialogOverlay class="fixed inset-0 z-50 bg-overlay lg:hidden" />
+        <DialogContent
+          id="chat-conversations-drawer"
+          class="fixed inset-y-0 end-0 z-50 flex w-[min(20rem,88vw)] flex-col border-s border-border bg-card text-card-foreground shadow-lg focus:outline-none lg:hidden"
+          @close-auto-focus="handleDrawerCloseAutoFocus"
+        >
+          <div class="flex min-h-14 items-center justify-between gap-2 border-b border-border px-3 py-2">
+            <DialogTitle class="truncate text-sm font-semibold text-foreground">
+              {{ t('chat.sidebar.title') }}
+            </DialogTitle>
+            <DialogDescription class="sr-only">
+              {{ t('chat.pageDescription') }}
+            </DialogDescription>
+            <DialogClose
+              class="inline-flex size-10 min-h-10 min-w-10 shrink-0 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              :aria-label="t('chat.sidebar.close')"
+            >
+              <X class="size-4" aria-hidden="true" />
+            </DialogClose>
+          </div>
+
+          <div class="flex min-h-0 flex-1 flex-col overflow-hidden">
+            <ChatConversationList
+              :conversations="chat.sortedConversations.value"
+              :active-conversation-id="chat.activeConversation.value?.id ?? null"
+              :loading="chat.isLoadingConversations.value"
+              :busy-conversation-id="chat.busyConversationId.value"
+              @select="handleSelectConversation"
+              @create="handleNewConversation"
+              @rename="handleRename"
+              @toggle-pin="handleTogglePin"
+              @delete="handleDelete"
+            />
+          </div>
+        </DialogContent>
+      </DialogPortal>
+    </DialogRoot>
   </section>
 </template>

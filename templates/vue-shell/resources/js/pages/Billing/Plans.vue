@@ -1240,7 +1240,7 @@ async function submitCheckout(): Promise<void> {
           </div>
 
           <div class="grid gap-2">
-            <Label for="checkout-name">{{ t('billing.plans.nameOptional') }}</Label>
+            <Label for="checkout-name">{{ isZeroPwywSelected ? tPwyw('billing.pwyw.nameOptional') : t('billing.plans.nameOptional') }}</Label>
             <Input
               id="checkout-name"
               :model-value="checkoutForm.payer.name ?? ''"
