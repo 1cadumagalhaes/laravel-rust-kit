@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 40" width="64" height="40" fill="none" role="img" aria-label="Marca Farol">
+  <!-- Feixe de luz gravado à esquerda e à direita -->
+  <g stroke="#FFB74B" stroke-linecap="round">
+    <path d="M27 11.5 L6 4.5" stroke-width="1.15" opacity="0.88"/>
+    <path d="M26.5 13 L3 10.8" stroke-width="0.85" opacity="0.58"/>
+    <path d="M26.5 14.5 L8 17.5" stroke-width="0.7" opacity="0.38"/>
+    <path d="M37 11.5 L58 4.5" stroke-width="1.15" opacity="0.88"/>
+    <path d="M37.5 13 L61 10.8" stroke-width="0.85" opacity="0.58"/>
+    <path d="M37.5 14.5 L56 17.5" stroke-width="0.7" opacity="0.38"/>
+  </g>
+  <!-- Sutil halo da lanterna -->
+  <circle cx="32" cy="12.5" r="7.5" fill="#FFB74B" opacity="0.16"/>
+  <!-- Cúpula e lanterna -->
+  <path d="M27.5 9.5 L32 4.5 L36.5 9.5 Z" stroke="#B9EAF5" stroke-width="1.35" stroke-linejoin="round" fill="#0A2136"/>
+  <rect x="28.2" y="9.5" width="7.6" height="5.5" rx="0.8" fill="#FFB74B" stroke="#FFD28A" stroke-width="0.8"/>
+  <!-- Galeria -->
+  <line x1="25.5" y1="15.4" x2="38.5" y2="15.4" stroke="#B9EAF5" stroke-width="1.4" stroke-linecap="round"/>
+  <!-- Torre hachurada -->
+  <path d="M27.8 15.8 L24.8 33.5 H39.2 L36.2 15.8 Z" fill="#0A2136" stroke="#B9EAF5" stroke-width="1.35" stroke-linejoin="round"/>
+  <line x1="26.7" y1="21.5" x2="37.3" y2="21.5" stroke="#8BD4E6" stroke-width="0.9" opacity="0.65"/>
+  <line x1="25.7" y1="27.2" x2="38.3" y2="27.2" stroke="#8BD4E6" stroke-width="0.9" opacity="0.65"/>
+  <path d="M30.5 33.5 V29.5 C30.5 28.6 31.1 28 32 28 C32.9 28 33.5 28.6 33.5 29.5 V33.5" stroke="#FFB74B" stroke-width="1.0" opacity="0.8"/>
+  <!-- Linha d'água / rochedo base -->
+  <path d="M18 35.5 C23 33.2 27 33.5 32 33.5 C37 33.5 41 33.2 46 35.5" stroke="#8BD4E6" stroke-width="1.15" stroke-linecap="round" opacity="0.72"/>
+  <path d="M13 38 C20 37.1 44 37.1 51 38" stroke="#8BD4E6" stroke-width="0.75" stroke-linecap="round" opacity="0.34"/>
+</svg>

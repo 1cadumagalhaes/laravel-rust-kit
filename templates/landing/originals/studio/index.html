@@ -1,0 +1,536 @@
+<!doctype html>
+<html lang="pt-BR" data-light="day">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>VÃO — Luminária Duna | Estúdio de impressão 3D</title>
+  <meta name="description" content="VÃO é um estúdio brasileiro de impressão 3D que desenha e vende objetos para casa. Luminária Duna em PLA translúcido helicoidal (R$ 249), Vaso Sopro e Bandeja Maré.">
+  <meta name="theme-color" content="#153e8e">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'none'; form-action 'none'; base-uri 'self'; object-src 'none';">
+  <link rel="icon" type="image/svg+xml" href="./favicon.svg">
+  <link rel="preload" href="./fonts/adwaita-sans-vf.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="./assets/hero-marfim-day.webp" as="image" media="(min-width: 761px)">
+  <link rel="preload" href="./assets/hero-marfim-day-m.webp" as="image" media="(max-width: 760px)">
+  <link rel="stylesheet" href="./styles.css">
+
+  <meta property="og:title" content="VÃO — Luminária Duna | Estúdio de impressão 3D">
+  <meta property="og:description" content="Luminária escultórica de mesa impressa em 3D em marfim translúcido, fio têxtil laranja e interruptor físico. R$ 249. Vitrine de demonstração.">
+  <meta property="og:type" content="product">
+  <meta property="og:locale" content="pt_BR">
+  <meta property="og:image" content="./assets/hero-marfim-day.webp">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="VÃO — Luminária Duna">
+  <meta name="twitter:description" content="Estúdio de impressão 3D para casa. Luminária Duna, Vaso Sopro e Bandeja Maré. Vitrine de demonstração.">
+
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "Product",
+    "name": "Luminária Duna",
+    "brand": { "@type": "Brand", "name": "VÃO" },
+    "description": "Luminária de mesa escultórica impressa em 3D com aletas helicoidais, fio têxtil laranja e interruptor físico. Vitrine de demonstração.",
+    "image": "./assets/hero-marfim-day.webp",
+    "sku": "VAO-DUN-MAR",
+    "material": "PLA translúcido de base vegetal",
+    "offers": {
+      "@type": "Offer",
+      "price": "249.00",
+      "priceCurrency": "BRL",
+      "availability": "https://schema.org/MadeToOrder"
+    }
+  }
+  </script>
+  <script src="./app.js" defer></script>
+</head>
+<body>
+  <a class="skip-link" href="#conteudo">Pular para o conteúdo principal</a>
+
+  <header class="stage-header">
+    <div class="stage-header-inner">
+      <a class="wordmark-link" href="#topo" aria-label="VÃO — voltar ao início">
+        <svg id="hero-wordmark" class="wordmark-svg" viewBox="0 0 184 56" width="96" height="29" fill="none" role="img" aria-label="VÃO">
+          <!-- Marca geométrica vazada VÃO -->
+          <path d="M8 12L30 50L52 12H40.5L30 31.5L19.5 12H8Z" stroke="currentColor" stroke-width="2.6" stroke-linejoin="miter"/>
+          <path d="M62 50L84 12H96L118 50H106.5L101.6 41H78.4L73.5 50H62ZM83.1 32.5H96.9L90 19.8L83.1 32.5Z" stroke="currentColor" stroke-width="2.6" stroke-linejoin="miter"/>
+          <path d="M80 7C83.5 3 86.5 3 90 6.5C93.5 10 96.5 10 100 6" stroke="currentColor" stroke-width="2.6" stroke-linecap="butt"/>
+          <path d="M150 11C164.5 11 174 19.5 174 31C174 42.5 164.5 51 150 51C135.5 51 126 42.5 126 31C126 19.5 135.5 11 150 11ZM150 20.5C141.5 20.5 136.5 24.8 136.5 31C136.5 37.2 141.5 41.5 150 41.5C158.5 41.5 163.5 37.2 163.5 31C163.5 24.8 158.5 20.5 150 20.5Z" stroke="currentColor" stroke-width="2.6"/>
+        </svg>
+      </a>
+
+      <nav class="stage-nav" aria-label="Navegação principal">
+        <a class="nav-link" href="#construcao">Construção</a>
+        <a class="nav-link" href="#familia">Família</a>
+        <a class="nav-link" href="#encomendas">Encomendas</a>
+        <button id="bag-trigger" class="bag-trigger" type="button" aria-label="Abrir sacola, 0 peças">
+          <span>Sacola</span>
+          <span id="bag-count" class="bag-count numeric">0</span>
+        </button>
+      </nav>
+    </div>
+  </header>
+
+  <main id="conteudo">
+    <!-- ================================================================
+         1. HERO ASSIMÉTRICO — Cena cobalto + concreto + Luminária Duna
+         ================================================================ -->
+    <section id="topo" class="hero-stage" aria-labelledby="hero-title">
+      <div class="hero-media-frame">
+        <picture class="hero-picture hero-picture-day">
+          <source id="hero-src-day-m" media="(max-width: 760px)" srcset="./assets/hero-marfim-day-m.webp">
+          <img id="hero-img-desktop" class="hero-photo" src="./assets/hero-marfim-day.webp" width="1600" height="1000" fetchpriority="high" decoding="async" alt="Luminária Duna impressa em 3D em acabamento Marfim translúcido, apoiada sobre base de concreto diante de parede azul cobalto à luz do dia, com fio têxtil laranja e interruptor físico desligado">
+        </picture>
+
+        <picture class="hero-picture hero-picture-dusk" aria-hidden="true">
+          <source id="hero-src-dusk-m" media="(max-width: 760px)" srcset="./assets/hero-marfim-dusk-m.webp">
+          <img id="hero-img-dusk" class="hero-photo" src="./assets/hero-marfim-dusk.webp" width="1600" height="1000" decoding="async" alt="">
+        </picture>
+
+        <div class="hero-scrim" aria-hidden="true"></div>
+
+        <button id="light-toggle" class="light-toggle" type="button" aria-pressed="false">
+          <span class="light-indicator" aria-hidden="true"></span>
+          <span id="light-toggle-text">Acender luminária</span>
+        </button>
+      </div>
+
+      <div class="hero-offer">
+        <p id="hero-descriptor" class="hero-descriptor">Estúdio de impressão 3D</p>
+
+        <div class="hero-title-row">
+          <h1 id="hero-title" class="hero-title">Luminária Duna</h1>
+          <p id="hero-price" class="hero-price numeric">R$ 249</p>
+        </div>
+
+        <p class="hero-subline">
+          <span id="hero-material-note">PLA natural translúcido de base vegetal</span> · 7 dias úteis sob demanda
+        </p>
+
+        <fieldset id="hero-finishes" class="finish-group">
+          <legend class="finish-legend">
+            Acabamento: <strong id="hero-finish-label">Marfim translúcido</strong>
+          </legend>
+          <div class="finish-options">
+            <div>
+              <input class="sr-only finish-radio" type="radio" id="hero-finish-marfim" name="hero-finish" value="marfim" checked>
+              <label class="finish-option" for="hero-finish-marfim">
+                <span class="swatch swatch-marfim" aria-hidden="true"></span>
+                <span>Marfim</span>
+                <span class="finish-check" aria-hidden="true">✓</span>
+              </label>
+            </div>
+            <div>
+              <input class="sr-only finish-radio" type="radio" id="hero-finish-ambar" name="hero-finish" value="ambar">
+              <label class="finish-option" for="hero-finish-ambar">
+                <span class="swatch swatch-ambar" aria-hidden="true"></span>
+                <span>Âmbar</span>
+                <span class="finish-check" aria-hidden="true">✓</span>
+              </label>
+            </div>
+            <div>
+              <input class="sr-only finish-radio" type="radio" id="hero-finish-grafite" name="hero-finish" value="grafite">
+              <label class="finish-option" for="hero-finish-grafite">
+                <span class="swatch swatch-grafite" aria-hidden="true"></span>
+                <span>Grafite</span>
+                <span class="finish-check" aria-hidden="true">✓</span>
+              </label>
+            </div>
+          </div>
+        </fieldset>
+
+        <div class="hero-actions">
+          <button id="hero-buy" class="btn-primary" type="button">Comprar</button>
+          <span id="hero-sku" class="demo-note numeric">Ref. VAO-DUN-MAR</span>
+        </div>
+
+        <p class="hero-state-row" id="light-state-hint">Luz natural do dia</p>
+        <p class="demo-note">Oferta de demonstração — sem pagamento ou envio real.</p>
+      </div>
+    </section>
+
+    <!-- ================================================================
+         2. CORTE EXPLODIDO, DIMENSÕES E DETALHE MACRO FDM
+         ================================================================ -->
+    <section id="construcao" class="section-construcao" aria-labelledby="construcao-title">
+      <div class="shell">
+        <h2 id="construcao-title" class="section-heading">Por dentro da Duna</h2>
+        <p class="section-lead">
+          Desenhada para ser desmontada, trocada e reparada. Cada camada é impressa no estúdio com parede de 1,6 mm e 28 aletas helicoidais que suavizam o facho de luz e projetam relevo na parede.
+        </p>
+
+        <div class="exploded-layout">
+          <figure class="media-figure">
+            <img src="./assets/exploded-duna.webp" width="1200" height="1200" decoding="async" alt="Corte explodido em 3D da Luminária Duna mostrando cúpula helicoidal seccionada com parede vazada, anel difusor superior, lâmpada LED E27, soquete, lastro de aço e base impressa com canaleta para o fio têxtil laranja e interruptor físico">
+          </figure>
+
+          <div class="spec-column">
+            <ul class="part-list">
+              <li>
+                <span class="part-name">Cúpula helicoidal vazada</span>
+                <span class="part-desc">Corpo contínuo em PLA ou PETG. No corte, a parede interna fina aparece destacada em laranja.</span>
+              </li>
+              <li>
+                <span class="part-name">Anel difusor superior</span>
+                <span class="part-desc">Reduz ofuscamento quando vista de cima e estabiliza a boca da cúpula.</span>
+              </li>
+              <li>
+                <span class="part-name">Lâmpada LED E27 2700 K e soquete</span>
+                <span class="part-desc">Substituível em qualquer loja elétrica. Acompanha LED bivolt de luz quente de baixa emissão térmica.</span>
+              </li>
+              <li>
+                <span class="part-name">Lastro de aço e base com canaleta</span>
+                <span class="part-desc">Peso interno que ancora a peça na mesa e acomoda o cabo têxtil laranja de 1,8 m com interruptor físico.</span>
+              </li>
+            </ul>
+
+            <div>
+              <h3 class="spec-block-title">Dimensões e ficha</h3>
+              <table class="spec-table">
+                <tbody>
+                  <tr><th scope="row">Altura total</th><td class="numeric">268 mm</td></tr>
+                  <tr><th scope="row">Diâmetro máximo</th><td class="numeric">166 mm</td></tr>
+                  <tr><th scope="row">Diâmetro da base</th><td class="numeric">121 mm</td></tr>
+                  <tr><th scope="row">Altura de camada FDM</th><td class="numeric">0,20 mm</td></tr>
+                  <tr><th scope="row">Parede da cúpula</th><td class="numeric">1,6 mm</td></tr>
+                  <tr><th scope="row">Peso aproximado</th><td class="numeric">620 g</td></tr>
+                  <tr><th scope="row">Elétrica</th><td>E27 bivolt · 1,8 m</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+
+        <div id="macro-bloco" class="macro-spread">
+          <figure class="media-figure">
+            <img src="./assets/macro-duna.webp" width="1200" height="920" decoding="async" alt="Fotografia macro das aletas helicoidais da Luminária Duna mostrando microestrias horizontais reais da impressão 3D FDM sob luz rasante quente e translucidez âmbar no interior dos sulcos">
+          </figure>
+
+          <div class="macro-copy">
+            <h3 class="macro-title">Sem molde de injeção nem acabamento plastificado</h3>
+            <p>
+              As microestrias horizontais da impressão FDM ficam expostas de propósito. Quando a luz rasante cruza as aletas helicoidais, cada cordão de 0,20 mm dá textura de papel plissado ao polímero.
+            </p>
+            <p>
+              <span class="material-note-strong">Cuidado e uso:</span> utilize apenas lâmpada LED (inclusa na compra real), limpe com pano seco e evite exposição direta ao sol forte acima de 50 °C no acabamento PLA.
+            </p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ================================================================
+         3. PRATELEIRA CONTÍNUA DA FAMÍLIA (Duna, Vaso Sopro, Bandeja Maré)
+         ================================================================ -->
+    <section id="familia" class="section-familia" aria-labelledby="familia-title">
+      <div class="shell shelf-header">
+        <h2 id="familia-title" class="section-heading">A mesma família na prateleira</h2>
+        <p class="section-lead">
+          Três peças desenhadas sobre a mesma cadência helicoidal e os mesmos três filamentos. Combine na sala, no quarto ou na mesa de trabalho.
+        </p>
+      </div>
+
+      <div class="shelf-banner-wrap">
+        <img class="shelf-banner" src="./assets/shelf-familia.webp" width="1600" height="760" decoding="async" alt="Prateleira contínua de concreto diante da parede azul cobalto reunindo, em escala real, a Luminária Duna à esquerda com fio laranja e interruptor, o Vaso Sopro ao centro e a Bandeja Maré à direita">
+      </div>
+
+      <div class="shell">
+        <div class="family-grid">
+          <!-- Peça 1: Luminária Duna -->
+          <article class="family-piece" aria-labelledby="card-duna-title">
+            <div class="family-piece-media">
+              <img id="duna-shelf-img" src="./assets/hero-marfim-day-m.webp" width="960" height="760" decoding="async" alt="Luminária Duna em acabamento Marfim translúcido sobre concreto">
+            </div>
+            <div class="family-piece-body">
+              <div class="family-title-row">
+                <h3 id="card-duna-title" class="family-title">Luminária Duna</h3>
+                <p class="family-price numeric">R$ 249</p>
+              </div>
+              <p class="family-meta">268 × 166 mm · LED E27 incluso · 7 dias úteis sob demanda</p>
+
+              <fieldset class="finish-group finish-group-light">
+                <legend class="finish-legend">Acabamento: <strong id="duna-finish-label">Marfim translúcido</strong></legend>
+                <div class="finish-options">
+                  <div>
+                    <input class="sr-only finish-radio" type="radio" id="duna-finish-marfim" name="duna-finish" value="marfim" checked>
+                    <label class="finish-option" for="duna-finish-marfim">
+                      <span class="swatch swatch-marfim" aria-hidden="true"></span><span>Marfim</span><span class="finish-check" aria-hidden="true">✓</span>
+                    </label>
+                  </div>
+                  <div>
+                    <input class="sr-only finish-radio" type="radio" id="duna-finish-ambar" name="duna-finish" value="ambar">
+                    <label class="finish-option" for="duna-finish-ambar">
+                      <span class="swatch swatch-ambar" aria-hidden="true"></span><span>Âmbar</span><span class="finish-check" aria-hidden="true">✓</span>
+                    </label>
+                  </div>
+                  <div>
+                    <input class="sr-only finish-radio" type="radio" id="duna-finish-grafite" name="duna-finish" value="grafite">
+                    <label class="finish-option" for="duna-finish-grafite">
+                      <span class="swatch swatch-grafite" aria-hidden="true"></span><span>Grafite</span><span class="finish-check" aria-hidden="true">✓</span>
+                    </label>
+                  </div>
+                </div>
+              </fieldset>
+
+              <div class="family-actions">
+                <button class="btn-dark" type="button" data-add-product="duna">Adicionar à sacola</button>
+                <button id="preview-duna-stage" class="btn-link" type="button">Ver acesa no palco principal</button>
+              </div>
+            </div>
+          </article>
+
+          <!-- Peça 2: Vaso Sopro -->
+          <article class="family-piece" aria-labelledby="card-vaso-title">
+            <div class="family-piece-media">
+              <img id="vaso-img" src="./assets/vaso-marfim.webp" width="960" height="1040" decoding="async" alt="Vaso Sopro impresso em 3D em acabamento Marfim translúcido, apoiado sobre base de concreto diante de parede azul cobalto">
+            </div>
+            <div class="family-piece-body">
+              <div class="family-title-row">
+                <h3 id="card-vaso-title" class="family-title">Vaso Sopro</h3>
+                <p class="family-price numeric">R$ 159</p>
+              </div>
+              <p class="family-meta">220 × 124 mm · Forro interno estanque · 5 dias úteis sob demanda</p>
+
+              <fieldset class="finish-group finish-group-light">
+                <legend class="finish-legend">Acabamento: <strong id="vaso-finish-label">Marfim translúcido</strong></legend>
+                <div class="finish-options">
+                  <div>
+                    <input class="sr-only finish-radio" type="radio" id="vaso-finish-marfim" name="vaso-finish" value="marfim" checked>
+                    <label class="finish-option" for="vaso-finish-marfim">
+                      <span class="swatch swatch-marfim" aria-hidden="true"></span><span>Marfim</span><span class="finish-check" aria-hidden="true">✓</span>
+                    </label>
+                  </div>
+                  <div>
+                    <input class="sr-only finish-radio" type="radio" id="vaso-finish-ambar" name="vaso-finish" value="ambar">
+                    <label class="finish-option" for="vaso-finish-ambar">
+                      <span class="swatch swatch-ambar" aria-hidden="true"></span><span>Âmbar</span><span class="finish-check" aria-hidden="true">✓</span>
+                    </label>
+                  </div>
+                  <div>
+                    <input class="sr-only finish-radio" type="radio" id="vaso-finish-grafite" name="vaso-finish" value="grafite">
+                    <label class="finish-option" for="vaso-finish-grafite">
+                      <span class="swatch swatch-grafite" aria-hidden="true"></span><span>Grafite</span><span class="finish-check" aria-hidden="true">✓</span>
+                    </label>
+                  </div>
+                </div>
+              </fieldset>
+
+              <div class="family-actions">
+                <button class="btn-dark" type="button" data-add-product="vaso">Adicionar à sacola</button>
+              </div>
+            </div>
+          </article>
+
+          <!-- Peça 3: Bandeja Maré -->
+          <article class="family-piece" aria-labelledby="card-bandeja-title">
+            <div class="family-piece-media">
+              <img id="bandeja-img" src="./assets/bandeja-marfim.webp" width="1080" height="780" decoding="async" alt="Bandeja Maré impressa em 3D em acabamento Marfim translúcido, borda estriada sobre base de concreto diante de parede azul cobalto">
+            </div>
+            <div class="family-piece-body">
+              <div class="family-title-row">
+                <h3 id="card-bandeja-title" class="family-title">Bandeja Maré</h3>
+                <p class="family-price numeric">R$ 119</p>
+              </div>
+              <p class="family-meta">280 × 148 × 30 mm · Borda estriada FDM · 5 dias úteis sob demanda</p>
+
+              <fieldset class="finish-group finish-group-light">
+                <legend class="finish-legend">Acabamento: <strong id="bandeja-finish-label">Marfim translúcido</strong></legend>
+                <div class="finish-options">
+                  <div>
+                    <input class="sr-only finish-radio" type="radio" id="bandeja-finish-marfim" name="bandeja-finish" value="marfim" checked>
+                    <label class="finish-option" for="bandeja-finish-marfim">
+                      <span class="swatch swatch-marfim" aria-hidden="true"></span><span>Marfim</span><span class="finish-check" aria-hidden="true">✓</span>
+                    </label>
+                  </div>
+                  <div>
+                    <input class="sr-only finish-radio" type="radio" id="bandeja-finish-ambar" name="bandeja-finish" value="ambar">
+                    <label class="finish-option" for="bandeja-finish-ambar">
+                      <span class="swatch swatch-ambar" aria-hidden="true"></span><span>Âmbar</span><span class="finish-check" aria-hidden="true">✓</span>
+                    </label>
+                  </div>
+                  <div>
+                    <input class="sr-only finish-radio" type="radio" id="bandeja-finish-grafite" name="bandeja-finish" value="grafite">
+                    <label class="finish-option" for="bandeja-finish-grafite">
+                      <span class="swatch swatch-grafite" aria-hidden="true"></span><span>Grafite</span><span class="finish-check" aria-hidden="true">✓</span>
+                    </label>
+                  </div>
+                </div>
+              </fieldset>
+
+              <div class="family-actions">
+                <button class="btn-dark" type="button" data-add-product="bandeja">Adicionar à sacola</button>
+              </div>
+            </div>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- ================================================================
+         4. PRODUÇÃO SOB DEMANDA, ENCOMENDA PERSONALIZADA & RODAPÉ VÃO
+         ================================================================ -->
+    <footer id="encomendas" class="studio-close">
+      <div class="shell">
+        <div class="close-grid">
+          <div>
+            <h2 class="close-heading">Produzido sob demanda, uma peça de cada vez</h2>
+            <p class="close-lead">
+              Não operamos como gráfica de arquivos enviados. Desenhamos nossa própria linha de objetos domésticos e aceitamos variações de escala, cor de filamento e comprimento de cabo para projetos residenciais ou pequenos lotes.
+            </p>
+            <button id="open-custom" class="btn-secondary-light" type="button">Pedir encomenda personalizada</button>
+          </div>
+
+          <dl class="production-facts">
+            <div>
+              <dt>Prazo de fabricação</dt>
+              <dd>5 dias úteis para Vaso Sopro e Bandeja Maré; 7 dias úteis para Luminária Duna, contados a partir da confirmação.</dd>
+            </div>
+            <div>
+              <dt>Materiais</dt>
+              <dd>PLA natural translúcido (base vegetal), PETG âmbar translúcido e PLA mineral fosco — sem pintura spray.</dd>
+            </div>
+            <div>
+              <dt>Elétrica e reparo</dt>
+              <dd>Soquete E27 bivolt com lâmpada LED quente substituível e cabo têxtil laranja de 1,8 m com interruptor físico.</dd>
+            </div>
+            <div>
+              <dt>Pequenas séries</dt>
+              <dd>Encomendas sob medida para arquitetos e lojas independentes sob consulta de prazo e cor de lote.</dd>
+            </div>
+          </dl>
+        </div>
+
+        <p class="demo-disclosure">
+          <strong>Vitrine de demonstração:</strong> esta página apresenta um catálogo conceitual do estúdio VÃO. Preços, prazos, sacola local e formulário de encomenda funcionam apenas no navegador, sem coleta de dados, sem servidor externo e sem cobrança real.
+        </p>
+
+        <div class="footer-wordmark-wrap" aria-hidden="true">
+          <svg class="footer-wordmark-svg" viewBox="0 0 184 56" width="704" height="214" fill="none">
+            <path d="M8 12L30 50L52 12H40.5L30 31.5L19.5 12H8Z" stroke="currentColor" stroke-width="1.6" stroke-linejoin="miter"/>
+            <path d="M62 50L84 12H96L118 50H106.5L101.6 41H78.4L73.5 50H62ZM83.1 32.5H96.9L90 19.8L83.1 32.5Z" stroke="currentColor" stroke-width="1.6" stroke-linejoin="miter"/>
+            <path d="M80 7C83.5 3 86.5 3 90 6.5C93.5 10 96.5 10 100 6" stroke="currentColor" stroke-width="1.6" stroke-linecap="butt"/>
+            <path d="M150 11C164.5 11 174 19.5 174 31C174 42.5 164.5 51 150 51C135.5 51 126 42.5 126 31C126 19.5 135.5 11 150 11ZM150 20.5C141.5 20.5 136.5 24.8 136.5 31C136.5 37.2 141.5 41.5 150 41.5C158.5 41.5 163.5 37.2 163.5 31C163.5 24.8 158.5 20.5 150 20.5Z" stroke="currentColor" stroke-width="1.6"/>
+          </svg>
+        </div>
+
+        <div class="footer-bottom">
+          <span>© 2026 VÃO — Estúdio de impressão 3D (demonstração)</span>
+          <div class="footer-links">
+            <a href="#topo">Início</a>
+            <a href="#construcao">Construção</a>
+            <a href="#familia">Família</a>
+            <a href="./LICENSES.md">Licenças locais</a>
+          </div>
+        </div>
+      </div>
+    </footer>
+  </main>
+
+  <!-- Live region for screen readers + visual toast -->
+  <div id="live-status" class="sr-only" role="status" aria-live="polite"></div>
+  <div id="toast-bar" class="toast-bar" hidden>
+    <p id="toast-text" class="toast-text"></p>
+    <button id="toast-open-bag" class="toast-action" type="button">Ver sacola</button>
+  </div>
+
+  <!-- Sacola local (slide-over dialog) -->
+  <dialog id="bag-dialog" class="studio-dialog" aria-labelledby="bag-dialog-title">
+    <div class="dialog-inner">
+      <div class="dialog-header">
+        <h2 id="bag-dialog-title" class="dialog-title">Sacola</h2>
+        <button id="bag-close" class="dialog-close" type="button" aria-label="Fechar sacola">Fechar</button>
+      </div>
+
+      <div id="bag-empty" class="bag-empty">
+        <p>Sua sacola está vazia. Escolha um acabamento da Luminária Duna ou de uma peça da família.</p>
+        <a id="bag-empty-cta" class="btn-dark" href="#familia">Ver peças da família</a>
+      </div>
+
+      <ul id="bag-items" class="bag-items"></ul>
+
+      <div id="bag-summary" class="bag-summary" hidden>
+        <div class="bag-subtotal-row">
+          <span>Subtotal</span>
+          <span id="bag-subtotal" class="numeric">R$ 0</span>
+        </div>
+        <p id="bag-lead" class="bag-lead">Prazo estimado: 7 dias úteis sob demanda</p>
+        <button id="bag-demo-checkout" class="btn-dark" type="button">Simular pedido de demonstração</button>
+        <p class="bag-disclaimer">
+          Armazenamento apenas local no navegador. Nenhum dado é enviado e nenhuma cobrança é realizada.
+        </p>
+      </div>
+
+      <div id="bag-receipt" class="bag-receipt" tabindex="-1" hidden>
+        <p><strong>Resumo de demonstração registrado localmente</strong></p>
+        <p>Código ilustrativo: <strong id="bag-receipt-ref" class="numeric">DEMO-0000</strong> · Total: <strong id="bag-receipt-total" class="numeric">R$ 0</strong></p>
+        <p>Este fluxo é apenas uma simulação de interface. Nenhum pagamento foi efetuado.</p>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- Encomenda personalizada (modal dialog) -->
+  <dialog id="custom-dialog" class="studio-dialog studio-dialog-centered" aria-labelledby="custom-dialog-title">
+    <div class="dialog-inner">
+      <div class="dialog-header">
+        <h2 id="custom-dialog-title" class="dialog-title">Encomenda personalizada</h2>
+        <button id="custom-close" class="dialog-close" type="button" aria-label="Fechar formulário de encomenda">Fechar</button>
+      </div>
+
+      <form id="custom-form" class="custom-form" method="dialog" novalidate>
+        <p class="bag-disclaimer">
+          Formulário local de demonstração: valida os campos no navegador e gera um resumo sem enviar informações pela rede.
+        </p>
+
+        <div class="field-row-2">
+          <div class="field">
+            <label for="custom-name">Nome</label>
+            <input id="custom-name" type="text" autocomplete="name" required aria-describedby="custom-name-err">
+            <p id="custom-name-err" class="field-error" hidden></p>
+          </div>
+
+          <div class="field">
+            <label for="custom-email">E-mail</label>
+            <input id="custom-email" type="email" inputmode="email" autocomplete="email" required aria-describedby="custom-email-err">
+            <p id="custom-email-err" class="field-error" hidden></p>
+          </div>
+        </div>
+
+        <div class="field-row-2">
+          <div class="field">
+            <label for="custom-type">Tipo de peça</label>
+            <select id="custom-type">
+              <option>Luminária sob medida</option>
+              <option>Vaso ou cachepô</option>
+              <option>Bandeja ou organizador</option>
+              <option>Pequeno lote para projeto</option>
+            </select>
+          </div>
+
+          <div class="field">
+            <label for="custom-finish">Acabamento</label>
+            <select id="custom-finish">
+              <option>Marfim translúcido</option>
+              <option>Âmbar mel</option>
+              <option>Grafite mineral</option>
+              <option>Cor sob consulta</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="field">
+          <label for="custom-notes">Medidas aproximadas e uso</label>
+          <textarea id="custom-notes" required aria-describedby="custom-notes-err"></textarea>
+          <p id="custom-notes-err" class="field-error" hidden></p>
+        </div>
+
+        <button id="custom-submit" class="btn-dark" type="submit" data-demo-js-submit disabled>Gerar resumo da encomenda</button>
+        <noscript><p class="bag-disclaimer">Ative o JavaScript para gerar o resumo localmente. Nenhum dado é enviado.</p></noscript>
+      </form>
+
+      <div id="custom-confirm" class="custom-confirm" tabindex="-1" hidden>
+        <p><strong>Resumo gerado localmente</strong></p>
+        <p id="custom-confirm-summary"></p>
+        <button id="custom-done-close" class="btn-dark" type="button">Voltar para a vitrine</button>
+      </div>
+    </div>
+  </dialog>
+</body>
+</html>

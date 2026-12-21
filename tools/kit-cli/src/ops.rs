@@ -11,6 +11,7 @@ use sha2::{Digest, Sha256};
 use toml_edit::{DocumentMut, InlineTable, Item, Table, TableLike, Value};
 
 use crate::errors::KitError;
+use crate::landing::stage_landing_integration;
 
 pub use crate::errors::ManagedFileConflict;
 use crate::manifest::{MANIFEST_SCHEMA_VERSION, Manifest, validate_app_slug, validate_relative_path};
@@ -1793,6 +1794,7 @@ pub struct NewOptions {
     pub billing_providers: Vec<String>,
     pub mail_driver: String,
     pub frontend: String,
+    pub landing: bool,
     pub kit_path: Option<PathBuf>,
     pub dry_run: bool,
 }
@@ -1807,6 +1809,7 @@ pub struct NewPlan {
     pub app_name: String,
     pub app_slug: String,
     pub frontend: String,
+    pub landing: bool,
     pub account_mode: String,
     pub mail_driver: String,
     pub billing_providers: Vec<String>,
@@ -2398,6 +2401,10 @@ pub fn new_with_templates(
         }
     }
 
+    if opts.landing {
+        stage_landing_integration(&mut staged)?;
+    }
+
     let manifest = Manifest {
         schema_version: MANIFEST_SCHEMA_VERSION,
         kit_version: KIT_VERSION.to_owned(),
@@ -2408,6 +2415,7 @@ pub fn new_with_templates(
         mail_driver: mail_driver.to_owned(),
         billing_providers: billing_providers.clone(),
         installed_modules: installed_modules.clone(),
+        landing: opts.landing,
         managed_files,
         scaffold_files,
     };
@@ -2485,6 +2493,7 @@ pub fn new_with_templates(
         app_name,
         app_slug,
         frontend: frontend.to_owned(),
+        landing: opts.landing,
         account_mode: account_mode.to_owned(),
         mail_driver: mail_driver.to_owned(),
         billing_providers,

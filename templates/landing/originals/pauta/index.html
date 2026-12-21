@@ -1,0 +1,558 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none';">
+  <title>Pauta · Da primeira venda ao último nome na porta</title>
+  <meta name="description" content="Pauta · gestão de eventos independentes. Bilheteria, lista e check-in com trava contra duplicidade. R$ 0 até 50 convidados, depois R$ 49 por evento. Demonstração interativa local.">
+  <meta name="theme-color" content="#F4E186">
+  <meta property="og:title" content="Pauta · Da primeira venda ao último nome na porta">
+  <meta property="og:description" content="Bilheteria, borderô e portaria com detecção de ingresso duplicado para produtoras independentes. R$ 0 até 50 convidados, depois R$ 49 por evento.">
+  <meta property="og:type" content="website">
+  <meta property="og:locale" content="pt_BR">
+  <meta property="og:image" content="assets/og-pauta.png">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="Pauta · gestão de eventos independentes">
+  <meta name="twitter:description" content="R$ 0 até 50 convidados, depois R$ 49 por evento. Demo local em memória.">
+  <link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
+  <link rel="preload" href="fonts/NotoSans-ExtraCondensedBlack.ttf" as="font" type="font/ttf" crossorigin>
+  <link rel="preload" href="fonts/NotoSans-CondensedBold.ttf" as="font" type="font/ttf" crossorigin>
+  <link rel="preload" href="fonts/NotoSans-Regular.ttf" as="font" type="font/ttf" crossorigin>
+  <link rel="preload" href="assets/sax-engraving.webp" as="image" type="image/webp">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <a class="skip-link" href="#conteudo">Pular para o conteúdo</a>
+
+  <header class="masthead">
+    <div class="masthead__inner">
+      <a class="brand" href="#topo" aria-label="PAUTA · gestão de eventos independentes — início">
+        <span class="brand__mark" aria-hidden="true"></span>
+        <span class="brand__name">PAUTA</span>
+        <span class="brand__sep" aria-hidden="true">·</span>
+        <span class="brand__tag">gestão de eventos independentes</span>
+      </a>
+      <nav class="masthead__nav" aria-label="Navegação principal">
+        <a href="#venda">Venda</a>
+        <a href="#lista">Lista</a>
+        <a href="#entrada">Entrada</a>
+        <a href="#criar">Preço</a>
+      </nav>
+      <a class="masthead__cta" href="#criar">Criar evento grátis</a>
+      <a class="masthead__cta-mobile" href="#entrada">Ver demo</a>
+    </div>
+  </header>
+
+  <main id="conteudo">
+    <section class="hero" id="topo" aria-labelledby="hero-title">
+      <div class="poster-reg poster-reg--tl" aria-hidden="true">+ 01 · SP</div>
+      <div class="poster-reg poster-reg--tr" aria-hidden="true">EDIÇÃO 2026 · JAZZ +</div>
+
+      <div class="hero__stage">
+        <div class="hero__copy">
+          <div class="hero__labels">
+            <p class="hero__kicker">Pauta · gestão de eventos independentes</p>
+            <p class="demo-chip"><span class="demo-chip__dot" aria-hidden="true"></span>Demo local · sem cobrança</p>
+          </div>
+
+          <h1 id="hero-title" class="hero__title">
+            Da primeira venda ao <span class="hero__title-accent">último nome na porta.</span>
+          </h1>
+
+          <p class="hero__price" aria-label="Preço: grátis até 50 convidados, depois 49 reais por evento">
+            <span class="hero__price-big">R$ 0</span>
+            <span class="hero__price-text">até 50 convidados, depois</span>
+            <span class="hero__price-big hero__price-big--blue">R$ 49</span>
+            <span class="hero__price-text">por evento</span>
+          </p>
+
+          <div class="hero__actions">
+            <a class="btn btn--primary" href="#criar">Criar evento grátis</a>
+            <a class="btn btn--secondary" href="#entrada">Ver demo</a>
+          </div>
+        </div>
+
+        <div class="hero__visual">
+          <img class="tape tape--app" src="assets/tape-strip.png" alt="" width="420" height="128" aria-hidden="true">
+
+          <div class="app-window" aria-label="Prévia interativa do aplicativo Pauta para o show Quarteto Mareia">
+            <div class="app-window__chrome">
+              <div class="app-window__dots" aria-hidden="true">
+                <span></span><span></span><span></span>
+              </div>
+              <p class="app-window__url">app.pauta.local · demonstração em memória</p>
+              <span class="app-window__live"><span class="live-dot" aria-hidden="true"></span>Portaria aberta</span>
+            </div>
+
+            <div class="app-window__body">
+              <div class="app-head">
+                <div>
+                  <p class="app-head__eyebrow">Show em cartaz</p>
+                  <p class="app-head__title">Quarteto Mareia · Casa do Largo</p>
+                  <p class="app-head__meta">Sáb · 18 Out · 21h00 · Pinheiros, SP</p>
+                </div>
+                <p class="app-fee-badge" id="hero-fee-badge">R$ 0 · até 50</p>
+              </div>
+
+              <div class="app-metrics" role="group" aria-label="Resumo em tempo real da bilheteria">
+                <div class="metric">
+                  <span class="metric__label">Emitidos</span>
+                  <span class="metric__value"><span id="hero-issued">46</span><span class="metric__sub">/60</span></span>
+                </div>
+                <div class="metric metric--jade">
+                  <span class="metric__label">Na casa</span>
+                  <span class="metric__value" id="hero-entered">22</span>
+                </div>
+                <div class="metric">
+                  <span class="metric__label">Faltam</span>
+                  <span class="metric__value" id="hero-pending">24</span>
+                </div>
+                <div class="metric metric--blue">
+                  <span class="metric__label">Lotação</span>
+                  <span class="metric__value"><span id="hero-occ">37</span>%</span>
+                </div>
+              </div>
+
+              <div class="app-progress">
+                <div class="app-progress__head">
+                  <span>Entrada na porta</span>
+                  <span id="hero-progress-label" class="tnum">22 de 46 emitidos</span>
+                </div>
+                <progress id="hero-progress" class="meter meter--jade" value="22" max="46">48%</progress>
+              </div>
+
+              <div class="app-roster">
+                <div class="app-roster__head">
+                  <span>Fila rápida · portaria</span>
+                  <span id="hero-dup-pill" class="app-dup-pill">0 duplicidades</span>
+                </div>
+                <ul id="hero-quick-list" class="quick-list" aria-label="Convidados em destaque para teste rápido"></ul>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <figure class="hero-ticket" id="hero-ticket">
+            <img class="tape tape--ticket-l" src="assets/tape-strip.png" alt="" width="420" height="128" aria-hidden="true">
+            <img class="tape tape--ticket-r" src="assets/tape-strip.png" alt="" width="420" height="128" aria-hidden="true">
+
+            <div class="ticket-face">
+              <div class="ticket-face__art">
+                <img
+                  class="ticket-face__sax"
+                  src="assets/sax-engraving.webp"
+                  alt="Xilogravura bicolor de saxofonista tocando sob feixe de luz azul"
+                  width="900"
+                  height="1125"
+                >
+                <span class="ticket-stamp" id="hero-ticket-stamp" aria-live="polite" hidden>✓ ENTRADA OK</span>
+              </div>
+
+              <div class="ticket-face__info">
+                <div class="ticket-face__top">
+                  <span class="ticket-face__tag">NOITE DE JAZZ · SÉRIE 01</span>
+                  <span class="ticket-face__serial">Nº 014</span>
+                </div>
+                <p class="ticket-face__artist">QUARTETO MAREIA</p>
+                <p class="ticket-face__venue">Casa do Largo · Sáb 18 Out · 21h</p>
+
+                <dl class="ticket-face__meta">
+                  <div>
+                    <dt>Assento</dt>
+                    <dd>Plateia · B · 14</dd>
+                  </div>
+                  <div>
+                    <dt>Valor</dt>
+                    <dd>R$ 40,00</dd>
+                  </div>
+                </dl>
+
+                <div class="ticket-face__guest">
+                  <span class="ticket-face__guest-label">Convidada</span>
+                  <span class="ticket-face__guest-name">Marina Nogueira</span>
+                </div>
+
+                <div class="ticket-face__code-row">
+                  <svg class="barcode" viewBox="0 0 136 26" width="136" height="26" role="img" aria-label="Código de barras PT-014">
+                    <rect x="0" y="0" width="3" height="26" fill="#11100E"/>
+                    <rect x="5" y="0" width="2" height="26" fill="#11100E"/>
+                    <rect x="10" y="0" width="5" height="26" fill="#11100E"/>
+                    <rect x="18" y="0" width="2" height="26" fill="#11100E"/>
+                    <rect x="23" y="0" width="4" height="26" fill="#11100E"/>
+                    <rect x="30" y="0" width="2" height="26" fill="#11100E"/>
+                    <rect x="34" y="0" width="6" height="26" fill="#11100E"/>
+                    <rect x="43" y="0" width="2" height="26" fill="#11100E"/>
+                    <rect x="48" y="0" width="3" height="26" fill="#11100E"/>
+                    <rect x="54" y="0" width="5" height="26" fill="#11100E"/>
+                    <rect x="62" y="0" width="2" height="26" fill="#11100E"/>
+                    <rect x="67" y="0" width="4" height="26" fill="#11100E"/>
+                    <rect x="74" y="0" width="2" height="26" fill="#11100E"/>
+                    <rect x="79" y="0" width="6" height="26" fill="#11100E"/>
+                    <rect x="88" y="0" width="2" height="26" fill="#11100E"/>
+                    <rect x="93" y="0" width="3" height="26" fill="#11100E"/>
+                    <rect x="99" y="0" width="5" height="26" fill="#11100E"/>
+                    <rect x="107" y="0" width="2" height="26" fill="#11100E"/>
+                    <rect x="112" y="0" width="4" height="26" fill="#11100E"/>
+                    <rect x="119" y="0" width="2" height="26" fill="#11100E"/>
+                    <rect x="124" y="0" width="5" height="26" fill="#11100E"/>
+                    <rect x="132" y="0" width="4" height="26" fill="#11100E"/>
+                  </svg>
+                  <span class="ticket-face__code">PT-014</span>
+                </div>
+              </div>
+
+              <div class="ticket-stub">
+                <span class="ticket-stub__label">PORTARIA</span>
+                <span class="ticket-stub__code">PT-014</span>
+                <button type="button" class="ticket-stub__btn" id="hero-ticket-btn">Validar PT-014</button>
+              </div>
+            </div>
+            <figcaption class="sr-only">Ingresso físico de demonstração do assento PT-014, Marina Nogueira, no show Quarteto Mareia.</figcaption>
+          </figure>
+      </div>
+
+      <div class="hero__footnote">
+        <p><strong>Demonstração real no navegador:</strong> um único show fictício (Quarteto Mareia · 46 ingressos iniciais) conecta venda, lista e portaria nesta página. Nada é enviado ou cobrado.</p>
+      </div>
+    </section>
+
+    <div class="journey">
+      <div class="strip-spine" aria-hidden="true">
+        <div class="strip-spine__band">
+          <span class="strip-spine__mark">01 · VENDA · #001</span>
+          <span class="strip-spine__dots"></span>
+          <span class="strip-spine__mark">02 · LISTA · #014</span>
+          <span class="strip-spine__dots"></span>
+          <span class="strip-spine__mark">03 · ENTRADA · #022</span>
+          <span class="strip-spine__dots"></span>
+          <span class="strip-spine__mark">04 · CANHOTO · #050</span>
+        </div>
+      </div>
+
+      <div class="journey__acts">
+        <!-- ATO 1: VENDA -->
+        <section class="act act--sale" id="venda" aria-labelledby="sale-title">
+          <img class="act__sax-echo" src="assets/sax-detail.webp" alt="" width="280" height="460" aria-hidden="true">
+
+          <div class="act__head">
+            <p class="act__eyebrow">Ato 01 · Bilheteria aberta · Quarteto Mareia</p>
+            <h2 id="sale-title" class="act__title">Venda por lote, sem surpresa no borderô.</h2>
+            <p class="act__lead">Os mesmos 46 ingressos do painel acima somam a bilheteria aqui. Simule uma nova venda para ver a lista, a lotação e a faixa de preço mudarem juntas.</p>
+          </div>
+
+          <div class="sale-grid">
+            <div class="ledger-panel">
+              <div class="ledger-panel__head">
+                <h3 class="subhead">Borderô do show (demo)</h3>
+                <span class="ledger-panel__total" id="sale-total-revenue">R$ 1.870,00</span>
+              </div>
+
+              <div class="table-wrap">
+                <table class="ledger-table">
+                  <caption class="sr-only">Resumo por lote de ingressos emitidos para Quarteto Mareia</caption>
+                  <thead>
+                    <tr>
+                      <th scope="col">Lote</th>
+                      <th scope="col" class="num">Unitário</th>
+                      <th scope="col" class="num">Emitidos</th>
+                      <th scope="col" class="num">Subtotal</th>
+                    </tr>
+                  </thead>
+                  <tbody id="lots-tbody"></tbody>
+                  <tfoot>
+                    <tr>
+                      <th scope="row">Total em memória</th>
+                      <td class="num">—</td>
+                      <td class="num" id="lots-total-count">46 / 60</td>
+                      <td class="num" id="lots-total-rev">R$ 1.870,00</td>
+                    </tr>
+                  </tfoot>
+                </table>
+              </div>
+
+              <div class="tier-meter">
+                <div class="tier-meter__row">
+                  <span class="tier-meter__label">Faixa Pauta (grátis até 50 convidados)</span>
+                  <strong id="tier-meter-status" class="tier-meter__value">R$ 0 · 46/50 no grátis</strong>
+                </div>
+                <progress id="tier-progress" class="meter meter--blue" value="46" max="50">92%</progress>
+                <p class="tier-meter__hint" id="tier-meter-hint">Restam 4 ingressos no plano grátis. Ao emitir o 51º, a taxa única simulada muda para R$ 49 por evento.</p>
+              </div>
+            </div>
+
+            <form class="sale-form" id="sale-form" method="dialog" novalidate aria-labelledby="sale-form-title">
+              <p class="sale-form__kicker">Balcão de demonstração</p>
+              <h3 id="sale-form-title" class="subhead">Simular nova venda</h3>
+
+              <div class="field">
+                <label for="sale-lot">Escolha o lote</label>
+                <select id="sale-lot">
+                  <option value="pista">Lote 1 — Pista · R$ 40,00</option>
+                  <option value="mesas">Lote 2 — Mesas · R$ 65,00</option>
+                  <option value="cortesia">Lista — Cortesia · R$ 0,00</option>
+                </select>
+              </div>
+
+              <div class="field">
+                <label for="sale-buyer">Nome do comprador (opcional)</label>
+                <input id="sale-buyer" type="text" maxlength="48" placeholder="Ex.: Elisa Moura">
+                <p class="field__hint">Se ficar em branco, usamos um nome fictício da fila.</p>
+              </div>
+
+              <button type="submit" class="btn btn--primary btn--full" data-demo-js-submit disabled>Emitir ingresso demo</button>
+              <noscript><p class="field__hint">Ative o JavaScript para simular a emissão localmente. Nenhum dado é enviado.</p></noscript>
+              <p class="sale-form__feedback" id="sale-feedback" role="status" aria-live="polite">Nenhum pedido real é criado e nada é cobrado.</p>
+            </form>
+          </div>
+
+          <div class="poster-notes" aria-label="Como o Pauta organiza um evento">
+            <div class="poster-notes__item">
+              <span class="poster-notes__num">I</span>
+              <p><strong>Preço por evento, não assinatura.</strong> R$ 0 até 50 nomes. R$ 49 quando a noite cresce — sem mensalidade parada fora de temporada.</p>
+            </div>
+            <div class="poster-notes__item">
+              <span class="poster-notes__num">II</span>
+              <p><strong>Uma lista só da venda à porta.</strong> Ingresso comprado, mesa e cortesia da banda aparecem no mesmo borderô sem planilha paralela.</p>
+            </div>
+            <div class="poster-notes__item">
+              <span class="poster-notes__num">III</span>
+              <p><strong>Segundo bip nunca passa batido.</strong> Tentou entrar com código repetido? A portaria mostra a hora da primeira entrada e segura o contador.</p>
+            </div>
+          </div>
+        </section>
+
+        <!-- ATO 2: LISTA -->
+        <section class="act act--list" id="lista" aria-labelledby="list-title">
+          <div class="act__head">
+            <p class="act__eyebrow">Ato 02 · Borderô de porta · Casa do Largo</p>
+            <h2 id="list-title" class="act__title">A lista inteira pronta para busca rápida.</h2>
+            <p class="act__lead">Filtre por status, busque por nome ou código (como <code>PT-014</code>) e faça check-in direto na linha.</p>
+          </div>
+
+          <div class="clipboard">
+            <img class="tape tape--clip-l" src="assets/tape-strip.png" alt="" width="420" height="128" aria-hidden="true">
+            <img class="tape tape--clip-r" src="assets/tape-strip.png" alt="" width="420" height="128" aria-hidden="true">
+
+            <div class="clipboard__toolbar">
+              <div class="field field--inline">
+                <label for="guest-search">Buscar convidado ou código</label>
+                <input id="guest-search" type="search" autocomplete="off" placeholder="Nome, assento ou PT-014">
+              </div>
+
+              <div class="filter-group" role="group" aria-label="Filtrar convidados por status">
+                <button type="button" class="filter-btn" data-filter="all" aria-pressed="true">Todos <span id="filter-count-all">(46)</span></button>
+                <button type="button" class="filter-btn" data-filter="pending" aria-pressed="false">Aguardando <span id="filter-count-pending">(24)</span></button>
+                <button type="button" class="filter-btn" data-filter="entered" aria-pressed="false">Na casa <span id="filter-count-entered">(22)</span></button>
+                <button type="button" class="filter-btn" data-filter="cortesia" aria-pressed="false">Cortesias <span id="filter-count-cortesia">(8)</span></button>
+              </div>
+            </div>
+
+            <div class="guest-table-wrap">
+              <table class="guest-table">
+                <caption class="sr-only">Lista de convidados do show Quarteto Mareia</caption>
+                <thead>
+                  <tr>
+                    <th scope="col">Código</th>
+                    <th scope="col">Convidado</th>
+                    <th scope="col">Lote</th>
+                    <th scope="col">Assento</th>
+                    <th scope="col">Status</th>
+                    <th scope="col" class="num">Ação</th>
+                  </tr>
+                </thead>
+                <tbody id="guest-tbody"></tbody>
+              </table>
+            </div>
+
+            <div id="guest-empty" class="empty-state" hidden>
+              <p>Nenhum convidado corresponde a essa busca.</p>
+              <button type="button" class="btn btn--secondary" id="guest-clear-btn">Limpar busca</button>
+            </div>
+
+            <div class="clipboard__foot">
+              <p id="guest-showing" class="clipboard__meta" role="status" aria-live="polite">Mostrando 10 de 46 convidados</p>
+              <button type="button" class="btn btn--secondary" id="guest-expand-btn" aria-expanded="false">Ver lista completa (46)</button>
+            </div>
+          </div>
+        </section>
+
+        <!-- ATO 3: ENTRADA -->
+        <section class="act act--door" id="entrada" aria-labelledby="door-title">
+          <div class="act__head">
+            <p class="act__eyebrow">Ato 03 · Portaria ao vivo · Trava de duplicidade</p>
+            <h2 id="door-title" class="act__title">Bipou uma vez, entrou. Bipou duas, acusa na hora.</h2>
+            <p class="act__lead">Teste primeiro <code>PT-014</code> (Marina Nogueira) e depois envie <code>PT-014</code> de novo. A contagem muda na mesma tela e o segundo check-in é barrado.</p>
+          </div>
+
+          <div class="door-desk">
+            <div class="door-desk__scanner">
+              <div class="door-desk__stats" role="group" aria-label="Contadores instantâneos da portaria">
+                <div class="dstat">
+                  <span class="dstat__label">Na casa</span>
+                  <span class="dstat__value" id="door-entered">22</span>
+                </div>
+                <div class="dstat">
+                  <span class="dstat__label">Faltam</span>
+                  <span class="dstat__value" id="door-pending">24</span>
+                </div>
+                <div class="dstat">
+                  <span class="dstat__label">Lotação</span>
+                  <span class="dstat__value"><span id="door-occ">37</span>%</span>
+                </div>
+                <div class="dstat dstat--alert">
+                  <span class="dstat__label">Duplicidades</span>
+                  <span class="dstat__value" id="door-dups">0</span>
+                </div>
+              </div>
+
+              <form id="checkin-form" class="checkin-form" method="dialog" novalidate>
+                <label for="checkin-input">Código do ingresso ou nome</label>
+                <div class="checkin-form__row">
+                  <input
+                    id="checkin-input"
+                    type="text"
+                    autocomplete="off"
+                    placeholder="Ex.: PT-014"
+                    aria-describedby="checkin-error"
+                  >
+                  <button type="submit" class="btn btn--butter" data-demo-js-submit disabled>Validar entrada</button>
+                </div>
+                <noscript><p class="field__hint">Ative o JavaScript para testar a validação localmente.</p></noscript>
+                <p id="checkin-error" class="field__error" role="alert" hidden></p>
+              </form>
+
+              <div class="sample-chips" role="group" aria-label="Atalhos de demonstração">
+                <button type="button" class="chip" data-sample="PT-014">Testar PT-014 (Marina)</button>
+                <button type="button" class="chip" data-sample="PT-007">Testar PT-007 (já entrou)</button>
+                <button type="button" class="chip" data-sample="PT-999">Testar PT-999 (inválido)</button>
+              </div>
+
+              <div class="door-desk__actions">
+                <span class="door-desk__note">Estado apenas em memória · zero envio de rede</span>
+                <button type="button" class="link-btn" id="reset-demo-btn">Resetar demo</button>
+              </div>
+            </div>
+
+            <div class="door-desk__readout">
+              <div class="stamp-card" id="stamp-card" data-state="idle">
+                <p class="stamp-card__eyebrow">Leitura da portaria</p>
+                <div id="stamp-status" class="stamp-card__badge" role="status" aria-live="polite">
+                  Aguardando validação
+                </div>
+                <p id="stamp-name" class="stamp-card__name">Pronto para validar PT-014</p>
+                <p id="stamp-detail" class="stamp-card__detail">Use o ingresso físico do topo, clique em um atalho ou digite um código da lista para ver o carimbo ao vivo.</p>
+                <p id="stamp-meta" class="stamp-card__meta">Portaria Principal · Casa do Largo</p>
+              </div>
+
+              <div class="door-log">
+                <h3 class="door-log__title">Registro recente da portaria</h3>
+                <ul id="door-log-list" class="door-log__list" aria-label="Últimas validações e bloqueios"></ul>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- FINALE: CANHOTO DESTACÁVEL -->
+        <section class="act act--finale" id="criar" aria-labelledby="finale-title">
+          <div class="stub-tearline" aria-hidden="true">
+            <span>✂ destaca aqui · canhoto do produtor · demo local</span>
+          </div>
+
+          <div class="finale-stub" id="finale-stub">
+            <img class="tape tape--finale" src="assets/tape-strip.png" alt="" width="420" height="128" aria-hidden="true">
+
+            <div class="finale-stub__offer">
+              <p class="act__eyebrow">Canhoto · Preço único sem letras miúdas</p>
+              <h2 id="finale-title" class="finale-stub__title">Comece grátis no seu próximo show.</h2>
+
+              <div class="pricing-pair">
+                <div class="pricing-item">
+                  <span class="pricing-item__value">R$ 0</span>
+                  <span class="pricing-item__label">até 50 convidados</span>
+                </div>
+                <div class="pricing-item__sep" aria-hidden="true">+</div>
+                <div class="pricing-item">
+                  <span class="pricing-item__value pricing-item__value--blue">R$ 49</span>
+                  <span class="pricing-item__label">por evento acima de 50</span>
+                </div>
+              </div>
+
+              <p class="finale-stub__terms">Sem mensalidade fixa, sem contrato e sem porcentagem escondida sobre a bilheteria. Só pague quando a noite passar de 50 nomes.</p>
+              <p class="finale-stub__disclosure"><strong>Aviso de demonstração:</strong> este canhoto simula a criação do evento apenas no seu navegador. Nenhum dado é enviado, salvo ou cobrado.</p>
+            </div>
+
+            <div class="finale-stub__action">
+              <form id="create-event-form" class="create-form" method="dialog" novalidate>
+                <div class="field">
+                  <label for="ev-name">Nome do evento</label>
+                  <input id="ev-name" type="text" required aria-required="true" aria-describedby="ev-name-error" placeholder="Ex.: Tarde de Choro no Quintal">
+                  <p id="ev-name-error" class="field__error" role="alert" hidden></p>
+                </div>
+
+                <div class="field-row">
+                  <div class="field">
+                    <label for="ev-date">Data</label>
+                    <input id="ev-date" type="date" value="2026-11-14" required aria-required="true" aria-describedby="ev-date-error">
+                    <p id="ev-date-error" class="field__error" role="alert" hidden></p>
+                  </div>
+                  <div class="field">
+                    <label for="ev-cap">Lotação estimada</label>
+                    <input id="ev-cap" type="number" inputmode="numeric" min="1" max="5000" value="45" required aria-required="true" aria-describedby="ev-cap-error">
+                    <p id="ev-cap-error" class="field__error" role="alert" hidden></p>
+                  </div>
+                </div>
+
+                <div class="field">
+                  <label for="ev-venue">Local / cidade</label>
+                  <input id="ev-venue" type="text" required aria-required="true" aria-describedby="ev-venue-error" placeholder="Ex.: Terraço Vila Madalena · SP">
+                  <p id="ev-venue-error" class="field__error" role="alert" hidden></p>
+                </div>
+
+                <p class="price-preview" id="ev-price-preview" role="status" aria-live="polite">
+                  Estimativa para 45 convidados: <strong>R$ 0 (plano grátis até 50)</strong>
+                </p>
+
+                <button type="submit" class="btn btn--primary btn--full" data-demo-js-submit disabled>Criar evento grátis (destacar canhoto)</button>
+                <noscript><p class="field__hint">Ative o JavaScript para simular a criação localmente. Nenhum dado é enviado.</p></noscript>
+              </form>
+
+              <div id="event-receipt" class="receipt" hidden role="status" aria-live="polite">
+                <p class="receipt__stamp">✓ CANHOTO DESTACADO · SIMULAÇÃO</p>
+                <p class="receipt__serial" id="receipt-serial">EVT-2026-0001</p>
+                <p class="receipt__title" id="receipt-title">Nome do evento</p>
+                <dl class="receipt__grid">
+                  <div><dt>Data</dt><dd id="receipt-date">—</dd></div>
+                  <div><dt>Local</dt><dd id="receipt-venue">—</dd></div>
+                  <div><dt>Lotação</dt><dd id="receipt-cap">—</dd></div>
+                  <div><dt>Faixa Pauta</dt><dd id="receipt-tier">—</dd></div>
+                </dl>
+                <p class="receipt__note">Criado apenas em memória neste navegador. Nenhum dado foi enviado, gravado ou cobrado.</p>
+                <button type="button" class="btn btn--secondary" id="receipt-reset-btn">Simular outro evento</button>
+              </div>
+            </div>
+          </div>
+        </section>
+      </div>
+    </div>
+  </main>
+
+  <footer class="footer">
+    <div class="footer__inner">
+      <div class="footer__brand">
+        <span class="footer__logo">PAUTA</span>
+        <span>gestão de eventos independentes · demonstração local em memória</span>
+      </div>
+      <nav class="footer__links" aria-label="Links do rodapé">
+        <a href="#topo">Topo</a>
+        <a href="#venda">Venda</a>
+        <a href="#lista">Lista</a>
+        <a href="#entrada">Entrada</a>
+        <a href="LICENSES.md">Licenças</a>
+      </nav>
+    </div>
+  </footer>
+
+  <script type="module" src="app.js"></script>
+</body>
+</html>

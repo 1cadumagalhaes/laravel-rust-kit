@@ -1,0 +1,491 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Recorte — Treine o olhar do seu agente</title>
+  <meta name="description" content="Três skills em SKILL.md para revisar hierarquia, contraste e espaço em interfaces. Protótipo editorial standalone em pt-BR.">
+  <meta name="color-scheme" content="dark">
+  <link rel="icon" type="image/svg+xml" href="./assets/favicon.svg">
+  <link rel="preload" href="./assets/fonts/inter-400.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="./assets/fonts/inter-700.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="./assets/fonts/jetbrains-mono-400.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="./assets/fonts/noto-serif-display-700.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="./assets/safra-oranges.webp" as="image" type="image/webp">
+  <link rel="stylesheet" href="./styles.css">
+  <script src="./app.js" defer></script>
+</head>
+<body id="topo">
+  <a class="skip-link" href="#mesa">Ir para a mesa de montagem</a>
+
+  <header class="topbar">
+    <div class="shell topbar-inner">
+      <a class="brand" href="#topo">
+        <svg class="brand-mark" width="22" height="22" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+          <path d="M3 10V3H10" stroke="#D9FF53" stroke-width="2.25" stroke-linecap="square" />
+          <path d="M21 14V21H14" stroke="#FCFAF2" stroke-width="2.25" stroke-linecap="square" />
+          <rect x="8.5" y="8.5" width="7" height="7" stroke="#FCFAF2" stroke-width="1.2" stroke-opacity="0.45" />
+        </svg>
+        <span class="brand-name">Recorte</span>
+        <span class="brand-tag">Protótipo</span>
+        <span class="sr-only"> — início</span>
+      </a>
+
+      <div class="topbar-meta" aria-label="Cena selecionada">
+        <span class="meta-label">Cena</span>
+        <span class="scene-counter" id="scene-counter" aria-live="polite">01/03</span>
+      </div>
+    </div>
+  </header>
+
+  <main>
+    <!-- Dobra 1: título + coluna curta + mesa de montagem ocupando 90% da largura -->
+    <section class="hero" aria-labelledby="hero-title">
+      <div class="shell hero-head">
+        <h1 class="hero-title" id="hero-title">Treine o olhar do seu agente.</h1>
+
+        <div class="hero-aside">
+          <p class="hero-sub">Três skills para revisar hierarquia, contraste e espaço.</p>
+          <div class="hero-cta-group">
+            <a class="btn btn-primary" href="#nota-revisao" id="hero-cta">
+              <span>Experimentar uma skill</span>
+              <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                <path d="M3 8H12.5M12.5 8L8.5 4M12.5 8L8.5 12" stroke="currentColor" stroke-width="1.8" stroke-linecap="square" />
+              </svg>
+            </a>
+            <span class="hero-hint">Prévia local · sem cadastro</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- Mesa de montagem -->
+      <div class="shell desk-wrap" id="mesa">
+        <div class="desk-frame" data-scene="hierarquia" id="desk-frame">
+          <!-- Trilho superior + timecode + playhead readout -->
+          <div class="desk-rail" aria-hidden="true">
+            <div class="desk-rail-left">
+              <span class="rec-dot"></span>
+              <span class="rail-code">V1 · LOJA SAFRA</span>
+              <span class="rail-sep">/</span>
+              <span class="rail-scene" id="rail-scene-label">HIERARQUIA</span>
+            </div>
+            <div class="desk-rail-center">
+              <span class="rail-tc" id="rail-tc">TC 00:05:00</span>
+            </div>
+            <div class="desk-rail-right">
+              <span class="rail-split" id="rail-split">CORTE 26%</span>
+            </div>
+          </div>
+
+          <!-- Canvas comparador com registro exato ANTES / DEPOIS -->
+          <div class="compare-stage" id="compare-stage" role="group" aria-label="Comparação visual ilustrativa (não interativa) antes e depois da loja Safra">
+            <!-- Camada DEPOIS (base, lado direito visível) -->
+            <div class="safra-layer safra-layer--after" aria-hidden="true" data-artwork="illustrative-after">
+              <img
+                class="safra-photo"
+                src="./assets/safra-oranges.webp"
+                alt="Composição editorial de laranjas Bahia inteiras e cortadas ao meio com folhas verdes e sombras suaves sobre parede creme e base coral."
+                width="1600"
+                height="900"
+                draggable="false"
+              >
+              <div class="safra-scrim"></div>
+
+              <div class="safra-ui safra-ui--after">
+                <div class="sf-topbar">
+                  <div class="sf-brand">
+                    <span class="sf-brand-mark"></span>
+                    <span>Safra</span>
+                  </div>
+                  <div class="sf-nav">
+                    <span>Pomar</span>
+                    <span>Assinatura</span>
+                  </div>
+                  <div class="sf-cart">
+                    <svg class="sf-cart-icon" viewBox="0 0 18 18" fill="none">
+                      <path d="M2.5 3.5H4.2L5.6 11.2H14L15.4 5.5H4.8" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" />
+                      <circle cx="6.8" cy="14.2" r="1.2" fill="currentColor" />
+                      <circle cx="12.8" cy="14.2" r="1.2" fill="currentColor" />
+                    </svg>
+                    <span>Sacola</span>
+                    <span class="sf-cart-count">1</span>
+                  </div>
+                </div>
+
+                <div class="sf-copy">
+                  <p class="sf-eyebrow">
+                    <span>Colheita de outono · Limeira</span>
+                    <span class="sf-pin sf-pin--ok" data-pin="contraste">7,0:1 ✓</span>
+                  </p>
+                  <p class="sf-title">Safra</p>
+                  <p class="sf-desc">
+                    <span>Seis laranjas Bahia de casca fina, colhidas na manhã do envio.</span>
+                    <span class="sf-pin sf-pin--ok" data-pin="contraste">10,8:1 ✓</span>
+                  </p>
+
+                  <div class="sf-purchase">
+                    <div class="sf-price-block">
+                      <span class="sf-price">R$ 68</span>
+                      <span class="sf-unit">caixa · 6 un.</span>
+                    </div>
+                    <div class="sf-actions">
+                      <span class="sf-btn-primary">
+                        <span>Adicionar ao carrinho</span>
+                        <svg viewBox="0 0 14 14" fill="none" class="sf-btn-arrow">
+                          <path d="M2.5 7H11.5M11.5 7L8 3.5M11.5 7L8 10.5" stroke="currentColor" stroke-width="1.6" />
+                        </svg>
+                      </span>
+                      <span class="sf-pin sf-pin--ok sf-pin--inline" data-pin="contraste">7,2:1 ✓</span>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <span class="stage-badge stage-badge--after">
+                <span class="stage-dot stage-dot--lime"></span>
+                <span>DEPOIS</span>
+              </span>
+            </div>
+
+            <!-- Camada ANTES (sobreposta e recortada por clip-path, lado esquerdo visível) -->
+            <div class="safra-layer safra-layer--before" id="layer-before" aria-hidden="true" data-artwork="illustrative-before-low-contrast">
+              <img
+                class="safra-photo"
+                src="./assets/safra-oranges.webp"
+                alt=""
+                width="1600"
+                height="900"
+                draggable="false"
+              >
+              <div class="safra-scrim safra-scrim--before"></div>
+
+              <div class="safra-ui safra-ui--before">
+                <div class="sf-topbar">
+                  <div class="sf-brand">
+                    <span class="sf-brand-mark"></span>
+                    <span>Safra</span>
+                  </div>
+                  <div class="sf-nav">
+                    <span>Pomar</span>
+                    <span>Assinatura</span>
+                    <span class="sf-extra-link">Sobre</span>
+                  </div>
+                  <div class="sf-cart">
+                    <svg class="sf-cart-icon" viewBox="0 0 18 18" fill="none">
+                      <path d="M2.5 3.5H4.2L5.6 11.2H14L15.4 5.5H4.8" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" />
+                      <circle cx="6.8" cy="14.2" r="1.2" fill="currentColor" />
+                      <circle cx="12.8" cy="14.2" r="1.2" fill="currentColor" />
+                    </svg>
+                    <span>Sacola</span>
+                    <span class="sf-cart-count">1</span>
+                  </div>
+                </div>
+
+                <div class="sf-copy">
+                  <p class="sf-promo-strip" data-only="hierarquia">PROMOÇÃO · FRETE GRÁTIS · ÚLTIMAS CAIXAS</p>
+                  <p class="sf-eyebrow">
+                    <span>Colheita de outono · Limeira</span>
+                    <span class="sf-pin sf-pin--warn" data-pin="contraste">1,8:1 !</span>
+                  </p>
+                  <div class="sf-badges" data-only="hierarquia">
+                    <span class="sf-noise-badge">NOVO</span>
+                    <span class="sf-noise-badge">ORGÂNICO</span>
+                    <span class="sf-noise-badge">LIMITADO</span>
+                  </div>
+                  <p class="sf-title">Safra</p>
+                  <p class="sf-desc">
+                    <span>Seis laranjas Bahia de casca fina, colhidas na manhã do envio.</span>
+                    <span class="sf-pin sf-pin--warn" data-pin="contraste">1,7:1 !</span>
+                  </p>
+
+                  <div class="sf-purchase">
+                    <div class="sf-price-block">
+                      <span class="sf-price">R$ 68</span>
+                      <span class="sf-unit">caixa · 6 un.</span>
+                    </div>
+                    <div class="sf-actions">
+                      <span class="sf-btn-primary">Adicionar ao carrinho</span>
+                      <span class="sf-btn-ghost" data-only="hierarquia">Ver tabela</span>
+                      <span class="sf-pin sf-pin--warn sf-pin--inline" data-pin="contraste">1,9:1 !</span>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <span class="stage-badge stage-badge--before">
+                <span class="stage-dot stage-dot--plain"></span>
+                <span>ANTES</span>
+              </span>
+            </div>
+
+            <!-- Divisor vertical draggable + playhead superior + alça ↔ -->
+            <div class="compare-divider" id="compare-divider" aria-hidden="true">
+              <div class="divider-playhead"></div>
+              <div class="divider-line"></div>
+              <div class="divider-handle" id="divider-handle">
+                <span aria-hidden="true">↔</span>
+              </div>
+            </div>
+
+            <!-- Controle real acessível via teclado, ponteiro e leitor de tela -->
+            <label class="sr-only" for="compare-range">Divisor antes e depois da loja Safra</label>
+            <input
+              id="compare-range"
+              class="compare-range"
+              type="range"
+              min="0"
+              max="100"
+              step="1"
+              value="26"
+              aria-describedby="compare-help"
+            >
+            <span class="sr-only" id="compare-help">Use as setas esquerda e direita ou arraste a alça horizontal para comparar antes e depois em registro.</span>
+          </div>
+
+          <!-- Régua de tempo inferior: seletor contínuo das 3 cenas (nunca cards) -->
+          <div class="timeline-ruler">
+            <div class="ruler-scale" aria-hidden="true">
+              <span>00:00</span>
+              <span>00:05</span>
+              <span>00:10</span>
+              <span>00:15</span>
+              <span>00:20</span>
+              <span>00:25</span>
+              <span>00:30</span>
+            </div>
+
+            <div class="timeline-tracks" role="tablist" aria-label="Cenas da mesa de montagem">
+              <button
+                class="track-seg"
+                type="button"
+                role="tab"
+                id="tab-hierarquia"
+                aria-selected="true"
+                aria-controls="nota-painel"
+                data-scene-btn="hierarquia"
+                tabindex="0"
+              >
+                <span class="track-idx">01</span>
+                <span class="track-title">Hierarquia</span>
+                <span class="track-time">00:00–00:10</span>
+              </button>
+
+              <button
+                class="track-seg"
+                type="button"
+                role="tab"
+                id="tab-contraste"
+                aria-selected="false"
+                aria-controls="nota-painel"
+                data-scene-btn="contraste"
+                tabindex="-1"
+              >
+                <span class="track-idx">02</span>
+                <span class="track-title">Contraste</span>
+                <span class="track-time">00:10–00:20</span>
+              </button>
+
+              <button
+                class="track-seg"
+                type="button"
+                role="tab"
+                id="tab-espaco"
+                aria-selected="false"
+                aria-controls="nota-painel"
+                data-scene-btn="espaco"
+                tabindex="-1"
+              >
+                <span class="track-idx">03</span>
+                <span class="track-title">Espaço</span>
+                <span class="track-time">00:20–00:30</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Dobra 2: Nota de revisão sincronizada + trecho copiável de SKILL.md -->
+    <section class="review-section" id="nota-revisao" aria-labelledby="review-heading">
+      <div class="shell review-grid" id="nota-painel" role="tabpanel" aria-labelledby="tab-hierarquia" tabindex="-1">
+        <div class="review-note">
+          <div class="review-kicker-row">
+            <span class="review-kicker" id="review-kicker">Nota de revisão · 01/03</span>
+            <nav class="review-jump" aria-label="Trocar cena da nota">
+              <button type="button" class="jump-link is-active" data-scene-jump="hierarquia" aria-pressed="true">Hierarquia</button>
+              <span aria-hidden="true">/</span>
+              <button type="button" class="jump-link" data-scene-jump="contraste" aria-pressed="false">Contraste</button>
+              <span aria-hidden="true">/</span>
+              <button type="button" class="jump-link" data-scene-jump="espaco" aria-pressed="false">Espaço</button>
+            </nav>
+          </div>
+
+          <h2 class="review-title" id="review-heading">Uma promessa principal e um único pedido.</h2>
+          <p class="review-summary" id="review-summary">
+            Na abertura anterior, a faixa promocional e três selos em caixa alta disputam o olhar com “Safra”, enquanto dois botões fracos diluem a compra. A revisão tira o ruído e estabelece ordem de leitura clara.
+          </p>
+
+          <dl class="review-ledger" id="review-ledger">
+            <div class="ledger-row">
+              <dt>Diagnóstico (antes)</dt>
+              <dd id="ledger-before">3 selos concorrentes, título comprimido e 2 botões de peso parecido.</dd>
+            </div>
+            <div class="ledger-row">
+              <dt>Ajuste (depois)</dt>
+              <dd id="ledger-after">Título serifado dominante, preço em algarismos tabulares e 1 CTA escuro.</dd>
+            </div>
+            <div class="ledger-row">
+              <dt>Medida verificável</dt>
+              <dd id="ledger-metric" class="mono">Escala título/corpo: 1,4× → 3,6× · CTAs primários: 2 → 1</dd>
+            </div>
+            <div class="ledger-row">
+              <dt>Critério da skill</dt>
+              <dd id="ledger-criterion">O visitante identifica produto, preço e próxima ação em menos de 5 segundos.</dd>
+            </div>
+          </dl>
+        </div>
+
+        <!-- Painel de código SKILL.md -->
+        <div class="skill-panel">
+          <div class="skill-header">
+            <div class="skill-file">
+              <span class="file-dot" aria-hidden="true"></span>
+              <code id="skill-filename">skills/recorte-hierarquia/SKILL.md</code>
+            </div>
+            <span class="skill-badge">Trecho copiável</span>
+          </div>
+
+          <pre class="skill-code" id="skill-code" tabindex="0" aria-label="Trecho do arquivo SKILL.md"><code id="skill-code-text"></code></pre>
+
+          <div class="skill-actions">
+            <button type="button" class="btn btn-primary" id="copy-skill-btn">
+              <span id="copy-skill-label">Copiar trecho</span>
+            </button>
+            <button type="button" class="btn btn-secondary" id="install-sim-btn">
+              <span>Simular instalação</span>
+              <span class="sim-chip">local</span>
+            </button>
+          </div>
+
+          <p class="skill-disclaimer">
+            A simulação apenas exibe o log esperado em tela — não baixa pacotes, não acessa a rede e não altera arquivos do seu computador.
+          </p>
+
+          <div class="sim-console" id="sim-console" hidden aria-live="polite" role="status">
+            <div class="sim-console-head">
+              <span id="sim-console-title">Simulação local concluída</span>
+              <button type="button" class="sim-clear-btn" id="sim-clear-btn">Limpar</button>
+            </div>
+            <pre class="sim-console-body" id="sim-console-body"></pre>
+          </div>
+        </div>
+      </div>
+
+      <p class="sr-only" id="live-status" role="status" aria-live="polite"></p>
+    </section>
+
+    <!-- Dobra 3: Oferta única do pack (transparente, demonstrativa) -->
+    <section class="offer-section" id="pacote" aria-labelledby="offer-heading">
+      <div class="shell offer-grid">
+        <div class="offer-index">
+          <p class="offer-kicker">Pack completo · Demonstração</p>
+          <h2 class="offer-title" id="offer-heading">Um pack. Três arquivos prontos para colar no repositório.</h2>
+          <p class="offer-lead">
+            Cada skill vive em um arquivo Markdown legível, sem runtime oculto, sem lock-in e sem promessas automáticas. Você lê, adapta ao seu design system e revisa antes de publicar.
+          </p>
+
+          <ul class="pack-list" aria-label="Arquivos incluídos no pack">
+            <li class="pack-row">
+              <span class="pack-num">01</span>
+              <div class="pack-info">
+                <strong class="pack-name">recorte-hierarquia/SKILL.md</strong>
+                <span class="pack-desc">Foco de primeira dobra, escala tipográfica e redução de CTAs concorrentes.</span>
+              </div>
+              <button type="button" class="pack-preview-btn" data-jump-mesa="hierarquia">Ver cena</button>
+            </li>
+            <li class="pack-row">
+              <span class="pack-num">02</span>
+              <div class="pack-info">
+                <strong class="pack-name">recorte-contraste/SKILL.md</strong>
+                <span class="pack-desc">Razões WCAG 1.4.3 / 1.4.11 medidas sobre o fundo pintado real e estados não cromáticos.</span>
+              </div>
+              <button type="button" class="pack-preview-btn" data-jump-mesa="contraste">Ver cena</button>
+            </li>
+            <li class="pack-row">
+              <span class="pack-num">03</span>
+              <div class="pack-info">
+                <strong class="pack-name">recorte-espaco/SKILL.md</strong>
+                <span class="pack-desc">Ritmo em grade de 8 px, razão 2× entre grupos e alvos de toque de 44 px.</span>
+              </div>
+              <button type="button" class="pack-preview-btn" data-jump-mesa="espaco">Ver cena</button>
+            </li>
+          </ul>
+        </div>
+
+        <aside class="offer-box" aria-label="Oferta única demonstrativa">
+          <div class="offer-box-top">
+            <span class="offer-tag">Oferta única · protótipo</span>
+            <span class="offer-demo-note">Sem checkout real</span>
+          </div>
+
+          <div class="offer-price-row">
+            <span class="offer-currency">R$</span>
+            <span class="offer-price">120</span>
+            <span class="offer-term">valor ilustrativo<br>pagamento único hipotético</span>
+          </div>
+
+          <ul class="offer-points">
+            <li>3 arquivos <code>SKILL.md</code> em português do Brasil</li>
+            <li>Critérios objetivos ligados a contraste, escala e ritmo</li>
+            <li>Exemplo editorial “Safra” para calibração visual</li>
+          </ul>
+
+          <button type="button" class="btn btn-primary btn-block" id="pack-sim-btn">
+            <span>Simular aquisição do pack</span>
+          </button>
+          <p class="offer-footnote">
+            Produto demonstrativo: nenhuma cobrança é processada e nenhum pedido é enviado.
+          </p>
+        </aside>
+      </div>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <div class="shell footer-inner">
+      <div class="footer-brand">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+          <path d="M3 10V3H10" stroke="#D9FF53" stroke-width="2.4" stroke-linecap="square" />
+          <path d="M21 14V21H14" stroke="#FCFAF2" stroke-width="2.4" stroke-linecap="square" />
+        </svg>
+        <span>Recorte</span>
+      </div>
+      <p class="footer-note">
+        Protótipo standalone em pt-BR. Recursos locais, sem CDN, sem rastreamento e sem pagamentos reais.
+      </p>
+      <a class="footer-top" href="#topo">Voltar à mesa ↑</a>
+    </div>
+  </footer>
+
+  <!-- Dialog nativo acessível para a simulação da oferta única -->
+  <dialog class="pack-dialog" id="pack-dialog" aria-labelledby="pack-dialog-title">
+    <div class="pack-dialog-inner">
+      <div class="pack-dialog-head">
+        <span class="offer-tag">Simulação local</span>
+        <button type="button" class="dialog-close" id="pack-dialog-close" aria-label="Fechar janela">Fechar</button>
+      </div>
+      <h3 class="pack-dialog-title" id="pack-dialog-title">Nenhuma cobrança foi realizada.</h3>
+      <p class="pack-dialog-body">
+        Este protótipo apresenta a oferta única de forma demonstrativa. Nenhuma transação, cadastro ou chamada de rede foi executada. Se quiser testar o formato agora, copie o manifesto das três skills abaixo.
+      </p>
+      <pre class="pack-dialog-code" id="pack-manifest-text"><code></code></pre>
+      <div class="pack-dialog-actions">
+        <button type="button" class="btn btn-primary" id="copy-manifest-btn">
+          <span id="copy-manifest-label">Copiar manifesto das 3 skills</span>
+        </button>
+        <button type="button" class="btn btn-secondary" id="pack-dialog-done">Voltar ao protótipo</button>
+      </div>
+    </div>
+  </dialog>
+</body>
+</html>
