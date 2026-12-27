@@ -294,7 +294,7 @@ async function copyOutput(target: 'text' | 'source', content: string): Promise<v
         >
           <div
             :class="[
-              'overflow-hidden bg-white transition-all duration-200',
+              'overflow-hidden bg-white transition-[max-width] duration-200',
               viewport === 'mobile'
                 ? 'mx-auto w-[375px] max-w-full rounded-2xl border-2 border-border shadow-md'
                 : 'w-full rounded-lg border border-border shadow-sm',

@@ -4,6 +4,7 @@ import { Link } from '@inertiajs/vue3';
 import { Moon, Sun } from 'lucide-vue-next';
 import ConsentBanner from '@/components/privacy/ConsentBanner.vue';
 import FlashBanner from '@/components/shell/FlashBanner.vue';
+import PullToRefresh from '@/components/shell/PullToRefresh.vue';
 import Button from '@/components/ui/Button.vue';
 import { useI18n } from '@/composables/useI18n';
 import { useShell } from '@/composables/useShell';
@@ -65,6 +66,7 @@ const footerLinkClass =
 
 <template>
   <div class="flex min-h-dvh flex-col bg-background text-foreground">
+    <PullToRefresh />
     <a class="skip-link" href="#main-content">{{ t('app.skipToContent') }}</a>
 
     <header class="border-b border-border/70 bg-background/95">

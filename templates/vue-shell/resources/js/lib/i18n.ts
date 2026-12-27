@@ -1,6 +1,10 @@
 import type { LocaleDto, Money } from '@/types/generated';
 import { adminEnMessages, adminPtBrMessages } from './i18n-admin';
 import { v13EnMessages, v13PtBrMessages } from './i18n-v13';
+import { checkoutEnMessages, checkoutPtBrMessages } from './i18n-checkout';
+import { mailEnMessages, mailPtBrMessages } from './i18n-mail';
+import { shellPtrEnMessages, shellPtrPtBrMessages } from './i18n-shell-ptr';
+import { sidebarEnMessages, sidebarPtBrMessages } from './i18n-sidebar';
 
 /*
  * Tiny message catalog and Intl helpers. The Rust server owns locale
@@ -1150,6 +1154,10 @@ export const defaultMessages: Readonly<Record<string, string>> = {
 
   ...adminEnMessages,
   ...v13EnMessages,
+  ...checkoutEnMessages,
+  ...mailEnMessages,
+  ...shellPtrEnMessages,
+  ...sidebarEnMessages,
 };
 
 /**
@@ -2319,6 +2327,10 @@ export const ptBrMessages: Readonly<Record<string, string>> = {
 
   ...adminPtBrMessages,
   ...v13PtBrMessages,
+  ...checkoutPtBrMessages,
+  ...mailPtBrMessages,
+  ...shellPtrPtBrMessages,
+  ...sidebarPtBrMessages,
 };
 
 const catalogs = new Map<string, Record<string, string>>([
