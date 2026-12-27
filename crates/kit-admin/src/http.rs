@@ -114,6 +114,7 @@ pub fn register_admin_routes_with_prefix(route: &mut Router, prefix: &str) {
     );
     route.get(&format!("{base}/leads"), leads_index);
     route.get(&format!("{base}/leads/export.csv"), leads_export_csv);
+    crate::mail_templates::register_mail_template_routes(route, &base);
 }
 
 // ---------------------------------------------------------------------------

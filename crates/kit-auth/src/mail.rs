@@ -36,6 +36,12 @@ pub struct AuthMailSettings {
     pub ses_region: Option<String>,
     /// Postmark server token, required for [`AuthMailDriver::Postmark`].
     pub postmark_token: Option<String>,
+    /// Optional Postmark message stream override.
+    pub postmark_message_stream: Option<String>,
+    /// Optional Postmark API base URL override.
+    pub postmark_base_url: Option<String>,
+    /// Optional Postmark request timeout override, in seconds.
+    pub postmark_timeout_secs: Option<u64>,
 }
 
 impl fmt::Debug for AuthMailSettings {
@@ -52,6 +58,9 @@ impl fmt::Debug for AuthMailSettings {
                 "postmark_token",
                 &self.postmark_token.as_ref().map(|_| "[redacted]"),
             )
+            .field("postmark_message_stream", &self.postmark_message_stream)
+            .field("postmark_base_url", &self.postmark_base_url)
+            .field("postmark_timeout_secs", &self.postmark_timeout_secs)
             .finish()
     }
 }
@@ -64,6 +73,9 @@ impl AuthMailSettings {
             resend_api_key: None,
             ses_region: None,
             postmark_token: None,
+            postmark_message_stream: None,
+            postmark_base_url: None,
+            postmark_timeout_secs: None,
         }
     }
 
@@ -116,6 +128,60 @@ impl AuthMailSettings {
         self
     }
 
+    /// Override the Postmark message stream.
+    #[must_use]
+    pub fn with_postmark_message_stream(mut self, stream: impl Into<String>) -> Self {
+        self.postmark_message_stream = Some(stream.into());
+        self
+    }
+
+    /// Override the Postmark API base URL.
+    #[must_use]
+    pub fn with_postmark_base_url(mut self, base_url: impl Into<String>) -> Self {
+        self.postmark_base_url = Some(base_url.into());
+        self
+    }
+
+    /// Override the Postmark request timeout in seconds.
+    #[must_use]
+    pub fn with_postmark_timeout_secs(mut self, timeout_secs: u64) -> Self {
+        self.postmark_timeout_secs = Some(timeout_secs);
+        self
+    }
+
+    /// Build and validate a [`PostmarkConfig`] from these settings.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`AuthError::InvalidConfig`] when the server token is missing,
+    /// blank, or contains whitespace/control characters, or when any Postmark
+    /// override fails validation.
+    pub fn postmark_config(&self) -> Result<PostmarkConfig, AuthError> {
+        let token = self.postmark_token.as_deref().ok_or_else(|| {
+            AuthError::InvalidConfig("postmark driver requires a server token".to_owned())
+        })?;
+        if token.trim().is_empty() || token.chars().any(|c| c.is_whitespace() || c.is_control()) {
+            return Err(AuthError::InvalidConfig(
+                "postmark server token must be non-empty without whitespace or control characters"
+                    .to_owned(),
+            ));
+        }
+        let mut config = PostmarkConfig::new(token);
+        if let Some(stream) = &self.postmark_message_stream {
+            config = config.with_message_stream(stream.clone());
+        }
+        if let Some(base_url) = &self.postmark_base_url {
+            config = config.with_base_url(base_url.clone());
+        }
+        if let Some(timeout_secs) = self.postmark_timeout_secs {
+            config = config.with_timeout_secs(timeout_secs);
+        }
+        config
+            .validate()
+            .map_err(|error| AuthError::InvalidConfig(error.to_string()))?;
+        Ok(config)
+    }
+
     /// Validate the settings for the selected driver.
     ///
     /// # Errors
@@ -163,17 +229,7 @@ impl AuthMailSettings {
                 }
             }
             AuthMailDriver::Postmark => {
-                let token = self.postmark_token.as_deref().ok_or_else(|| {
-                    AuthError::InvalidConfig("postmark driver requires a server token".to_owned())
-                })?;
-                if token.trim().is_empty()
-                    || token.chars().any(|c| c.is_whitespace() || c.is_control())
-                {
-                    return Err(AuthError::InvalidConfig(
-                        "postmark server token must be non-empty without whitespace or control characters"
-                            .to_owned(),
-                    ));
-                }
+                self.postmark_config().map(|_| ())?;
             }
             AuthMailDriver::Custom(_) => {}
         }
@@ -242,12 +298,10 @@ pub fn configure_auth_mail(
             config.mail.default = "ses".to_owned();
         }
         AuthMailDriver::Postmark => {
-            let token = settings.postmark_token.as_deref().ok_or_else(|| {
-                AuthError::InvalidConfig("postmark driver requires a server token".to_owned())
-            })?;
+            let postmark = settings.postmark_config()?;
             config
                 .mail
-                .add_mailer(POSTMARK_DRIVER_NAME, postmark_mailer_config(PostmarkConfig::new(token)));
+                .add_mailer(POSTMARK_DRIVER_NAME, postmark_mailer_config(postmark));
             config.mail.default = POSTMARK_DRIVER_NAME.to_owned();
         }
         AuthMailDriver::Custom(name) => {
@@ -426,5 +480,57 @@ mod tests {
         // The auth mailer built from the same settings names the postmark mailer.
         let mailer = AuthMailService::from_config(settings.mail.clone()).expect("a valid mailer");
         assert_eq!(format!("{mailer:?}"), "AuthMailService { mailer: \"postmark\" }");
+    }
+
+    #[test]
+    fn postmark_overrides_survive_configure_auth_mail_and_keep_token_redacted() {
+        let settings = AuthMailSettings::postmark("auth@example.test", SERVER_TOKEN)
+            .with_postmark_message_stream("transactional-eu")
+            .with_postmark_base_url("https://postmark.internal.test")
+            .with_postmark_timeout_secs(25);
+        let debug = format!("{settings:?}");
+        assert!(!debug.contains(SERVER_TOKEN), "{debug}");
+        assert!(debug.contains("transactional-eu"), "{debug}");
+        assert!(debug.contains("https://postmark.internal.test"), "{debug}");
+        assert!(debug.contains("25"), "{debug}");
+
+        let mut config = laravel::config::Config::from_env(&Env::default());
+        configure_auth_mail(&mut config, &settings).expect("configure postmark overrides");
+
+        let stored = match config
+            .mail
+            .mailers
+            .get(POSTMARK_DRIVER_NAME)
+            .expect("postmark mailer registered")
+        {
+            MailerConfig::Custom(custom) => laravel::config::DriverSettings::downcast::<PostmarkConfig>(
+                custom.settings.as_ref(),
+                POSTMARK_DRIVER_NAME,
+            )
+            .expect("postmark settings stored"),
+            other => panic!("expected custom mailer config, got {other:?}"),
+        };
+        assert_eq!(stored.server_token, SERVER_TOKEN);
+        assert_eq!(stored.message_stream, "transactional-eu");
+        assert_eq!(stored.base_url, "https://postmark.internal.test");
+        assert_eq!(stored.timeout_secs, 25);
+
+        let mailers_debug = format!("{:?}", config.mail.mailers);
+        assert!(!mailers_debug.contains(SERVER_TOKEN), "{mailers_debug}");
+    }
+
+    #[test]
+    fn postmark_invalid_overrides_fail_validation() {
+        let bad_stream = AuthMailSettings::postmark("auth@example.test", SERVER_TOKEN)
+            .with_postmark_message_stream("bad stream");
+        assert!(bad_stream.validate().is_err());
+
+        let bad_url = AuthMailSettings::postmark("auth@example.test", SERVER_TOKEN)
+            .with_postmark_base_url("ftp://postmark.example.test");
+        assert!(bad_url.validate().is_err());
+
+        let bad_timeout = AuthMailSettings::postmark("auth@example.test", SERVER_TOKEN)
+            .with_postmark_timeout_secs(0);
+        assert!(bad_timeout.validate().is_err());
     }
 }

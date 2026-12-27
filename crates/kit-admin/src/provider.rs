@@ -18,13 +18,16 @@ use serde::{Deserialize, Serialize};
 
 use crate::authz::{
     ALL_ADMIN_PERMISSIONS, MODULE_ID, PERM_ACCOUNTS_READ, PERM_ADMIN_ACCESS, PERM_AUDIT_READ,
-    PERM_BILLING_MANAGE, PERM_BILLING_READ, PERM_FLAGS_MANAGE, PERM_FLAGS_READ, PERM_JOBS_READ,
+    PERM_BILLING_MANAGE, PERM_BILLING_READ, PERM_FLAGS_MANAGE, PERM_FLAGS_READ, PERM_JOBS_MANAGE,
+    PERM_JOBS_READ, PERM_LEADS_EXPORT, PERM_LEADS_READ, PERM_MAIL_MANAGE, PERM_MAIL_READ,
     PERM_USERS_MANAGE, PERM_USERS_READ,
 };
 use crate::dto::{
     AdminAccountsPageProps, AdminAuditPageProps, AdminBillingPageProps, AdminDashboardPageProps,
-    AdminFlagsPageProps, AdminJobsPageProps, AdminUserDetailPageProps, AdminUsersPageProps,
+    AdminFlagsPageProps, AdminJobsPageProps, AdminLeadsPageProps, AdminUserDetailPageProps,
+    AdminUsersPageProps,
 };
+use crate::mail_templates::AdminMailPageProps;
 
 /// Default route prefix for the administration pages.
 pub const DEFAULT_ROUTE_PREFIX: &str = "/admin";
@@ -51,7 +54,7 @@ pub fn normalize_prefix(prefix: &str) -> String {
 }
 
 /// Navigation entry identifiers, in canonical order.
-pub const ADMIN_NAV_IDS: [&str; 7] = [
+pub const ADMIN_NAV_IDS: [&str; 9] = [
     "admin.dashboard",
     "admin.users",
     "admin.accounts",
@@ -59,6 +62,8 @@ pub const ADMIN_NAV_IDS: [&str; 7] = [
     "admin.flags",
     "admin.audit",
     "admin.jobs",
+    "admin.leads",
+    "admin.mail",
 ];
 
 /// Configuration section for the admin module.
@@ -161,6 +166,24 @@ fn navigation_items(prefix: &str) -> Vec<NavItemDto> {
             Some(PERM_JOBS_READ.to_owned()),
             106,
         ),
+        NavItemDto::new(
+            ADMIN_NAV_IDS[7],
+            MODULE_ID,
+            "Leads",
+            format!("{base}/leads"),
+            "inbox",
+            Some(PERM_LEADS_READ.to_owned()),
+            107,
+        ),
+        NavItemDto::new(
+            ADMIN_NAV_IDS[8],
+            MODULE_ID,
+            "Mail",
+            format!("{base}/mail"),
+            "mail",
+            Some(PERM_MAIL_READ.to_owned()),
+            108,
+        ),
     ]
 }
 
@@ -176,11 +199,16 @@ fn permission_description(permission: &str) -> &'static str {
         PERM_FLAGS_MANAGE => "Create, update, and delete flags, rules, and experiments",
         PERM_AUDIT_READ => "Read the append-only platform audit log",
         PERM_JOBS_READ => "Read queued and failed jobs",
+        PERM_JOBS_MANAGE => "Retry retained failed jobs",
+        PERM_LEADS_READ => "Read public PWYW checkout leads",
+        PERM_LEADS_EXPORT => "Export public PWYW checkout leads as CSV",
+        PERM_MAIL_READ => "Read and preview platform email templates",
+        PERM_MAIL_MANAGE => "Update email templates and send test emails",
         _ => "Platform administration",
     }
 }
 
-fn page_contracts() -> [PageContractDef; 8] {
+fn page_contracts() -> [PageContractDef; 10] {
     [
         PageContractDef::new(
             AdminDashboardPageProps::COMPONENT,
@@ -222,6 +250,16 @@ fn page_contracts() -> [PageContractDef; 8] {
             "AdminJobsPageProps",
             MODULE_ID,
         ),
+        PageContractDef::new(
+            AdminLeadsPageProps::COMPONENT,
+            "AdminLeadsPageProps",
+            MODULE_ID,
+        ),
+        PageContractDef::new(
+            AdminMailPageProps::COMPONENT,
+            "AdminMailPageProps",
+            MODULE_ID,
+        ),
     ]
 }
 
@@ -229,8 +267,8 @@ fn page_contracts() -> [PageContractDef; 8] {
 ///
 /// Composes [`KitCoreServiceProvider`] and [`FlagsServiceProvider`] so a host
 /// that installs only this provider also gets the flags schema. Registers
-/// migrations, the module descriptor (`admin` depends on `flags`), the ten
-/// `admin.*` permissions, eight page contracts,
+/// migrations, the module descriptor (`admin` depends on `flags`), the fifteen
+/// `admin.*` permissions, ten page contracts,
 /// [`PostgresAuditHook`](crate::audit::PostgresAuditHook), [`AdminConfig`], and
 /// a singleton [`AdminService`](crate::service::AdminService).
 ///
@@ -395,12 +433,24 @@ mod tests {
         );
 
         let pages = app.resolve::<PageContractRegistry>().await;
-        assert_eq!(pages.all().len(), 8);
+        assert_eq!(pages.all().len(), 10);
         assert_eq!(
             pages
                 .component("Admin/Dashboard")
                 .map(|contract| contract.rust_type.as_str()),
             Some("AdminDashboardPageProps")
+        );
+        assert_eq!(
+            pages
+                .component("Admin/Leads")
+                .map(|contract| contract.rust_type.as_str()),
+            Some("AdminLeadsPageProps")
+        );
+        assert_eq!(
+            pages
+                .component("Admin/Mail")
+                .map(|contract| contract.rust_type.as_str()),
+            Some("AdminMailPageProps")
         );
 
         let config = app.resolve::<AdminConfig>().await;
@@ -436,10 +486,14 @@ mod tests {
     fn navigation_filters_platform_admin_entries_by_permission() {
         let all = platform_actor(&ALL_ADMIN_PERMISSIONS);
         let items = admin_navigation_for(&all, "/admin");
-        assert_eq!(items.len(), 7);
+        assert_eq!(items.len(), 9);
         assert_eq!(items[0].id, "admin.dashboard");
         assert_eq!(items[0].href, "/admin");
         assert_eq!(items[1].href, "/admin/users");
+        assert_eq!(items[7].id, "admin.leads");
+        assert_eq!(items[7].href, "/admin/leads");
+        assert_eq!(items[8].id, "admin.mail");
+        assert_eq!(items[8].href, "/admin/mail");
 
         let subset = platform_actor(&[PERM_ADMIN_ACCESS, PERM_FLAGS_MANAGE]);
         let items = admin_navigation_for(&subset, "/platform");
@@ -453,6 +507,29 @@ mod tests {
             .map(|item| item.id)
             .collect();
         assert_eq!(ids, vec!["admin.flags".to_owned()]);
+
+        let leads_only = platform_actor(&[PERM_LEADS_READ]);
+        let ids: Vec<String> = admin_navigation_for(&leads_only, "/admin")
+            .into_iter()
+            .map(|item| item.id)
+            .collect();
+        assert_eq!(ids, vec!["admin.leads".to_owned()]);
+
+        let mail_only = platform_actor(&[PERM_MAIL_READ]);
+        let ids: Vec<String> = admin_navigation_for(&mail_only, "/admin")
+            .into_iter()
+            .map(|item| item.id)
+            .collect();
+        assert_eq!(ids, vec!["admin.mail".to_owned()]);
+
+        assert!(
+            admin_navigation_for(&platform_actor(&[PERM_LEADS_EXPORT]), "/admin").is_empty(),
+            "leads.export alone must not expose the leads page"
+        );
+        assert!(
+            admin_navigation_for(&platform_actor(&[PERM_MAIL_MANAGE]), "/admin").is_empty(),
+            "mail.manage alone must not expose the mail page"
+        );
     }
 
     #[test]
@@ -460,7 +537,7 @@ mod tests {
         let all = platform_actor(&ALL_ADMIN_PERMISSIONS);
         for prefix in ["", "/", "   ", "admin", "/admin/", "//evil.com"] {
             let items = admin_navigation_for(&all, prefix);
-            assert_eq!(items.len(), 7, "{prefix:?}");
+            assert_eq!(items.len(), 9, "{prefix:?}");
             for item in &items {
                 assert!(item.href.starts_with('/'), "{prefix:?} -> {}", item.href);
                 assert!(!item.href.starts_with("//"), "{prefix:?} -> {}", item.href);

@@ -2,8 +2,8 @@
 //! for `laravel-rust-kit`.
 //!
 //! Provides:
-//! - Eight native Inertia `/admin/*` pages (dashboard, users, accounts,
-//!   billing, flags, audit, jobs) with TypeScript-exported props
+//! - Ten native Inertia `/admin/*` pages (dashboard, users, accounts,
+//!   billing, flags, audit, jobs, leads, mail) with TypeScript-exported props
 //! - [`AdminService`] wrapping [`kit_flags::FlagsService`] plus platform-admin
 //!   guard rails and audit emission
 //! - An append-only PostgreSQL 17 `kit_audit_events` store with
@@ -38,16 +38,21 @@ pub use audit::{
 };
 pub use authz::{
     ALL_ADMIN_PERMISSIONS, MODULE_ID, PERM_ADMIN_ACCESS, PERM_ACCOUNTS_READ, PERM_AUDIT_READ,
-    PERM_BILLING_MANAGE, PERM_BILLING_READ, PERM_FLAGS_MANAGE, PERM_FLAGS_READ, PERM_JOBS_READ,
+    PERM_BILLING_MANAGE, PERM_BILLING_READ, PERM_FLAGS_MANAGE, PERM_FLAGS_READ, PERM_JOBS_MANAGE,
+    PERM_JOBS_READ, PERM_LEADS_EXPORT, PERM_LEADS_READ, PERM_MAIL_MANAGE, PERM_MAIL_READ,
     PERM_USERS_MANAGE, PERM_USERS_READ, require_platform_admin,
 };
 pub use dto::{
     AccountsFilter, AdminAccountDto, AdminAccountsPageProps, AdminAuditPageProps,
     AdminBillingPageProps, AdminDashboardPageProps, AdminFailedJobDto, AdminFlagsPageProps,
-    AdminJobDto, AdminJobsPageProps, AdminPaymentDto, AdminSubscriptionDto, AdminUserDetailDto,
-    AdminUserDetailPageProps, AdminUserDto, AdminUsersPageProps, AuditEventDto, AuditFilter,
-    AuditFilterDto, BillingFilter, FlagEvaluationDto, JobsFilter, PaginationMeta, PaginationParams,
-    UsersFilter,
+    AdminJobDto, AdminJobsPageProps, AdminLeadDto, AdminLeadsPageProps, AdminPaymentDto,
+    AdminSubscriptionDto, AdminUserDetailDto, AdminUserDetailPageProps, AdminUserDto,
+    AdminUsersPageProps, AuditEventDto, AuditFilter, AuditFilterDto, BillingFilter,
+    FlagEvaluationDto, JobsFilter, LeadsFilter, PaginationMeta, PaginationParams, UsersFilter,
+};
+pub use mail_templates::{
+    AdminMailPageProps, EmailTemplateDto, EmailTemplatePreviewDto, MAIL_TEMPLATE_TYPE_FILES,
+    SendTestEmailResultDto,
 };
 pub use error::AdminError;
 pub use exports::{ADMIN_OWNED_TYPE_FILES, ADMIN_TYPE_FILES, export_admin_types};

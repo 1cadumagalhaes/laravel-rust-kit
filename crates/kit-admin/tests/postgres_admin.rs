@@ -23,12 +23,15 @@ use kit_admin::dto::{
     AdminUserDetailPageProps, AdminUsersPageProps, AuditFilter, BillingFilter, JobsFilter,
     LeadsFilter, UsersFilter,
 };
+use kit_admin::mail_templates::{
+    AUDIT_ACTION_MAIL_TEMPLATE_TEST_SENT, AUDIT_ACTION_MAIL_TEMPLATE_UPDATED, AdminMailPageProps,
+};
 use kit_admin::{
     ADMIN_OWNED_TYPE_FILES, ADMIN_TYPE_FILES, ALL_ADMIN_PERMISSIONS, AdminError, AdminService,
     AdminServiceProvider, PERM_ACCOUNTS_READ, PERM_ADMIN_ACCESS, PERM_AUDIT_READ,
     PERM_BILLING_MANAGE, PERM_BILLING_READ, PERM_FLAGS_MANAGE, PERM_FLAGS_READ, PERM_JOBS_READ,
-    PERM_USERS_MANAGE, PERM_USERS_READ, admin_navigation_for, export_admin_types,
-    normalize_prefix, register_admin_routes, register_admin_routes_with_prefix,
+    PERM_MAIL_MANAGE, PERM_MAIL_READ, PERM_USERS_MANAGE, PERM_USERS_READ, admin_navigation_for,
+    export_admin_types, normalize_prefix, register_admin_routes, register_admin_routes_with_prefix,
 };
 use kit_core::extensions::{AuditEvent, AuditRegistry};
 use kit_core::inertia::InertiaPage;
@@ -1985,7 +1988,7 @@ async fn test_15_provider_boots_once_and_registers_everything() {
         let pages = app
             .resolve::<kit_core::registries::PageContractRegistry>()
             .await;
-        assert_eq!(pages.all().len(), 8);
+        assert_eq!(pages.all().len(), 10);
         assert_eq!(AdminDashboardPageProps::COMPONENT, "Admin/Dashboard");
 
         let contracts = [
@@ -1995,11 +1998,30 @@ async fn test_15_provider_boots_once_and_registers_everything() {
             AdminFlagsPageProps::COMPONENT,
             AdminAuditPageProps::COMPONENT,
             AdminJobsPageProps::COMPONENT,
+            AdminLeadsPageProps::COMPONENT,
+            AdminMailPageProps::COMPONENT,
             AdminUserDetailPageProps::COMPONENT,
         ];
         for component in contracts {
             assert!(pages.component(component).is_some(), "{component}");
         }
+
+        let permissions = app
+            .resolve::<kit_core::registries::PermissionRegistry>()
+            .await;
+        assert_eq!(ALL_ADMIN_PERMISSIONS.len(), 15);
+        let mut registered: Vec<String> = permissions
+            .for_module("admin")
+            .into_iter()
+            .map(|permission| permission.key)
+            .collect();
+        registered.sort();
+        let mut expected: Vec<String> = ALL_ADMIN_PERMISSIONS
+            .iter()
+            .map(|permission| (*permission).to_owned())
+            .collect();
+        expected.sort();
+        assert_eq!(registered, expected);
 
         let _ = (
             PERM_USERS_READ,
@@ -2010,6 +2032,11 @@ async fn test_15_provider_boots_once_and_registers_everything() {
             PERM_AUDIT_READ,
             PERM_BILLING_READ,
             PERM_JOBS_READ,
+            PERM_JOBS_MANAGE,
+            PERM_LEADS_READ,
+            PERM_LEADS_EXPORT,
+            PERM_MAIL_READ,
+            PERM_MAIL_MANAGE,
             PERM_ADMIN_ACCESS,
         );
     })
@@ -2329,8 +2356,8 @@ async fn test_20_navigation_registry_never_exposes_admin_items() {
         );
         assert_eq!(
             admin_navigation_for(&platform_admin, "/admin").len(),
-            7,
-            "the platform admin still gets all seven entries"
+            9,
+            "the platform admin still gets all nine entries"
         );
     })
     .await;
@@ -3769,6 +3796,263 @@ async fn test_28_failed_job_retry_requires_manage_and_is_audited() {
             .await;
         assert_eq!(inertia.status(), StatusCode::SEE_OTHER);
         inertia.assert_redirect_to("/admin/jobs");
+    })
+    .await;
+}
+
+// ---------------------------------------------------------------------------
+// Test 26: email templates FORCE RLS and HTTP CRUD + test send
+// ---------------------------------------------------------------------------
+
+#[tokio::test]
+async fn test_26_email_templates_rls_and_http_crud() {
+    let app = full_app();
+    ensure_full_ready(&app).await;
+
+    app.scope(async || {
+        let admin = admin_connection();
+        let app_conn = db::default_connection().expect("app connection");
+
+        // 1. FORCE RLS is enabled on `kit_email_templates`.
+        let rls_flags = admin
+            .query(
+                "SELECT relrowsecurity, relforcerowsecurity
+                 FROM pg_class
+                 WHERE relname = 'kit_email_templates'",
+            )
+            .select_one_as::<(bool, bool)>()
+            .await
+            .expect("pg_class query")
+            .expect("kit_email_templates table exists");
+        assert_eq!(
+            rls_flags,
+            (true, true),
+            "kit_email_templates must have ENABLE and FORCE ROW LEVEL SECURITY"
+        );
+
+        // 2. GET /admin/mail enforces PERM_MAIL_READ and renders built-in defaults.
+        let forbidden_get = app
+            .get("/admin/mail")
+            .header("x-test-user-id", admin_header())
+            .header("x-test-platform-admin", "true")
+            .header("x-test-permissions", PERM_ADMIN_ACCESS)
+            .header("x-inertia", "true")
+            .await;
+        assert_eq!(forbidden_get.status(), StatusCode::FORBIDDEN);
+
+        let mail_page = app
+            .get("/admin/mail")
+            .header("x-test-user-id", admin_header())
+            .header("x-test-platform-admin", "true")
+            .header("x-test-permissions", PERM_MAIL_READ)
+            .header("x-inertia", "true")
+            .await;
+        mail_page.assert_ok();
+        let page_json = mail_page.json();
+        assert_eq!(page_json["component"], json!("Admin/Mail"));
+        assert!(
+            page_json["props"]["templates"]
+                .as_array()
+                .is_some_and(|templates| !templates.is_empty()),
+            "GET /admin/mail must include built-in defaults: {page_json}"
+        );
+
+        // 3. POST /admin/mail/preview escapes XSS and reports unknown variables.
+        let preview = app
+            .post("/admin/mail/preview")
+            .header("x-test-user-id", admin_header())
+            .header("x-test-platform-admin", "true")
+            .header("x-test-permissions", PERM_MAIL_READ)
+            .json(json!({
+                "templateKey": "welcome",
+                "locale": "en",
+                "subject": "Hi {{user_name}} {{mystery_var}}",
+                "bodyMarkdown": "<script>alert(1)</script>\n\nHello {{user_name}}!",
+                "variables": {
+                    "user_name": "<img src=x onerror=\"boom()\">"
+                }
+            }))
+            .await;
+        preview.assert_ok();
+        let preview_json = preview.json();
+        let html = preview_json["html"].as_str().expect("preview html");
+        assert!(!html.contains("<script>"), "{html}");
+        assert!(!html.contains("<img"), "{html}");
+        assert!(html.contains("&lt;script&gt;alert(1)&lt;/script&gt;"), "{html}");
+        assert_eq!(preview_json["unknownVariables"], json!(["mystery_var"]));
+
+        // 4. PUT /admin/mail/templates enforces PERM_MAIL_MANAGE and audits upserts.
+        let read_only_put = app
+            .put("/admin/mail/templates")
+            .header("x-test-user-id", admin_header())
+            .header("x-test-platform-admin", "true")
+            .header("x-test-permissions", PERM_MAIL_READ)
+            .json(json!({
+                "templateKey": "welcome",
+                "locale": "en",
+                "subject": "Blocked",
+                "bodyMarkdown": "Blocked",
+                "enabled": true
+            }))
+            .await;
+        assert_eq!(read_only_put.status(), StatusCode::FORBIDDEN);
+
+        let updated_before = admin
+            .query("SELECT count(*) FROM kit_audit_events WHERE action = $1")
+            .bind(AUDIT_ACTION_MAIL_TEMPLATE_UPDATED)
+            .scalar::<i64>()
+            .await
+            .expect("audit updated before")
+            .unwrap_or(0);
+
+        let enabled_upsert = app
+            .put("/admin/mail/templates")
+            .header("x-test-user-id", admin_header())
+            .header("x-test-platform-admin", "true")
+            .header("x-test-permissions", PERM_MAIL_MANAGE)
+            .json(json!({
+                "templateKey": "welcome",
+                "locale": "en",
+                "subject": "Custom Welcome {{app_name}}",
+                "bodyMarkdown": "Hello {{user_name}}!",
+                "enabled": true
+            }))
+            .await;
+        enabled_upsert.assert_ok();
+        let enabled_id = Uuid::parse_str(
+            enabled_upsert.json()["template"]["id"]
+                .as_str()
+                .expect("enabled template id"),
+        )
+        .expect("enabled template uuid");
+
+        let disabled_upsert = app
+            .put("/admin/mail/templates")
+            .header("x-test-user-id", admin_header())
+            .header("x-test-platform-admin", "true")
+            .header("x-test-permissions", PERM_MAIL_MANAGE)
+            .json(json!({
+                "templateKey": "welcome",
+                "locale": "pt-BR",
+                "subject": "Bem-vindo desativado {{app_name}}",
+                "bodyMarkdown": "Oi {{user_name}}!",
+                "enabled": false
+            }))
+            .await;
+        disabled_upsert.assert_ok();
+        let disabled_id = Uuid::parse_str(
+            disabled_upsert.json()["template"]["id"]
+                .as_str()
+                .expect("disabled template id"),
+        )
+        .expect("disabled template uuid");
+
+        let updated_after = admin
+            .query("SELECT count(*) FROM kit_audit_events WHERE action = $1")
+            .bind(AUDIT_ACTION_MAIL_TEMPLATE_UPDATED)
+            .scalar::<i64>()
+            .await
+            .expect("audit updated after")
+            .unwrap_or(0);
+        assert_eq!(updated_after, updated_before + 2);
+
+        // 5. Unscoped app_user sees only enabled=TRUE rows; writes are denied by RLS.
+        let visible_ids = app_conn
+            .query("SELECT id FROM kit_email_templates WHERE id IN ($1, $2)")
+            .bind(enabled_id)
+            .bind(disabled_id)
+            .select_as::<Uuid>()
+            .await
+            .expect("app_user select");
+        assert_eq!(visible_ids, vec![enabled_id]);
+
+        let blocked_insert = format!(
+            "INSERT INTO kit_email_templates (id, template_key, locale, subject, body_markdown, enabled) \
+             VALUES ('{}', 'magic_link', 'en', 'Hijack', 'Body', true)",
+            Uuid::now_v7()
+        );
+        assert_statement_fails_with_42501(&app_conn, &blocked_insert).await;
+
+        let updated_enabled_rows = app_conn
+            .query("UPDATE kit_email_templates SET subject = 'Hijack' WHERE id = $1")
+            .bind(enabled_id)
+            .update()
+            .await
+            .expect("app_user update enabled");
+        assert_eq!(updated_enabled_rows, 0);
+
+        let updated_disabled_rows = app_conn
+            .query("UPDATE kit_email_templates SET subject = 'Hijack' WHERE id = $1")
+            .bind(disabled_id)
+            .update()
+            .await
+            .expect("app_user update disabled");
+        assert_eq!(updated_disabled_rows, 0);
+
+        let deleted_enabled_rows = app_conn
+            .query("DELETE FROM kit_email_templates WHERE id = $1")
+            .bind(enabled_id)
+            .update()
+            .await
+            .expect("app_user delete enabled");
+        assert_eq!(deleted_enabled_rows, 0);
+
+        let deleted_disabled_rows = app_conn
+            .query("DELETE FROM kit_email_templates WHERE id = $1")
+            .bind(disabled_id)
+            .update()
+            .await
+            .expect("app_user delete disabled");
+        assert_eq!(deleted_disabled_rows, 0);
+
+        // 6. POST /admin/mail/test with PERM_MAIL_MANAGE succeeds via log mailer and audits.
+        let test_sent_before = admin
+            .query("SELECT count(*) FROM kit_audit_events WHERE action = $1")
+            .bind(AUDIT_ACTION_MAIL_TEMPLATE_TEST_SENT)
+            .scalar::<i64>()
+            .await
+            .expect("audit test sent before")
+            .unwrap_or(0);
+
+        let sent = app
+            .post("/admin/mail/test")
+            .header("x-test-user-id", admin_header())
+            .header("x-test-platform-admin", "true")
+            .header("x-test-permissions", PERM_MAIL_MANAGE)
+            .json(json!({
+                "to": "ada@example.test",
+                "templateKey": "welcome",
+                "locale": "en"
+            }))
+            .await;
+        sent.assert_ok();
+        let sent_json = sent.json();
+        assert_eq!(sent_json["ok"], json!(true));
+        assert_eq!(sent_json["result"]["to"], json!("ada@example.test"));
+        assert_eq!(sent_json["result"]["templateKey"], json!("welcome"));
+        assert_eq!(sent_json["result"]["locale"], json!("en"));
+
+        let test_sent_after = admin
+            .query("SELECT count(*) FROM kit_audit_events WHERE action = $1")
+            .bind(AUDIT_ACTION_MAIL_TEMPLATE_TEST_SENT)
+            .scalar::<i64>()
+            .await
+            .expect("audit test sent after")
+            .unwrap_or(0);
+        assert_eq!(test_sent_after, test_sent_before + 1);
+
+        // Clean up inserted overrides so shared test DB stays tidy.
+        let actor = platform_actor();
+        with_platform_admin_tx(&actor, async |tx| {
+            tx.query("DELETE FROM kit_email_templates WHERE id IN ($1, $2)")
+                .bind(enabled_id)
+                .bind(disabled_id)
+                .statement()
+                .await
+                .map_err(|error| AdminError::from_db_error(&error))
+        })
+        .await
+        .expect("cleanup email templates");
     })
     .await;
 }

@@ -9,6 +9,7 @@
 use kit_core::tenancy::{ActorContext, UserId};
 
 use crate::error::AdminError;
+pub use crate::mail_templates::{PERM_MAIL_MANAGE, PERM_MAIL_READ};
 
 /// Canonical module identifier.
 pub const MODULE_ID: &str = "admin";
@@ -50,7 +51,7 @@ pub const PERM_LEADS_READ: &str = "admin.leads.read";
 pub const PERM_LEADS_EXPORT: &str = "admin.leads.export";
 
 /// Every `kit-admin` permission, in canonical order.
-pub const ALL_ADMIN_PERMISSIONS: [&str; 13] = [
+pub const ALL_ADMIN_PERMISSIONS: [&str; 15] = [
     PERM_ADMIN_ACCESS,
     PERM_USERS_READ,
     PERM_USERS_MANAGE,
@@ -64,6 +65,8 @@ pub const ALL_ADMIN_PERMISSIONS: [&str; 13] = [
     PERM_JOBS_MANAGE,
     PERM_LEADS_READ,
     PERM_LEADS_EXPORT,
+    PERM_MAIL_READ,
+    PERM_MAIL_MANAGE,
 ];
 
 /// Require an authenticated platform administrator holding `permission`.
@@ -156,7 +159,7 @@ mod tests {
         for permission in ALL_ADMIN_PERMISSIONS {
             assert!(permission.starts_with("admin."), "{permission}");
         }
-        assert_eq!(ALL_ADMIN_PERMISSIONS.len(), 13);
+        assert_eq!(ALL_ADMIN_PERMISSIONS.len(), 15);
         let mut unique: Vec<&str> = ALL_ADMIN_PERMISSIONS.to_vec();
         unique.sort_unstable();
         unique.dedup();
@@ -194,5 +197,16 @@ mod tests {
         assert!(matches!(error, AdminError::Forbidden(_)));
         assert_eq!(error.status_code(), http::StatusCode::FORBIDDEN);
         assert_ne!(PERM_JOBS_READ, PERM_JOBS_MANAGE);
+    }
+
+    #[test]
+    fn mail_read_never_grants_mail_manage() {
+        let reader = actor(true, &[PERM_ADMIN_ACCESS, PERM_MAIL_READ]);
+        require_platform_admin(&reader, PERM_MAIL_READ).expect("read allowed");
+        let error = require_platform_admin(&reader, PERM_MAIL_MANAGE)
+            .expect_err("mail.read must not manage");
+        assert!(matches!(error, AdminError::Forbidden(_)));
+        assert_eq!(error.status_code(), http::StatusCode::FORBIDDEN);
+        assert_ne!(PERM_MAIL_READ, PERM_MAIL_MANAGE);
     }
 }

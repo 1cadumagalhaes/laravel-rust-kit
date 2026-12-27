@@ -375,9 +375,30 @@ fn resolve_env_mail_settings(env: &Env) -> Result<AuthMailSettings, AuthError> {
             from_address,
             env_string(env, "AWS_REGION").unwrap_or_else(|| "us-east-1".to_owned()),
         ),
+        "postmark" => {
+            let mut postmark = AuthMailSettings::postmark(
+                from_address,
+                env.get::<String>("POSTMARK_TOKEN").unwrap_or_default(),
+            );
+            if let Some(stream) = env_string(env, "POSTMARK_MESSAGE_STREAM") {
+                postmark = postmark.with_postmark_message_stream(stream);
+            }
+            if let Some(base_url) = env_string(env, "POSTMARK_BASE_URL") {
+                postmark = postmark.with_postmark_base_url(base_url);
+            }
+            if let Some(raw_timeout) = env_string(env, "POSTMARK_TIMEOUT_SECS") {
+                let timeout_secs = raw_timeout.parse::<u64>().map_err(|_| {
+                    AuthError::InvalidConfig(
+                        "POSTMARK_TIMEOUT_SECS must be a positive integer".to_owned(),
+                    )
+                })?;
+                postmark = postmark.with_postmark_timeout_secs(timeout_secs);
+            }
+            postmark
+        }
         other => {
             return Err(AuthError::InvalidConfig(format!(
-                "unsupported MAIL_MAILER `{other}` (expected log, smtp, resend, or ses)"
+                "unsupported MAIL_MAILER `{other}` (expected log, smtp, resend, ses, or postmark)"
             )));
         }
     };
@@ -404,6 +425,7 @@ impl ServiceProvider for AuthServiceProvider {
     fn providers(&self, providers: &mut Providers) {
         providers.add(KitCoreServiceProvider);
         providers.add(KitMailSmtpServiceProvider);
+        providers.add(kit_core::mail_postmark::KitMailPostmarkServiceProvider);
     }
 
     fn config(&self, config: &mut Config, env: &Env) {
@@ -1598,7 +1620,7 @@ mod tests {
 
     #[test]
     fn from_env_rejects_unknown_mail_mailer() {
-        let env = env_from(&[("MAIL_MAILER", "postmark")]);
+        let env = env_from(&[("MAIL_MAILER", "mailgun")]);
         let provider = AuthServiceProvider::from_env();
         let mut config = Config::from_env(&env);
         provider.config(&mut config, &env);
@@ -1608,6 +1630,96 @@ mod tests {
             .expect("unknown MAIL_MAILER must be captured for boot");
         assert!(
             error.to_string().contains("MAIL_MAILER"),
+            "unexpected error: {error}"
+        );
+    }
+
+    #[test]
+    fn from_env_reads_postmark_settings_with_custom_stream_base_url_and_timeout() {
+        let env = env_from(&[
+            ("MAIL_MAILER", "postmark"),
+            ("POSTMARK_TOKEN", "pm-env-secret-token"),
+            ("POSTMARK_MESSAGE_STREAM", "broadcast"),
+            ("POSTMARK_BASE_URL", "https://pm.internal.test"),
+            ("POSTMARK_TIMEOUT_SECS", "20"),
+            ("MAIL_FROM_ADDRESS", "noreply@example.test"),
+            ("MAIL_FROM_NAME", "Kit Mail"),
+        ]);
+        let provider = AuthServiceProvider::from_env();
+        let mut config = Config::from_env(&env);
+        provider.config(&mut config, &env);
+
+        assert!(lock(&provider.mail_config_error).is_none());
+        assert_eq!(config.mail.default, kit_core::mail_postmark::POSTMARK_DRIVER_NAME);
+        assert_eq!(config.mail.from.email(), "noreply@example.test");
+        assert_eq!(config.mail.from.name(), Some("Kit Mail"));
+
+        let settings = provider.active_mail_settings().expect("resolved mail");
+        assert_eq!(
+            settings.postmark_message_stream.as_deref(),
+            Some("broadcast")
+        );
+        assert_eq!(
+            settings.postmark_base_url.as_deref(),
+            Some("https://pm.internal.test")
+        );
+        assert_eq!(settings.postmark_timeout_secs, Some(20));
+
+        let debug = format!("{settings:?}");
+        assert!(!debug.contains("pm-env-secret-token"), "{debug}");
+        assert!(debug.contains("[redacted]"), "{debug}");
+    }
+
+    #[test]
+    fn from_env_rejects_postmark_without_token_or_invalid_timeout() {
+        let missing_token = env_from(&[("MAIL_MAILER", "postmark")]);
+        let provider = AuthServiceProvider::from_env();
+        let mut config = Config::from_env(&missing_token);
+        provider.config(&mut config, &missing_token);
+        let error = lock(&provider.mail_config_error)
+            .clone()
+            .expect("missing POSTMARK_TOKEN must fail boot");
+        assert!(
+            error.to_string().contains("server token"),
+            "unexpected error: {error}"
+        );
+
+        let bad_timeout = env_from(&[
+            ("MAIL_MAILER", "postmark"),
+            ("POSTMARK_TOKEN", "pm-env-secret-token"),
+            ("POSTMARK_TIMEOUT_SECS", "abc"),
+        ]);
+        let provider = AuthServiceProvider::from_env();
+        let mut config = Config::from_env(&bad_timeout);
+        provider.config(&mut config, &bad_timeout);
+        let error = lock(&provider.mail_config_error)
+            .clone()
+            .expect("invalid POSTMARK_TIMEOUT_SECS must fail boot");
+        assert!(
+            error.to_string().contains("POSTMARK_TIMEOUT_SECS"),
+            "unexpected error: {error}"
+        );
+    }
+
+    #[test]
+    fn from_env_honors_auth_registration_enabled_toggle() {
+        let disabled = env_from(&[("AUTH_REGISTRATION_ENABLED", "false")]);
+        let provider = AuthServiceProvider::from_env();
+        let mut config = Config::from_env(&disabled);
+        provider.config(&mut config, &disabled);
+        assert!(lock(&provider.env_config_error).is_none());
+        let resolved = config.get::<AuthConfig>().expect("auth config");
+        assert!(!resolved.registration_enabled);
+
+        let invalid = env_from(&[("AUTH_REGISTRATION_ENABLED", "maybe")]);
+        let provider = AuthServiceProvider::from_env();
+        let mut config = Config::from_env(&invalid);
+        provider.config(&mut config, &invalid);
+        let error = lock(&provider.env_config_error)
+            .clone()
+            .expect("invalid AUTH_REGISTRATION_ENABLED must be captured for boot");
+        assert!(
+            error.to_string().contains("AUTH_REGISTRATION_ENABLED"),
             "unexpected error: {error}"
         );
     }
