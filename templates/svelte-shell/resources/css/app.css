@@ -75,10 +75,10 @@
   --color-input: var(--input);
   --color-ring: var(--ring);
   --color-overlay: var(--overlay);
-  --radius-sm: calc(var(--radius) - 4px);
-  --radius-md: calc(var(--radius) - 2px);
-  --radius-lg: var(--radius);
-  --radius-xl: calc(var(--radius) + 4px);
+  --radius-sm: var(--kit-radius-sm, calc(var(--radius) - 4px));
+  --radius-md: var(--kit-radius-md, calc(var(--radius) - 2px));
+  --radius-lg: var(--kit-radius-lg, var(--radius));
+  --radius-xl: var(--kit-radius-xl, calc(var(--radius) + 4px));
 }
 
 /*
@@ -125,6 +125,21 @@
   --input: #64748b;
   --ring: #3730a3;
   --overlay: rgb(15 23 42 / 0.55);
+
+  /* Theme Studio axis defaults (overridden by `data-*` blocks below). */
+  --kit-radius-sm: 0.375rem;
+  --kit-radius-md: 0.5rem;
+  --kit-radius-lg: 0.625rem;
+  --kit-radius-xl: 0.875rem;
+  --shadow-card: 0 1px 2px 0 rgb(15 23 42 / 0.05);
+  --shadow-popover: 0 6px 18px -4px rgb(15 23 42 / 0.12), 0 2px 4px -2px rgb(15 23 42 / 0.06);
+  --border-width: 1px;
+  --card-border-color: var(--border);
+  --font-heading: var(--font-sans);
+  --font-chart: 'Instrument Sans', ui-sans-serif, system-ui, sans-serif;
+  --density-card-p: 1.5rem;
+  --density-gap: 1.5rem;
+  --icon-stroke: 1.75;
 }
 
 /* Default preset: Slate / Indigo (dark). */
@@ -531,6 +546,533 @@
     --border: #36222c;
     --input: #876f79;
     --ring: #fb7185;
+  }
+}
+
+/* -------------------------------------------------------------------------- */
+/* Theme Studio axes                                                          */
+/* -------------------------------------------------------------------------- */
+
+/*
+ * Every axis block below sits AFTER all five palette blocks on purpose.
+ * Light palette rules have specificity (0,2,0) and dark palette rules (0,3,0);
+ * mirroring those shapes (`.dark` / `@media` variants) makes the axis win on
+ * source order instead of losing to a palette's dark override.
+ */
+
+@layer components {
+  .kit-card {
+    border-style: solid;
+    border-width: var(--border-width, 1px);
+    border-color: var(--card-border-color, var(--border));
+    box-shadow: var(--shadow-card, 0 1px 2px 0 rgb(15 23 42 / 0.05));
+  }
+}
+
+/* Radius ------------------------------------------------------------------ */
+
+:root[data-radius='sharp'] {
+  --radius: 0px;
+  --kit-radius-sm: 0px;
+  --kit-radius-md: 0px;
+  --kit-radius-lg: 0px;
+  --kit-radius-xl: 0px;
+}
+
+:root[data-radius='compact'] {
+  --radius: 0.375rem;
+  --kit-radius-sm: 0.125rem;
+  --kit-radius-md: 0.25rem;
+  --kit-radius-lg: 0.375rem;
+  --kit-radius-xl: 0.5rem;
+}
+
+:root[data-radius='default'] {
+  --radius: 0.625rem;
+  --kit-radius-sm: 0.375rem;
+  --kit-radius-md: 0.5rem;
+  --kit-radius-lg: 0.625rem;
+  --kit-radius-xl: 0.875rem;
+}
+
+:root[data-radius='soft'] {
+  --radius: 0.95rem;
+  --kit-radius-sm: 0.55rem;
+  --kit-radius-md: 0.75rem;
+  --kit-radius-lg: 0.95rem;
+  --kit-radius-xl: 1.2rem;
+}
+
+:root[data-radius='pill'] {
+  --radius: 1.25rem;
+  --kit-radius-sm: 0.75rem;
+  --kit-radius-md: 1rem;
+  --kit-radius-lg: 1.25rem;
+  --kit-radius-xl: 1.5rem;
+}
+
+/* Shadow ------------------------------------------------------------------ */
+
+:root[data-shadow='flat'] {
+  --shadow-card: none;
+  --shadow-popover: 0 2px 8px -2px rgb(15 23 42 / 0.08);
+}
+
+:root[data-shadow='subtle'] {
+  --shadow-card: 0 1px 2px 0 rgb(15 23 42 / 0.05);
+  --shadow-popover: 0 6px 18px -4px rgb(15 23 42 / 0.12), 0 2px 4px -2px rgb(15 23 42 / 0.06);
+}
+
+:root[data-shadow='elevated'] {
+  --shadow-card: 0 10px 28px -8px rgb(15 23 42 / 0.14), 0 2px 6px -1px rgb(15 23 42 / 0.06);
+  --shadow-popover: 0 16px 36px -8px rgb(15 23 42 / 0.2), 0 4px 10px -2px rgb(15 23 42 / 0.08);
+}
+
+:root[data-shadow='brutal'] {
+  --shadow-card: 3px 3px 0 0 var(--foreground);
+  --shadow-popover: 4px 4px 0 0 var(--foreground);
+}
+
+:root.dark[data-shadow='flat'] {
+  --shadow-popover: 0 2px 10px -2px rgb(0 0 0 / 0.45);
+}
+
+:root.dark[data-shadow='subtle'] {
+  --shadow-card: 0 1px 2px 0 rgb(0 0 0 / 0.35);
+  --shadow-popover: 0 6px 18px -4px rgb(0 0 0 / 0.5), 0 2px 4px -2px rgb(0 0 0 / 0.3);
+}
+
+:root.dark[data-shadow='elevated'] {
+  --shadow-card: 0 10px 28px -8px rgb(0 0 0 / 0.55), 0 2px 6px -1px rgb(0 0 0 / 0.4);
+  --shadow-popover: 0 16px 36px -8px rgb(0 0 0 / 0.6), 0 4px 10px -2px rgb(0 0 0 / 0.45);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not(.light)[data-shadow='flat'] {
+    --shadow-popover: 0 2px 10px -2px rgb(0 0 0 / 0.45);
+  }
+
+  :root:not(.light)[data-shadow='subtle'] {
+    --shadow-card: 0 1px 2px 0 rgb(0 0 0 / 0.35);
+    --shadow-popover: 0 6px 18px -4px rgb(0 0 0 / 0.5), 0 2px 4px -2px rgb(0 0 0 / 0.3);
+  }
+
+  :root:not(.light)[data-shadow='elevated'] {
+    --shadow-card: 0 10px 28px -8px rgb(0 0 0 / 0.55), 0 2px 6px -1px rgb(0 0 0 / 0.4);
+    --shadow-popover: 0 16px 36px -8px rgb(0 0 0 / 0.6), 0 4px 10px -2px rgb(0 0 0 / 0.45);
+  }
+}
+
+/* Border ------------------------------------------------------------------ */
+
+/*
+ * `--border` stays a concrete hex value on every axis so the ECharts canvas
+ * resolver (`readCssColor` in `charts/echarts-setup.ts`) can parse it; never
+ * `color-mix()` or `var()` here.
+ */
+:root[data-border='subtle'] {
+  --border-width: 1px;
+  --card-border-color: var(--border);
+}
+
+:root[data-border='crisp'] {
+  --border-width: 1px;
+  --border: #7c8ba1;
+  --card-border-color: #7c8ba1;
+}
+
+/*
+ * `#7c8ba1` (light) and `#64748b` (dark) both clear WCAG 2.2 AA SC 1.4.11
+ * (>= 3.0:1) against `--background` and `--card` in every preset: light
+ * >= 3.29:1, dark >= 3.67:1.
+ */
+:root.dark[data-border='crisp'] {
+  --border: #64748b;
+  --card-border-color: #64748b;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not(.light)[data-border='crisp'] {
+    --border: #64748b;
+    --card-border-color: #64748b;
+  }
+}
+
+:root[data-border='strong'] {
+  --border-width: 2px;
+  --border: #0f172a;
+  --card-border-color: var(--foreground);
+}
+
+:root.dark[data-border='strong'] {
+  --border: #cbd5e1;
+  --card-border-color: var(--foreground);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not(.light)[data-border='strong'] {
+    --border: #cbd5e1;
+    --card-border-color: var(--foreground);
+  }
+}
+
+/*
+ * The strong border reaches inputs and radio cards too, but never shrinks a
+ * control below the 40px (`min-h-10`) touch target.
+ */
+:root[data-border='strong']
+  :is(.kit-card, input.border, select.border, textarea.border, [role='radio'].border, .kit-surface-bordered) {
+  border-width: var(--border-width);
+}
+
+/* Font -------------------------------------------------------------------- */
+
+:root[data-font='instrument'] {
+  --font-sans:
+    'Instrument Sans', ui-sans-serif, system-ui, sans-serif, 'Apple Color Emoji', 'Segoe UI Emoji',
+    'Segoe UI Symbol', 'Noto Color Emoji';
+  --font-heading: var(--font-sans);
+  --font-chart: 'Instrument Sans', ui-sans-serif, system-ui, sans-serif;
+}
+
+:root[data-font='editorial'] {
+  --font-heading: 'Instrument Serif', ui-serif, Georgia, serif;
+  --font-chart: 'Instrument Sans', ui-sans-serif, system-ui, sans-serif;
+}
+
+:root[data-font='system'] {
+  --font-sans: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  --font-heading: var(--font-sans);
+  --font-chart: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+}
+
+:root[data-font='mono'] {
+  --font-mono-ui: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  --font-heading: var(--font-mono-ui);
+  --font-chart: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+}
+
+/*
+ * Unlayered on purpose: these beat Tailwind's `font-semibold` utility so the
+ * 400-weight Instrument Serif headline never gets a synthetic faux-bold.
+ */
+:root[data-font='editorial'] :where(h1, h2, h3) {
+  font-family: var(--font-heading);
+  font-weight: 400;
+  letter-spacing: -0.015em;
+}
+
+:root[data-font='mono'] :where(h1, h2, h3) {
+  font-family: var(--font-mono-ui);
+  letter-spacing: -0.03em;
+}
+
+:root[data-font='mono']
+  :where(button, input, select, textarea, [role='radio'], [role='tab'], .kit-badge) {
+  font-family: var(--font-mono-ui);
+}
+
+/* Density ----------------------------------------------------------------- */
+
+:root[data-density='compact'] {
+  --density-card-p: 1rem;
+  --density-gap: 1rem;
+}
+
+:root[data-density='comfortable'] {
+  --density-card-p: 1.5rem;
+  --density-gap: 1.5rem;
+}
+
+:root[data-density='spacious'] {
+  --density-card-p: 2rem;
+  --density-gap: 2rem;
+}
+
+:root[data-density='compact'] .kit-card > .p-6,
+:root[data-density='spacious'] .kit-card > .p-6 {
+  padding: var(--density-card-p);
+}
+
+:root[data-density='compact'] .kit-card > .p-6.pt-0,
+:root[data-density='spacious'] .kit-card > .p-6.pt-0 {
+  padding-top: 0;
+}
+
+:root[data-density='compact'] :is(.kit-density-stack, main#main-content > div > .grid.gap-6),
+:root[data-density='spacious'] :is(.kit-density-stack, main#main-content > div > .grid.gap-6) {
+  gap: var(--density-gap);
+}
+
+/* Sidebar ---------------------------------------------------------------- */
+
+/* `canvas` blends the sidebar into the page background for every palette. */
+:root[data-sidebar='canvas'] {
+  --sidebar: var(--background);
+  --sidebar-foreground: var(--foreground);
+  --sidebar-border: var(--border);
+  --sidebar-accent: var(--secondary);
+  --sidebar-accent-foreground: var(--foreground);
+}
+
+:root.dark[data-sidebar='canvas'] {
+  --sidebar: var(--background);
+  --sidebar-foreground: var(--foreground);
+  --sidebar-border: var(--border);
+  --sidebar-accent: var(--secondary);
+  --sidebar-accent-foreground: var(--foreground);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not(.light)[data-sidebar='canvas'] {
+    --sidebar: var(--background);
+    --sidebar-foreground: var(--foreground);
+    --sidebar-border: var(--border);
+    --sidebar-accent: var(--secondary);
+    --sidebar-accent-foreground: var(--foreground);
+  }
+}
+
+/*
+ * `inverted` keeps a high-contrast dark executive sidebar in light mode too,
+ * so every palette needs its own ink and highlight colors.
+ */
+:root[data-sidebar='inverted'] {
+  --sidebar: #0f172a;
+  --sidebar-foreground: #f1f5f9;
+  --sidebar-border: #1e293b;
+  --sidebar-accent: #1e293b;
+  --sidebar-accent-foreground: #f8fafc;
+  --sidebar-inverted-muted: #cbd5e1;
+  --sidebar-inverted-primary: #818cf8;
+  --sidebar-inverted-primary-foreground: #0b1120;
+}
+
+:root:is([data-theme='default'], :not([data-theme]))[data-sidebar='inverted'] {
+  --sidebar: #0f172a;
+  --sidebar-foreground: #f1f5f9;
+  --sidebar-border: #1e293b;
+  --sidebar-accent: #1e293b;
+  --sidebar-accent-foreground: #f8fafc;
+  --sidebar-inverted-muted: #cbd5e1;
+  --sidebar-inverted-primary: #818cf8;
+  --sidebar-inverted-primary-foreground: #0b1120;
+}
+
+:root[data-theme='zinc'][data-sidebar='inverted'] {
+  --sidebar: #09090b;
+  --sidebar-foreground: #fafafa;
+  --sidebar-border: #27272a;
+  --sidebar-accent: #27272a;
+  --sidebar-accent-foreground: #fafafa;
+  --sidebar-inverted-muted: #a1a1aa;
+  --sidebar-inverted-primary: #fafafa;
+  --sidebar-inverted-primary-foreground: #09090b;
+}
+
+:root[data-theme='emerald'][data-sidebar='inverted'] {
+  --sidebar: #062018;
+  --sidebar-foreground: #ecf5f1;
+  --sidebar-border: #163a2e;
+  --sidebar-accent: #113227;
+  --sidebar-accent-foreground: #f0f8f4;
+  --sidebar-inverted-muted: #b4cdc2;
+  --sidebar-inverted-primary: #34d399;
+  --sidebar-inverted-primary-foreground: #062018;
+}
+
+:root[data-theme='amber'][data-sidebar='inverted'] {
+  --sidebar: #18130e;
+  --sidebar-foreground: #f5f2ed;
+  --sidebar-border: #332920;
+  --sidebar-accent: #2b221a;
+  --sidebar-accent-foreground: #faf7f2;
+  --sidebar-inverted-muted: #d6cec2;
+  --sidebar-inverted-primary: #fbbf24;
+  --sidebar-inverted-primary-foreground: #1c1306;
+}
+
+:root[data-theme='rose'][data-sidebar='inverted'] {
+  --sidebar: #1c1016;
+  --sidebar-foreground: #f7eef2;
+  --sidebar-border: #38202c;
+  --sidebar-accent: #2f1b25;
+  --sidebar-accent-foreground: #faf2f5;
+  --sidebar-inverted-muted: #d9c4cd;
+  --sidebar-inverted-primary: #fb7185;
+  --sidebar-inverted-primary-foreground: #240710;
+}
+
+/* Dark mode re-asserts the same inked sidebar so palette dark rules never win. */
+:root.dark[data-theme='default'][data-sidebar='inverted'],
+:root.dark:not([data-theme])[data-sidebar='inverted'] {
+  --sidebar: #0f172a;
+  --sidebar-foreground: #f1f5f9;
+  --sidebar-border: #1e293b;
+  --sidebar-accent: #1e293b;
+  --sidebar-accent-foreground: #f8fafc;
+  --sidebar-inverted-muted: #cbd5e1;
+  --sidebar-inverted-primary: #818cf8;
+  --sidebar-inverted-primary-foreground: #0b1120;
+}
+
+:root.dark[data-theme='zinc'][data-sidebar='inverted'] {
+  --sidebar: #09090b;
+  --sidebar-foreground: #fafafa;
+  --sidebar-border: #27272a;
+  --sidebar-accent: #27272a;
+  --sidebar-accent-foreground: #fafafa;
+  --sidebar-inverted-muted: #a1a1aa;
+  --sidebar-inverted-primary: #fafafa;
+  --sidebar-inverted-primary-foreground: #09090b;
+}
+
+:root.dark[data-theme='emerald'][data-sidebar='inverted'] {
+  --sidebar: #062018;
+  --sidebar-foreground: #ecf5f1;
+  --sidebar-border: #163a2e;
+  --sidebar-accent: #113227;
+  --sidebar-accent-foreground: #f0f8f4;
+  --sidebar-inverted-muted: #b4cdc2;
+  --sidebar-inverted-primary: #34d399;
+  --sidebar-inverted-primary-foreground: #062018;
+}
+
+:root.dark[data-theme='amber'][data-sidebar='inverted'] {
+  --sidebar: #18130e;
+  --sidebar-foreground: #f5f2ed;
+  --sidebar-border: #332920;
+  --sidebar-accent: #2b221a;
+  --sidebar-accent-foreground: #faf7f2;
+  --sidebar-inverted-muted: #d6cec2;
+  --sidebar-inverted-primary: #fbbf24;
+  --sidebar-inverted-primary-foreground: #1c1306;
+}
+
+:root.dark[data-theme='rose'][data-sidebar='inverted'] {
+  --sidebar: #1c1016;
+  --sidebar-foreground: #f7eef2;
+  --sidebar-border: #38202c;
+  --sidebar-accent: #2f1b25;
+  --sidebar-accent-foreground: #faf2f5;
+  --sidebar-inverted-muted: #d9c4cd;
+  --sidebar-inverted-primary: #fb7185;
+  --sidebar-inverted-primary-foreground: #240710;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not(.light)[data-theme='default'][data-sidebar='inverted'],
+  :root:not(.light):not([data-theme])[data-sidebar='inverted'] {
+    --sidebar: #0f172a;
+    --sidebar-foreground: #f1f5f9;
+    --sidebar-border: #1e293b;
+    --sidebar-accent: #1e293b;
+    --sidebar-accent-foreground: #f8fafc;
+    --sidebar-inverted-muted: #cbd5e1;
+    --sidebar-inverted-primary: #818cf8;
+    --sidebar-inverted-primary-foreground: #0b1120;
+  }
+
+  :root:not(.light)[data-theme='zinc'][data-sidebar='inverted'] {
+    --sidebar: #09090b;
+    --sidebar-foreground: #fafafa;
+    --sidebar-border: #27272a;
+    --sidebar-accent: #27272a;
+    --sidebar-accent-foreground: #fafafa;
+    --sidebar-inverted-muted: #a1a1aa;
+    --sidebar-inverted-primary: #fafafa;
+    --sidebar-inverted-primary-foreground: #09090b;
+  }
+
+  :root:not(.light)[data-theme='emerald'][data-sidebar='inverted'] {
+    --sidebar: #062018;
+    --sidebar-foreground: #ecf5f1;
+    --sidebar-border: #163a2e;
+    --sidebar-accent: #113227;
+    --sidebar-accent-foreground: #f0f8f4;
+    --sidebar-inverted-muted: #b4cdc2;
+    --sidebar-inverted-primary: #34d399;
+    --sidebar-inverted-primary-foreground: #062018;
+  }
+
+  :root:not(.light)[data-theme='amber'][data-sidebar='inverted'] {
+    --sidebar: #18130e;
+    --sidebar-foreground: #f5f2ed;
+    --sidebar-border: #332920;
+    --sidebar-accent: #2b221a;
+    --sidebar-accent-foreground: #faf7f2;
+    --sidebar-inverted-muted: #d6cec2;
+    --sidebar-inverted-primary: #fbbf24;
+    --sidebar-inverted-primary-foreground: #1c1306;
+  }
+
+  :root:not(.light)[data-theme='rose'][data-sidebar='inverted'] {
+    --sidebar: #1c1016;
+    --sidebar-foreground: #f7eef2;
+    --sidebar-border: #38202c;
+    --sidebar-accent: #2f1b25;
+    --sidebar-accent-foreground: #faf2f5;
+    --sidebar-inverted-muted: #d9c4cd;
+    --sidebar-inverted-primary: #fb7185;
+    --sidebar-inverted-primary-foreground: #240710;
+  }
+}
+
+/*
+ * Re-point the semantic tokens only inside the sidebar surfaces so inactive
+ * nav links, the active pill and `AccountSwitcher`'s translucent chip stay at
+ * or above 4.5:1 AA. Scoped to the sidebar, so `<main>` and portaled dropdowns
+ * keep the page-level palette.
+ */
+:root[data-sidebar='inverted']
+  :is(aside.bg-sidebar, #app-sidebar, div.sticky.bg-sidebar, .kit-sidebar-preview) {
+  --muted-foreground: var(--sidebar-inverted-muted);
+  --muted: var(--sidebar-accent);
+  --primary: var(--sidebar-inverted-primary);
+  --primary-foreground: var(--sidebar-inverted-primary-foreground);
+  --background: var(--sidebar-accent);
+  --ring: var(--sidebar-inverted-primary);
+}
+
+/* Icon stroke ------------------------------------------------------------ */
+
+:root[data-icon-stroke='thin'] {
+  --icon-stroke: 1.5;
+}
+
+:root[data-icon-stroke='regular'] {
+  --icon-stroke: 1.75;
+}
+
+:root[data-icon-stroke='bold'] {
+  --icon-stroke: 2.15;
+}
+
+svg.lucide {
+  stroke-width: var(--icon-stroke, 1.75);
+}
+
+/* Style pack picker grid -------------------------------------------------- */
+
+.style-pack-container {
+  container-type: inline-size;
+}
+
+.style-pack-grid {
+  display: grid;
+  gap: 0.875rem;
+  grid-template-columns: minmax(0, 1fr);
+}
+
+@container (min-width: 460px) {
+  .style-pack-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@container (min-width: 720px) {
+  .style-pack-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
   }
 }
 

@@ -1,6 +1,28 @@
-import type { ThemePreference, ThemePreset } from '@/types/pages';
+import type {
+  ThemeBorder,
+  ThemeDensity,
+  ThemeFont,
+  ThemeIconStroke,
+  ThemePreference,
+  ThemePreset,
+  ThemeRadius,
+  ThemeShadow,
+  ThemeSidebar,
+  ThemeStyle,
+} from '@/types/pages';
 
-export type { ThemePreference, ThemePreset } from '@/types/pages';
+export type {
+  ThemeBorder,
+  ThemeDensity,
+  ThemeFont,
+  ThemeIconStroke,
+  ThemePreference,
+  ThemePreset,
+  ThemeRadius,
+  ThemeShadow,
+  ThemeSidebar,
+  ThemeStyle,
+} from '@/types/pages';
 
 export interface ThemePresetSwatches {
   primary: string;
@@ -20,6 +42,49 @@ export interface ThemePresetMeta {
   descriptionKey: string;
   light: ThemePresetSwatches;
   dark: ThemePresetSwatches;
+}
+
+/** The eight Theme Studio axes, each mirrored onto `<html data-*>`. */
+export interface ThemeAxes {
+  preset: ThemePreset;
+  radius: ThemeRadius;
+  shadow: ThemeShadow;
+  border: ThemeBorder;
+  font: ThemeFont;
+  density: ThemeDensity;
+  sidebar: ThemeSidebar;
+  iconStroke: ThemeIconStroke;
+}
+
+/** Swatches used to preview an inverted sidebar inside a style pack card. */
+export interface ThemeStylePackInvertedSwatches {
+  sidebar: string;
+  sidebarForeground: string;
+  sidebarBorder: string;
+  sidebarAccent: string;
+  mutedForeground: string;
+  primary: string;
+}
+
+export interface ThemeStylePackMeta {
+  id: ThemeStyle;
+  nameKey: string;
+  descriptionKey: string;
+  traitsKeys: readonly [string, string];
+  axes: ThemeAxes;
+  invertedSidebar: ThemeStylePackInvertedSwatches;
+}
+
+/** Axis values a server session may echo back, plus the pack they came from. */
+export interface ServerThemeAxes {
+  style?: ThemeStyle | null;
+  radius?: ThemeRadius | null;
+  shadow?: ThemeShadow | null;
+  border?: ThemeBorder | null;
+  font?: ThemeFont | null;
+  density?: ThemeDensity | null;
+  sidebar?: ThemeSidebar | null;
+  iconStroke?: ThemeIconStroke | null;
 }
 
 const DEFAULT_THEME_PRESET: ThemePresetMeta = {
@@ -162,12 +227,210 @@ export const THEME_PRESETS: readonly ThemePresetMeta[] = [
   },
 ] as const;
 
+/** Inverted-sidebar swatches, kept byte-identical to the `app.css` values. */
+const INVERTED_DEFAULT: ThemeStylePackInvertedSwatches = {
+  sidebar: '#0f172a',
+  sidebarForeground: '#f1f5f9',
+  sidebarBorder: '#1e293b',
+  sidebarAccent: '#1e293b',
+  mutedForeground: '#cbd5e1',
+  primary: '#818cf8',
+};
+
+const INVERTED_ZINC: ThemeStylePackInvertedSwatches = {
+  sidebar: '#09090b',
+  sidebarForeground: '#fafafa',
+  sidebarBorder: '#27272a',
+  sidebarAccent: '#27272a',
+  mutedForeground: '#a1a1aa',
+  primary: '#fafafa',
+};
+
+const INVERTED_AMBER: ThemeStylePackInvertedSwatches = {
+  sidebar: '#18130e',
+  sidebarForeground: '#f5f2ed',
+  sidebarBorder: '#332920',
+  sidebarAccent: '#2b221a',
+  mutedForeground: '#d6cec2',
+  primary: '#fbbf24',
+};
+
+const INVERTED_EMERALD: ThemeStylePackInvertedSwatches = {
+  sidebar: '#062018',
+  sidebarForeground: '#ecf5f1',
+  sidebarBorder: '#163a2e',
+  sidebarAccent: '#113227',
+  mutedForeground: '#b4cdc2',
+  primary: '#34d399',
+};
+
+const INVERTED_ROSE: ThemeStylePackInvertedSwatches = {
+  sidebar: '#1c1016',
+  sidebarForeground: '#f7eef2',
+  sidebarBorder: '#38202c',
+  sidebarAccent: '#2f1b25',
+  mutedForeground: '#d9c4cd',
+  primary: '#fb7185',
+};
+
+/** Inverted sidebar background per preset, mirroring the `app.css` hexes. */
+const INVERTED_SIDEBAR_BY_PRESET: Record<ThemePreset, string> = {
+  default: INVERTED_DEFAULT.sidebar,
+  zinc: INVERTED_ZINC.sidebar,
+  emerald: INVERTED_EMERALD.sidebar,
+  amber: INVERTED_AMBER.sidebar,
+  rose: INVERTED_ROSE.sidebar,
+};
+
+/** Inverted sidebar background the given preset paints in the Studio preview. */
+export function invertedSidebarSwatchFor(preset: ThemePreset): string {
+  return INVERTED_SIDEBAR_BY_PRESET[preset] ?? INVERTED_DEFAULT.sidebar;
+}
+
+/** Curated one-click combinations of the eight Theme Studio axes. */
+export const THEME_STYLE_PACKS: readonly ThemeStylePackMeta[] = [
+  {
+    id: 'default',
+    nameKey: 'themeStudio.pack.default.name',
+    descriptionKey: 'themeStudio.pack.default.desc',
+    traitsKeys: ['themeStudio.pack.default.trait1', 'themeStudio.pack.default.trait2'],
+    axes: {
+      preset: 'default',
+      radius: 'default',
+      shadow: 'subtle',
+      border: 'subtle',
+      font: 'instrument',
+      density: 'comfortable',
+      sidebar: 'tinted',
+      iconStroke: 'regular',
+    },
+    invertedSidebar: INVERTED_DEFAULT,
+  },
+  {
+    id: 'precision',
+    nameKey: 'themeStudio.pack.precision.name',
+    descriptionKey: 'themeStudio.pack.precision.desc',
+    traitsKeys: ['themeStudio.pack.precision.trait1', 'themeStudio.pack.precision.trait2'],
+    axes: {
+      preset: 'zinc',
+      radius: 'compact',
+      shadow: 'flat',
+      border: 'crisp',
+      font: 'mono',
+      density: 'compact',
+      sidebar: 'canvas',
+      iconStroke: 'thin',
+    },
+    invertedSidebar: INVERTED_ZINC,
+  },
+  {
+    id: 'editorial',
+    nameKey: 'themeStudio.pack.editorial.name',
+    descriptionKey: 'themeStudio.pack.editorial.desc',
+    traitsKeys: ['themeStudio.pack.editorial.trait1', 'themeStudio.pack.editorial.trait2'],
+    axes: {
+      preset: 'amber',
+      radius: 'sharp',
+      shadow: 'flat',
+      border: 'crisp',
+      font: 'editorial',
+      density: 'spacious',
+      sidebar: 'canvas',
+      iconStroke: 'thin',
+    },
+    invertedSidebar: INVERTED_AMBER,
+  },
+  {
+    id: 'forest',
+    nameKey: 'themeStudio.pack.forest.name',
+    descriptionKey: 'themeStudio.pack.forest.desc',
+    traitsKeys: ['themeStudio.pack.forest.trait1', 'themeStudio.pack.forest.trait2'],
+    axes: {
+      preset: 'emerald',
+      radius: 'default',
+      shadow: 'elevated',
+      border: 'subtle',
+      font: 'instrument',
+      density: 'comfortable',
+      sidebar: 'inverted',
+      iconStroke: 'regular',
+    },
+    invertedSidebar: INVERTED_EMERALD,
+  },
+  {
+    id: 'brutal',
+    nameKey: 'themeStudio.pack.brutal.name',
+    descriptionKey: 'themeStudio.pack.brutal.desc',
+    traitsKeys: ['themeStudio.pack.brutal.trait1', 'themeStudio.pack.brutal.trait2'],
+    axes: {
+      preset: 'rose',
+      radius: 'sharp',
+      shadow: 'brutal',
+      border: 'strong',
+      font: 'mono',
+      density: 'comfortable',
+      sidebar: 'tinted',
+      iconStroke: 'bold',
+    },
+    invertedSidebar: INVERTED_ROSE,
+  },
+  {
+    id: 'soft',
+    nameKey: 'themeStudio.pack.soft.name',
+    descriptionKey: 'themeStudio.pack.soft.desc',
+    traitsKeys: ['themeStudio.pack.soft.trait1', 'themeStudio.pack.soft.trait2'],
+    axes: {
+      preset: 'default',
+      radius: 'pill',
+      shadow: 'elevated',
+      border: 'subtle',
+      font: 'instrument',
+      density: 'spacious',
+      sidebar: 'tinted',
+      iconStroke: 'regular',
+    },
+    invertedSidebar: INVERTED_DEFAULT,
+  },
+] as const;
+
 const STORAGE_KEY = 'svelte-shell:theme';
 const STORAGE_PRESET_KEY = 'svelte-shell:theme-preset';
+const STORAGE_RADIUS_KEY = 'svelte-shell:theme-radius';
+const STORAGE_SHADOW_KEY = 'svelte-shell:theme-shadow';
+const STORAGE_BORDER_KEY = 'svelte-shell:theme-border';
+const STORAGE_FONT_KEY = 'svelte-shell:theme-font';
+const STORAGE_DENSITY_KEY = 'svelte-shell:theme-density';
+const STORAGE_SIDEBAR_KEY = 'svelte-shell:theme-sidebar';
+const STORAGE_ICON_STROKE_KEY = 'svelte-shell:theme-icon-stroke';
+
+/** Axis values applied when nothing is stored and no server choice exists. */
+const DEFAULT_AXES: ThemeAxes = {
+  preset: 'default',
+  radius: 'default',
+  shadow: 'subtle',
+  border: 'subtle',
+  font: 'instrument',
+  density: 'comfortable',
+  sidebar: 'tinted',
+  iconStroke: 'regular',
+};
+
+/**
+ * Shared with the standalone landing template (`templates/landing`), which
+ * persists its scheme under this key. When the shell is mounted inside the
+ * landing page (`<html data-lp-theme>`) both surfaces stay in sync.
+ */
 const LP_SCHEME_STORAGE_KEY = 'lrk-landing:scheme';
 
 let preference = $state<ThemePreference>('system');
-let presetState = $state<ThemePreset>('default');
+let presetState = $state<ThemePreset>(DEFAULT_AXES.preset);
+let radiusState = $state<ThemeRadius>(DEFAULT_AXES.radius);
+let shadowState = $state<ThemeShadow>(DEFAULT_AXES.shadow);
+let borderState = $state<ThemeBorder>(DEFAULT_AXES.border);
+let fontState = $state<ThemeFont>(DEFAULT_AXES.font);
+let densityState = $state<ThemeDensity>(DEFAULT_AXES.density);
+let sidebarState = $state<ThemeSidebar>(DEFAULT_AXES.sidebar);
+let iconStrokeState = $state<ThemeIconStroke>(DEFAULT_AXES.iconStroke);
 let systemPrefersDark = $state(false);
 let mediaQuery: MediaQueryList | null = null;
 let initialized = false;
@@ -186,10 +449,74 @@ export function isThemePreset(value: string | null | undefined): value is ThemeP
   );
 }
 
+export function isThemeStyle(value: string | null | undefined): value is ThemeStyle {
+  return (
+    value === 'default' ||
+    value === 'precision' ||
+    value === 'editorial' ||
+    value === 'forest' ||
+    value === 'brutal' ||
+    value === 'soft'
+  );
+}
+
+export function isThemeRadius(value: string | null | undefined): value is ThemeRadius {
+  return (
+    value === 'sharp' ||
+    value === 'compact' ||
+    value === 'default' ||
+    value === 'soft' ||
+    value === 'pill'
+  );
+}
+
+export function isThemeShadow(value: string | null | undefined): value is ThemeShadow {
+  return value === 'flat' || value === 'subtle' || value === 'elevated' || value === 'brutal';
+}
+
+export function isThemeBorder(value: string | null | undefined): value is ThemeBorder {
+  return value === 'subtle' || value === 'crisp' || value === 'strong';
+}
+
+export function isThemeFont(value: string | null | undefined): value is ThemeFont {
+  return value === 'instrument' || value === 'editorial' || value === 'system' || value === 'mono';
+}
+
+export function isThemeDensity(value: string | null | undefined): value is ThemeDensity {
+  return value === 'compact' || value === 'comfortable' || value === 'spacious';
+}
+
+export function isThemeSidebar(value: string | null | undefined): value is ThemeSidebar {
+  return value === 'tinted' || value === 'canvas' || value === 'inverted';
+}
+
+export function isThemeIconStroke(value: string | null | undefined): value is ThemeIconStroke {
+  return value === 'thin' || value === 'regular' || value === 'bold';
+}
+
 function hasStorage(): boolean {
   return typeof window !== 'undefined' && typeof window.localStorage !== 'undefined';
 }
 
+function readStored<T extends string>(
+  key: string,
+  guard: (value: string | null | undefined) => value is T,
+): T | null {
+  if (!hasStorage()) {
+    return null;
+  }
+  try {
+    const stored = window.localStorage.getItem(key);
+    return guard(stored) ? stored : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The landing page is the only surface that opts into the `data-lp-theme`
+ * attribute; elsewhere the shell owns the scheme outright.
+ */
 function isLandingEnabled(): boolean {
   if (typeof document === 'undefined') {
     return false;
@@ -197,8 +524,12 @@ function isLandingEnabled(): boolean {
   return document.documentElement.hasAttribute('data-lp-theme');
 }
 
+/**
+ * Scheme the embedding landing page declares, used only while the visitor has
+ * no explicit local choice of their own.
+ */
 function readDefaultScheme(): ThemePreference {
-  if (!isLandingEnabled()) {
+  if (!isLandingEnabled() || typeof document === 'undefined') {
     return 'system';
   }
   const attr = document.documentElement.getAttribute('data-default-scheme');
@@ -224,71 +555,35 @@ function readStoredPreference(): ThemePreference {
   }
 }
 
+function writeStored(key: string, value: string): void {
+  if (!hasStorage()) {
+    return;
+  }
+  try {
+    window.localStorage.setItem(key, value);
+  } catch {
+    // Storage can be blocked (private mode, quota); the in-memory choice still applies.
+  }
+}
+
 function writeStoredPreference(value: ThemePreference): void {
-  if (!hasStorage()) {
-    return;
-  }
-  try {
-    if (isLandingEnabled()) {
-      window.localStorage.setItem(LP_SCHEME_STORAGE_KEY, value);
-    }
-    window.localStorage.setItem(STORAGE_KEY, value);
-  } catch {
-    // Storage can be blocked (private mode, quota); the in-memory choice still applies.
-  }
-}
-
-function readStoredPreset(): ThemePreset {
-  if (!hasStorage()) {
-    return 'default';
-  }
-  try {
-    const stored = window.localStorage.getItem(STORAGE_PRESET_KEY);
-    return isThemePreset(stored) ? stored : 'default';
-  } catch {
-    return 'default';
-  }
-}
-
-function writeStoredPreset(value: ThemePreset): void {
-  if (!hasStorage()) {
-    return;
-  }
-  try {
-    window.localStorage.setItem(STORAGE_PRESET_KEY, value);
-  } catch {
-    // Storage can be blocked (private mode, quota); the in-memory choice still applies.
+  writeStored(STORAGE_KEY, value);
+  if (isLandingEnabled()) {
+    writeStored(LP_SCHEME_STORAGE_KEY, value);
   }
 }
 
 /** Whether an explicit, valid theme choice exists in localStorage. */
 export function hasStoredTheme(): boolean {
-  if (!hasStorage()) {
-    return false;
+  if (readStored(STORAGE_KEY, isThemePreference) !== null) {
+    return true;
   }
-  try {
-    if (
-      isLandingEnabled() &&
-      isThemePreference(window.localStorage.getItem(LP_SCHEME_STORAGE_KEY))
-    ) {
-      return true;
-    }
-    return isThemePreference(window.localStorage.getItem(STORAGE_KEY));
-  } catch {
-    return false;
-  }
+  return isLandingEnabled() && readStored(LP_SCHEME_STORAGE_KEY, isThemePreference) !== null;
 }
 
 /** Whether an explicit, valid preset choice exists in localStorage. */
 export function hasStoredPreset(): boolean {
-  if (!hasStorage()) {
-    return false;
-  }
-  try {
-    return isThemePreset(window.localStorage.getItem(STORAGE_PRESET_KEY));
-  } catch {
-    return false;
-  }
+  return readStored(STORAGE_PRESET_KEY, isThemePreset) !== null;
 }
 
 function resolveActiveTheme(): 'light' | 'dark' {
@@ -316,10 +611,25 @@ function applyPresetToDocument(): void {
   document.documentElement.dataset.theme = presetState;
 }
 
+export function applyStyleAxesToDocument(): void {
+  if (typeof document === 'undefined') {
+    return;
+  }
+  const dataset = document.documentElement.dataset;
+  dataset.radius = radiusState;
+  dataset.shadow = shadowState;
+  dataset.border = borderState;
+  dataset.font = fontState;
+  dataset.density = densityState;
+  dataset.sidebar = sidebarState;
+  // `dataset.iconStroke` writes `data-icon-stroke`.
+  dataset.iconStroke = iconStrokeState;
+}
+
 /**
- * Read the stored preferences, sync `.dark`/`.light` and `data-theme` on
- * `<html>`, and follow system changes while the preference is `system`. Safe
- * to call repeatedly.
+ * Read the stored preferences, sync `.dark`/`.light` plus every `data-*` axis
+ * on `<html>`, and follow system changes while the preference is `system`.
+ * Safe to call repeatedly.
  */
 export function initTheme(): void {
   if (initialized || typeof window === 'undefined') {
@@ -327,7 +637,15 @@ export function initTheme(): void {
   }
   initialized = true;
   preference = readStoredPreference();
-  presetState = readStoredPreset();
+  presetState = readStored(STORAGE_PRESET_KEY, isThemePreset) ?? DEFAULT_AXES.preset;
+  radiusState = readStored(STORAGE_RADIUS_KEY, isThemeRadius) ?? DEFAULT_AXES.radius;
+  shadowState = readStored(STORAGE_SHADOW_KEY, isThemeShadow) ?? DEFAULT_AXES.shadow;
+  borderState = readStored(STORAGE_BORDER_KEY, isThemeBorder) ?? DEFAULT_AXES.border;
+  fontState = readStored(STORAGE_FONT_KEY, isThemeFont) ?? DEFAULT_AXES.font;
+  densityState = readStored(STORAGE_DENSITY_KEY, isThemeDensity) ?? DEFAULT_AXES.density;
+  sidebarState = readStored(STORAGE_SIDEBAR_KEY, isThemeSidebar) ?? DEFAULT_AXES.sidebar;
+  iconStrokeState =
+    readStored(STORAGE_ICON_STROKE_KEY, isThemeIconStroke) ?? DEFAULT_AXES.iconStroke;
   mediaQuery =
     typeof window.matchMedia === 'function'
       ? window.matchMedia('(prefers-color-scheme: dark)')
@@ -339,16 +657,40 @@ export function initTheme(): void {
   });
   applyThemeToDocument();
   applyPresetToDocument();
+  applyStyleAxesToDocument();
+}
+
+function hydrateAxis<T extends string>(
+  key: string,
+  guard: (value: string | null | undefined) => value is T,
+  explicit: T | null | undefined,
+  fallback: T | undefined,
+  apply: (value: T) => void,
+): boolean {
+  if (readStored(key, guard) !== null) {
+    return false;
+  }
+  const next = explicit && guard(explicit) ? explicit : fallback;
+  if (!next) {
+    return false;
+  }
+  apply(next);
+  return true;
 }
 
 /**
  * Apply server-session theme values only when the visitor has no explicit
  * local choice stored. This keeps a quick choice in localStorage from being
  * overwritten by a stale session prop on mount.
+ *
+ * The optional third argument carries the Theme Studio axes; `style` names the
+ * pack, whose axes act as the fallback for anything neither stored locally nor
+ * explicitly supplied.
  */
 export function hydrateThemeFromServer(
   serverTheme?: ThemePreference | null,
   serverPreset?: ThemePreset | null,
+  serverAxes?: ServerThemeAxes | null,
 ): void {
   if (!initialized) {
     initTheme();
@@ -357,9 +699,95 @@ export function hydrateThemeFromServer(
     preference = serverTheme;
     applyThemeToDocument();
   }
-  if (serverPreset && isThemePreset(serverPreset) && !hasStoredPreset()) {
-    presetState = serverPreset;
-    applyPresetToDocument();
+
+  const pack =
+    serverAxes?.style && isThemeStyle(serverAxes.style)
+      ? THEME_STYLE_PACKS.find((entry) => entry.id === serverAxes.style)
+      : undefined;
+
+  if (readStored(STORAGE_PRESET_KEY, isThemePreset) === null) {
+    const explicit = serverPreset && isThemePreset(serverPreset) ? serverPreset : null;
+    const next = explicit ?? pack?.axes.preset;
+    if (next) {
+      presetState = next;
+      applyPresetToDocument();
+    }
+  }
+
+  let touched = false;
+  touched =
+    hydrateAxis(
+      STORAGE_RADIUS_KEY,
+      isThemeRadius,
+      serverAxes?.radius,
+      pack?.axes.radius,
+      (value) => {
+        radiusState = value;
+      },
+    ) || touched;
+  touched =
+    hydrateAxis(
+      STORAGE_SHADOW_KEY,
+      isThemeShadow,
+      serverAxes?.shadow,
+      pack?.axes.shadow,
+      (value) => {
+        shadowState = value;
+      },
+    ) || touched;
+  touched =
+    hydrateAxis(
+      STORAGE_BORDER_KEY,
+      isThemeBorder,
+      serverAxes?.border,
+      pack?.axes.border,
+      (value) => {
+        borderState = value;
+      },
+    ) || touched;
+  touched =
+    hydrateAxis(
+      STORAGE_FONT_KEY,
+      isThemeFont,
+      serverAxes?.font,
+      pack?.axes.font,
+      (value) => {
+        fontState = value;
+      },
+    ) || touched;
+  touched =
+    hydrateAxis(
+      STORAGE_DENSITY_KEY,
+      isThemeDensity,
+      serverAxes?.density,
+      pack?.axes.density,
+      (value) => {
+        densityState = value;
+      },
+    ) || touched;
+  touched =
+    hydrateAxis(
+      STORAGE_SIDEBAR_KEY,
+      isThemeSidebar,
+      serverAxes?.sidebar,
+      pack?.axes.sidebar,
+      (value) => {
+        sidebarState = value;
+      },
+    ) || touched;
+  touched =
+    hydrateAxis(
+      STORAGE_ICON_STROKE_KEY,
+      isThemeIconStroke,
+      serverAxes?.iconStroke,
+      pack?.axes.iconStroke,
+      (value) => {
+        iconStrokeState = value;
+      },
+    ) || touched;
+
+  if (touched) {
+    applyStyleAxesToDocument();
   }
 }
 
@@ -373,8 +801,50 @@ export function setTheme(next: ThemePreference): void {
 /** Persist and apply a curated color-theme preset. */
 export function setPreset(next: ThemePreset): void {
   presetState = next;
-  writeStoredPreset(next);
+  writeStored(STORAGE_PRESET_KEY, next);
   applyPresetToDocument();
+}
+
+export function setRadius(next: ThemeRadius): void {
+  radiusState = next;
+  writeStored(STORAGE_RADIUS_KEY, next);
+  applyStyleAxesToDocument();
+}
+
+export function setShadow(next: ThemeShadow): void {
+  shadowState = next;
+  writeStored(STORAGE_SHADOW_KEY, next);
+  applyStyleAxesToDocument();
+}
+
+export function setBorder(next: ThemeBorder): void {
+  borderState = next;
+  writeStored(STORAGE_BORDER_KEY, next);
+  applyStyleAxesToDocument();
+}
+
+export function setFont(next: ThemeFont): void {
+  fontState = next;
+  writeStored(STORAGE_FONT_KEY, next);
+  applyStyleAxesToDocument();
+}
+
+export function setDensity(next: ThemeDensity): void {
+  densityState = next;
+  writeStored(STORAGE_DENSITY_KEY, next);
+  applyStyleAxesToDocument();
+}
+
+export function setSidebar(next: ThemeSidebar): void {
+  sidebarState = next;
+  writeStored(STORAGE_SIDEBAR_KEY, next);
+  applyStyleAxesToDocument();
+}
+
+export function setIconStroke(next: ThemeIconStroke): void {
+  iconStrokeState = next;
+  writeStored(STORAGE_ICON_STROKE_KEY, next);
+  applyStyleAxesToDocument();
 }
 
 /** Flip between light and dark based on the currently resolved theme. */
@@ -382,7 +852,78 @@ export function toggleTheme(): void {
   setTheme(resolveActiveTheme() === 'dark' ? 'light' : 'dark');
 }
 
-/** Reactive access to the theme preference and preset shared across the shell. */
+function axesOfPack(pack: ThemeStylePackMeta): ThemeAxes {
+  return pack.axes;
+}
+
+function currentAxes(): ThemeAxes {
+  return {
+    preset: presetState,
+    radius: radiusState,
+    shadow: shadowState,
+    border: borderState,
+    font: fontState,
+    density: densityState,
+    sidebar: sidebarState,
+    iconStroke: iconStrokeState,
+  };
+}
+
+function matchesAxes(current: ThemeAxes, target: ThemeAxes): boolean {
+  return (
+    current.preset === target.preset &&
+    current.radius === target.radius &&
+    current.shadow === target.shadow &&
+    current.border === target.border &&
+    current.font === target.font &&
+    current.density === target.density &&
+    current.sidebar === target.sidebar &&
+    current.iconStroke === target.iconStroke
+  );
+}
+
+function resolveStylePack(): ThemeStyle | null {
+  const current = currentAxes();
+  const match = THEME_STYLE_PACKS.find((entry) => matchesAxes(current, entry.axes));
+  return match ? match.id : null;
+}
+
+/** Apply every axis of a curated style pack in one step. */
+export function applyStylePack(id: ThemeStyle): void {
+  const pack = THEME_STYLE_PACKS.find((entry) => entry.id === id);
+  if (!pack) {
+    return;
+  }
+  const axes = axesOfPack(pack);
+  presetState = axes.preset;
+  radiusState = axes.radius;
+  shadowState = axes.shadow;
+  borderState = axes.border;
+  fontState = axes.font;
+  densityState = axes.density;
+  sidebarState = axes.sidebar;
+  iconStrokeState = axes.iconStroke;
+  writeStored(STORAGE_PRESET_KEY, axes.preset);
+  writeStored(STORAGE_RADIUS_KEY, axes.radius);
+  writeStored(STORAGE_SHADOW_KEY, axes.shadow);
+  writeStored(STORAGE_BORDER_KEY, axes.border);
+  writeStored(STORAGE_FONT_KEY, axes.font);
+  writeStored(STORAGE_DENSITY_KEY, axes.density);
+  writeStored(STORAGE_SIDEBAR_KEY, axes.sidebar);
+  writeStored(STORAGE_ICON_STROKE_KEY, axes.iconStroke);
+  applyPresetToDocument();
+  applyStyleAxesToDocument();
+}
+
+/**
+ * Return every style axis to the `default` pack while leaving the
+ * light/dark/system preference untouched.
+ */
+export function resetThemeDefaults(): void {
+  applyStylePack('default');
+}
+
+/** Reactive access to the theme preference, preset and style axes. */
 export function useTheme() {
   if (!initialized) {
     initTheme();
@@ -396,10 +937,7 @@ export function useTheme() {
       return presetState;
     },
     get resolvedTheme(): 'light' | 'dark' {
-      if (preference === 'system') {
-        return systemPrefersDark ? 'dark' : 'light';
-      }
-      return preference;
+      return resolveActiveTheme();
     },
     get activePresetMeta(): ThemePresetMeta {
       return THEME_PRESETS.find((entry) => entry.id === presetState) ?? DEFAULT_THEME_PRESET;
@@ -407,9 +945,46 @@ export function useTheme() {
     get isSystem(): boolean {
       return preference === 'system';
     },
+    get radius(): ThemeRadius {
+      return radiusState;
+    },
+    get shadow(): ThemeShadow {
+      return shadowState;
+    },
+    get border(): ThemeBorder {
+      return borderState;
+    },
+    get font(): ThemeFont {
+      return fontState;
+    },
+    get density(): ThemeDensity {
+      return densityState;
+    },
+    get sidebar(): ThemeSidebar {
+      return sidebarState;
+    },
+    get iconStroke(): ThemeIconStroke {
+      return iconStrokeState;
+    },
+    get stylePack(): ThemeStyle | null {
+      return resolveStylePack();
+    },
+    get isDefaultStyle(): boolean {
+      return resolveStylePack() === 'default';
+    },
     presets: THEME_PRESETS,
+    stylePacks: THEME_STYLE_PACKS,
     setTheme,
     setPreset,
+    setRadius,
+    setShadow,
+    setBorder,
+    setFont,
+    setDensity,
+    setSidebar,
+    setIconStroke,
+    applyStylePack,
+    resetThemeDefaults,
     toggleTheme,
     initTheme,
   };
