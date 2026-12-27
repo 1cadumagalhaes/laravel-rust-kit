@@ -476,9 +476,8 @@ async function sendTestEmail(): Promise<void> {
                   :disabled="!canManage"
                   class="inline-flex items-center rounded-md border border-border bg-muted px-2.5 py-1 font-mono text-xs text-foreground transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background disabled:cursor-not-allowed disabled:opacity-50"
                   @click="insertVariable(varName)"
-                >
-                  {{ '{{' + varName + '}}' }}
-                </button>
+                  v-text="'{{' + varName + '}}'"
+                />
               </div>
             </div>
 

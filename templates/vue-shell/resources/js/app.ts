@@ -5,7 +5,7 @@ import { initTheme } from '@/composables/useTheme';
 import { isRtlLocale } from '@/lib/i18n';
 import '../css/app.css';
 
-const pages = import.meta.glob<{ default: DefineComponent }>('./pages/**/*.{vue}');
+const pages = import.meta.glob<{ default: DefineComponent }>('./pages/**/*.vue');
 
 async function resolvePage(name: string): Promise<DefineComponent> {
   const path = `./pages/${name}.vue`;
