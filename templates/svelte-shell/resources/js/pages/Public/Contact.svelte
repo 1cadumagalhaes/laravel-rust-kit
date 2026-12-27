@@ -21,6 +21,7 @@
   import CardTitle from '@/components/ui/CardTitle.svelte';
   import Input from '@/components/ui/Input.svelte';
   import { useI18n } from '@/lib/i18n.svelte';
+  import { useShell } from '@/lib/shell.svelte';
   import { isValidEmail } from '@/lib/validation';
   import type { ContactPageProps } from '@/types/pages';
 
@@ -33,6 +34,7 @@
   }: ContactPageProps = $props();
 
   const i18n = useI18n();
+  const shell = useShell();
   const t = i18n.t;
 
   const form = useForm({
@@ -267,7 +269,7 @@
       </CardHeader>
 
       <CardContent class="grid gap-5">
-        {#if submitted}
+        {#if submitted && shell.flash?.level !== 'success'}
           <div role="status" aria-live="polite">
             <Alert variant="success">
               <CircleCheck class="mt-0.5 size-5 shrink-0 text-success" aria-hidden="true" />

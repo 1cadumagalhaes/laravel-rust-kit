@@ -336,20 +336,29 @@
     }
   }
 
+  let subjectInvalid = $state(false);
+  let bodyInvalid = $state(false);
+
   async function saveTemplate(): Promise<void> {
     saveFeedback = null;
+    subjectInvalid = false;
+    bodyInvalid = false;
     if (subject.trim() === '') {
+      subjectInvalid = true;
       saveFeedback = {
         variant: 'destructive',
         message: t('admin.mail.validationSubjectRequired'),
       };
+      document.getElementById('mail-subject')?.focus();
       return;
     }
     if (bodyMarkdown.trim() === '') {
+      bodyInvalid = true;
       saveFeedback = {
         variant: 'destructive',
         message: t('admin.mail.validationBodyRequired'),
       };
+      document.getElementById('mail-body')?.focus();
       return;
     }
 
@@ -597,7 +606,7 @@
             <div class="grid gap-2">
               <div class="flex items-center justify-between gap-2">
                 <Label for="mail-subject">{t('admin.mail.subjectLabel')}</Label>
-                <span class="text-xs text-muted-foreground tabular-nums">
+                <span id="mail-subject-counter" class="text-xs text-muted-foreground tabular-nums">
                   {t('admin.mail.subjectCounter', {
                     count: subject.length,
                     max: SUBJECT_MAX_LENGTH,
@@ -610,6 +619,9 @@
                 type="text"
                 maxlength={SUBJECT_MAX_LENGTH}
                 placeholder={t('admin.mail.subjectPlaceholder')}
+                aria-invalid={subjectInvalid ? 'true' : undefined}
+                aria-describedby="mail-subject-counter"
+                oninput={() => (subjectInvalid = false)}
               />
             </div>
 
@@ -637,7 +649,7 @@
             <div class="grid gap-2">
               <div class="flex items-center justify-between gap-2">
                 <Label for="mail-body">{t('admin.mail.bodyLabel')}</Label>
-                <span class="text-xs text-muted-foreground tabular-nums">
+                <span id="mail-body-counter" class="text-xs text-muted-foreground tabular-nums">
                   {t('admin.mail.bodyCounter', {
                     count: bodyMarkdown.length,
                     max: BODY_MAX_LENGTH,
@@ -651,11 +663,14 @@
                 rows={12}
                 maxlength={BODY_MAX_LENGTH}
                 placeholder={t('admin.mail.bodyPlaceholder')}
+                aria-invalid={bodyInvalid ? 'true' : undefined}
+                aria-describedby="mail-body-counter"
+                oninput={() => (bodyInvalid = false)}
                 onfocus={() => (textareaInteracted = true)}
                 onclick={() => (textareaInteracted = true)}
                 onkeyup={() => (textareaInteracted = true)}
                 onselect={() => (textareaInteracted = true)}
-                class="flex min-h-48 w-full rounded-md border border-input bg-background px-3 py-2 font-mono text-sm text-foreground shadow-sm transition-colors placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background disabled:cursor-not-allowed disabled:opacity-50"
+                class="flex min-h-48 w-full rounded-md border border-input bg-background px-3 py-2 font-mono text-sm text-foreground shadow-sm transition-colors placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background disabled:cursor-not-allowed disabled:opacity-50 aria-[invalid=true]:border-destructive"
               ></textarea>
             </div>
 

@@ -75,10 +75,7 @@
   }
 
   function componentSummary(component: StatusComponentDto): string {
-    if (KNOWN_COMPONENT_KEYS.has(component.key)) {
-      return t(`public.status.component.${component.key}.${component.status}`);
-    }
-    return component.summary;
+    return component.summary.trim() !== '' ? component.summary : componentStatusLabel(component);
   }
 
   function statusFallbackLabel(status: ComponentHealthStatus): string {

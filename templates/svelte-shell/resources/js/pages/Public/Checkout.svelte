@@ -560,10 +560,9 @@
   });
 
   const isFreeSelected = $derived<boolean>(
-    isPwyw &&
-      selectedPrice !== null &&
-      selectedPrice.minAmountMinor === 0 &&
-      parsedAmountMinor === 0,
+    selectedPrice !== null &&
+      ((isPwyw && selectedPrice.minAmountMinor === 0 && parsedAmountMinor === 0) ||
+        (selectedPrice.pricingMode === 'fixed' && selectedPrice.amount.minorUnits === 0)),
   );
 
   const isPaidAmount = $derived<boolean>(
