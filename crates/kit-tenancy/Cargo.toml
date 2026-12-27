@@ -28,7 +28,7 @@ tracing = { workspace = true }
 http = { workspace = true }
 sha2 = { workspace = true }
 hex = { workspace = true }
-spatie-laravel-permission = "=0.1.7"
+spatie-laravel-permission = "=0.1.8"
 getrandom = "0.4"
 
 [dev-dependencies]
