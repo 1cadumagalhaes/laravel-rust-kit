@@ -14,7 +14,7 @@
  */
 
 import { escapeAttr, escapeHtml, formatAttrs, isHttpsUrl, safeId, safeJsonForScript, sanitizeHref } from './html.mjs';
-import { normalizeAssetBase, resolveSections, VALID_SECTIONS, validateConfig } from './validate.mjs';
+import { normalizeAnalyticsProvider, normalizeAssetBase, resolveSections, VALID_SECTIONS, validateConfig } from './validate.mjs';
 
 const THEME_COLORS = {
   precision: { light: '#f6f8fc', dark: '#05070e' },
@@ -1511,6 +1511,24 @@ const SECTION_RENDERERS = {
   faq: renderFaqSection,
 };
 
+function buildAnalyticsHtmlAttrs(analytics) {
+  if (!analytics || typeof analytics !== 'object') return '';
+  const provider = normalizeAnalyticsProvider(analytics.provider) ?? 'none';
+  const attrs = {};
+  if (provider !== 'none') {
+    attrs['data-analytics-provider'] = provider;
+    if (analytics.scriptUrl) attrs['data-analytics-script-url'] = analytics.scriptUrl;
+    if (analytics.siteId) attrs['data-analytics-site-id'] = analytics.siteId;
+    if (analytics.apiHost) attrs['data-analytics-api-host'] = analytics.apiHost;
+    if (analytics.policyVersion) attrs['data-analytics-policy-version'] = analytics.policyVersion;
+  }
+  if (analytics.configEndpoint) {
+    attrs['data-analytics-config-endpoint'] = analytics.configEndpoint;
+  }
+  const formatted = formatAttrs(attrs);
+  return formatted ? ` ${formatted}` : '';
+}
+
 function buildStructuredData(config) {
   const ld = {
     '@context': 'https://schema.org',
@@ -1568,9 +1586,10 @@ export function renderPage(rawConfig, options = {}) {
   }
 
   const themeColorMeta = renderThemeColorMeta(config.theme, config.defaultScheme);
+  const analyticsAttrs = buildAnalyticsHtmlAttrs(config.analytics);
 
   return `<!doctype html>
-<html lang="${escapeAttr(config.seo.lang)}" data-lp-theme="${escapeAttr(config.theme)}" data-lp-mode="${escapeAttr(config.mode)}" data-default-scheme="${escapeAttr(config.defaultScheme)}"${rootSchemeClass}>
+<html lang="${escapeAttr(config.seo.lang)}" data-lp-theme="${escapeAttr(config.theme)}" data-lp-mode="${escapeAttr(config.mode)}" data-default-scheme="${escapeAttr(config.defaultScheme)}"${rootSchemeClass}${analyticsAttrs}>
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">

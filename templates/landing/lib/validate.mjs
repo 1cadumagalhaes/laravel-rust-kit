@@ -8,6 +8,14 @@ export const VALID_THEMES = Object.freeze(['precision', 'editorial', 'playful'])
 export const VALID_MODES = Object.freeze(['waitlist', 'lead', 'sale', 'pwyw']);
 export const VALID_BILLING_INTERVALS = Object.freeze(['monthly', 'annual', 'one_time']);
 export const VALID_SCHEMES = Object.freeze(['light', 'dark', 'system']);
+export const VALID_ANALYTICS_PROVIDERS = Object.freeze([
+  'none',
+  'ga4',
+  'plausible',
+  'posthog',
+  'umami',
+  'custom',
+]);
 export const VALID_SECTIONS = Object.freeze([
   'hero',
   'proof',
@@ -19,6 +27,158 @@ export const VALID_SECTIONS = Object.freeze([
 ]);
 const VALID_LEAD_FIELD_TYPES = new Set(['text', 'email', 'url', 'textarea', 'select']);
 const VALID_BILLING_INTERVAL_IDS = new Set(VALID_BILLING_INTERVALS);
+const VALID_ANALYTICS_PROVIDER_SET = new Set(VALID_ANALYTICS_PROVIDERS);
+const GA4_MEASUREMENT_ID_RE = /^G-[A-Za-z0-9]{4,32}$/;
+const CONTROL_CHARS_RE = /[\u0000-\u001f\u007f]/;
+const CONTROL_OR_WHITESPACE_RE = /[\u0000-\u001f\u007f\s]/;
+
+export function normalizeAnalyticsProvider(value) {
+  if (typeof value !== 'string') return null;
+  const lower = value.trim().toLowerCase();
+  if (lower === 'google_analytics') return 'ga4';
+  return VALID_ANALYTICS_PROVIDER_SET.has(lower) ? lower : null;
+}
+
+export function isStrictHttpsScriptUrl(value) {
+  if (typeof value !== 'string' || value.length === 0 || CONTROL_OR_WHITESPACE_RE.test(value)) {
+    return false;
+  }
+  try {
+    const parsed = new URL(value);
+    return (
+      parsed.protocol === 'https:' &&
+      parsed.hostname !== '' &&
+      parsed.username === '' &&
+      parsed.password === ''
+    );
+  } catch {
+    return false;
+  }
+}
+
+export function isStrictHttpsOrigin(value) {
+  if (typeof value !== 'string' || value.length === 0 || CONTROL_OR_WHITESPACE_RE.test(value)) {
+    return false;
+  }
+  try {
+    const parsed = new URL(value);
+    return (
+      parsed.protocol === 'https:' &&
+      parsed.hostname !== '' &&
+      parsed.username === '' &&
+      parsed.password === '' &&
+      parsed.pathname === '/' &&
+      !value.slice('https://'.length).includes('/') &&
+      parsed.search === '' &&
+      parsed.hash === '' &&
+      !value.includes('?') &&
+      !value.includes('#')
+    );
+  } catch {
+    return false;
+  }
+}
+
+export function isSafeConfigEndpoint(value) {
+  if (typeof value !== 'string' || value.length === 0 || CONTROL_OR_WHITESPACE_RE.test(value)) {
+    return false;
+  }
+  return value.startsWith('/') && !value.startsWith('//');
+}
+
+function validateAnalyticsConfig(analytics, errors) {
+  if (analytics === undefined) return;
+  if (!isPlainObject(analytics)) {
+    errors.push('Config "analytics" must be an object.');
+    return;
+  }
+
+  const provider = normalizeAnalyticsProvider(analytics.provider);
+  if (!provider) {
+    errors.push(
+      `Invalid analytics.provider "${String(analytics.provider)}". Expected one of: ${VALID_ANALYTICS_PROVIDERS.join(', ')} (or "google_analytics").`,
+    );
+  }
+
+  const hasValidScriptUrl =
+    typeof analytics.scriptUrl === 'string' &&
+    analytics.scriptUrl.length > 0 &&
+    isStrictHttpsScriptUrl(analytics.scriptUrl);
+  if (analytics.scriptUrl !== undefined && analytics.scriptUrl !== null) {
+    if (typeof analytics.scriptUrl !== 'string') {
+      errors.push('Config "analytics.scriptUrl" must be a string.');
+    } else if (analytics.scriptUrl.length > 0 && !isStrictHttpsScriptUrl(analytics.scriptUrl)) {
+      errors.push(
+        `Config "analytics.scriptUrl" must be an https:// URL without userinfo, whitespace, or control chars (got "${analytics.scriptUrl}").`,
+      );
+    }
+  }
+
+  if (analytics.apiHost !== undefined && analytics.apiHost !== null) {
+    if (typeof analytics.apiHost !== 'string') {
+      errors.push('Config "analytics.apiHost" must be a string.');
+    } else if (analytics.apiHost.length > 0 && !isStrictHttpsOrigin(analytics.apiHost)) {
+      errors.push(
+        `Config "analytics.apiHost" must be an https://<host>[:<port>] origin without userinfo, path, query, fragment, whitespace, or control chars (got "${analytics.apiHost}").`,
+      );
+    }
+  }
+
+  if (analytics.configEndpoint !== undefined && analytics.configEndpoint !== null) {
+    if (typeof analytics.configEndpoint !== 'string') {
+      errors.push('Config "analytics.configEndpoint" must be a string.');
+    } else if (analytics.configEndpoint.length > 0 && !isSafeConfigEndpoint(analytics.configEndpoint)) {
+      errors.push(
+        `Config "analytics.configEndpoint" must be a same-origin path starting with "/" (not "//") without whitespace or control chars (got "${analytics.configEndpoint}").`,
+      );
+    }
+  }
+
+  if (analytics.policyVersion !== undefined && analytics.policyVersion !== null) {
+    if (
+      typeof analytics.policyVersion !== 'string' ||
+      analytics.policyVersion.trim().length === 0 ||
+      CONTROL_CHARS_RE.test(analytics.policyVersion)
+    ) {
+      errors.push('Config "analytics.policyVersion" must be a non-empty string without control chars.');
+    }
+  }
+
+  let hasValidSiteId = false;
+  if (analytics.siteId !== undefined && analytics.siteId !== null) {
+    if (typeof analytics.siteId !== 'string' || CONTROL_CHARS_RE.test(analytics.siteId)) {
+      errors.push('Config "analytics.siteId" must be a string without control chars.');
+    } else if (analytics.siteId.trim().length > 0) {
+      hasValidSiteId = true;
+    }
+  }
+
+  if (provider === 'ga4') {
+    const id = typeof analytics.siteId === 'string' ? analytics.siteId.trim() : '';
+    if (!GA4_MEASUREMENT_ID_RE.test(id)) {
+      errors.push(
+        `Analytics provider "ga4" requires "analytics.siteId" matching /^G-[A-Za-z0-9]{4,32}$/ (got "${String(analytics.siteId ?? '')}").`,
+      );
+    }
+  } else if (provider === 'plausible') {
+    if (!hasValidSiteId) {
+      errors.push('Analytics provider "plausible" requires a non-empty "analytics.siteId".');
+    }
+  } else if (provider === 'umami') {
+    if (!hasValidSiteId) {
+      errors.push('Analytics provider "umami" requires a non-empty "analytics.siteId".');
+    }
+    if (!hasValidScriptUrl) {
+      errors.push('Analytics provider "umami" requires a valid https:// "analytics.scriptUrl".');
+    }
+  } else if (provider === 'posthog') {
+    if (!hasValidSiteId && !hasValidScriptUrl) {
+      errors.push(
+        'Analytics provider "posthog" requires a non-empty "analytics.siteId" or valid https:// "analytics.scriptUrl".',
+      );
+    }
+  }
+}
 
 function isPlainObject(value) {
   return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
@@ -473,6 +633,8 @@ export function validateConfig(config) {
       );
     }
   }
+
+  validateAnalyticsConfig(config.analytics, errors);
 
   if (errors.length > 0) {
     throw new Error(`Invalid landing configuration:\n- ${errors.join('\n- ')}`);

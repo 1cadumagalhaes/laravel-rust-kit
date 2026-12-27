@@ -1774,3 +1774,608 @@ test('headerCtaLabel overrides mode default with HTML escaping and preserves fal
     );
   }
 });
+
+// ---------------------------------------------------------------------------
+// W4-B: Consent-gated analytics (GA4, PostHog, Plausible, Umami, Custom)
+// ---------------------------------------------------------------------------
+
+function flushMicrotasks(ticks = 6) {
+  let p = Promise.resolve();
+  for (let i = 0; i < ticks; i += 1) {
+    p = p.then(() => {});
+  }
+  return p;
+}
+
+function createAnalyticsHarness({
+  lang = 'en',
+  mode = 'sale',
+  htmlAttrs = {},
+  fetchImpl = null,
+  storageSeed = {},
+  location = { protocol: 'https:', origin: 'https://example.com', pathname: '/pricing', search: '?email=leak@example.com', hash: '#top' },
+  extraWindow = {},
+  domElements = {},
+} = {}) {
+  const storage = new Map(Object.entries(storageSeed));
+  const cookies = [];
+
+  const root = createVmElement('html', {
+    lang,
+    'data-lp-theme': 'precision',
+    'data-lp-mode': mode,
+    'data-default-scheme': 'light',
+    'data-scheme-preference': 'light',
+    ...htmlAttrs,
+  });
+
+  function wireNode(el) {
+    if (!el.children) el.children = [];
+    el.parentNode = null;
+    if (!el.appendChild) {
+      el.appendChild = (child) => {
+        child.parentNode = el;
+        el.children.push(child);
+        return child;
+      };
+    }
+    if (!el.removeChild) {
+      el.removeChild = (child) => {
+        const idx = el.children.indexOf(child);
+        if (idx >= 0) el.children.splice(idx, 1);
+        child.parentNode = null;
+      };
+    }
+    if (!el.remove) {
+      el.remove = () => {
+        if (el.parentNode) el.parentNode.removeChild(el);
+      };
+    }
+    return el;
+  }
+
+  function findByAttr(nodes, attrName) {
+    for (const node of nodes) {
+      if (node.hasAttribute && node.hasAttribute(attrName)) return node;
+      if (node.children) {
+        const found = findByAttr(node.children, attrName);
+        if (found) return found;
+      }
+    }
+    return null;
+  }
+
+  function findAllBySelector(sel) {
+    if (domElements[sel]) return domElements[sel];
+    if (sel === '[data-consent-bar]') {
+      const bar = findByAttr(bodyChildren, 'data-consent-bar');
+      return bar ? [bar] : [];
+    }
+    if (sel === 'script[data-lrk-telemetry="analytics"]') {
+      return headChildren.filter((el) => el.tagName === 'SCRIPT' && el.getAttribute('data-lrk-telemetry') === 'analytics');
+    }
+    return [];
+  }
+
+  const head = wireNode(createVmElement('head'));
+  const headChildren = head.children;
+  head.querySelectorAll = (sel) => (sel === 'meta[name="theme-color"]' ? [] : []);
+
+  const body = wireNode(createVmElement('body'));
+  const bodyChildren = body.children;
+
+  let cookieValue = '';
+  const doc = {
+    documentElement: root,
+    head,
+    body,
+    get cookie() {
+      return cookieValue;
+    },
+    set cookie(val) {
+      cookieValue = String(val);
+      cookies.push(cookieValue);
+    },
+    createElement: (tag) => wireNode(createVmElement(tag)),
+    getElementById: (id) => domElements[`#${id}`] ?? null,
+    querySelector: (sel) => {
+      const list = findAllBySelector(sel);
+      return list[0] ?? null;
+    },
+    querySelectorAll: (sel) => findAllBySelector(sel),
+  };
+
+  const win = {
+    location,
+    localStorage: {
+      getItem: (k) => (storage.has(k) ? storage.get(k) : null),
+      setItem: (k, v) => storage.set(k, String(v)),
+    },
+    matchMedia: () => ({ matches: false, addEventListener: () => {} }),
+    setTimeout: () => {},
+    ...(fetchImpl ? { fetch: fetchImpl } : {}),
+    ...extraWindow,
+  };
+
+  return {
+    root,
+    doc,
+    win,
+    storage,
+    headChildren,
+    bodyChildren,
+    cookies,
+    getConsentBar: () => findByAttr(bodyChildren, 'data-consent-bar'),
+    getAcceptBtn: () => findByAttr(bodyChildren, 'data-consent-accept'),
+    getDeclineBtn: () => findByAttr(bodyChildren, 'data-consent-decline'),
+    getAnalyticsScripts: () =>
+      headChildren.filter((el) => el.tagName === 'SCRIPT' && el.getAttribute('data-lrk-telemetry') === 'analytics'),
+  };
+}
+
+test('validateConfig validates optional analytics configs for all providers and rejects unsafe values', () => {
+  // Absent analytics stays valid (backwards compatible)
+  const base = structuredClone(DEFAULT_CONFIG);
+  delete base.analytics;
+  assert.doesNotThrow(() => validateConfig(base));
+
+  // Valid configs for all 5 providers + none + google_analytics alias
+  const validAnalytics = [
+    { provider: 'none' },
+    { provider: 'none', configEndpoint: '/telemetry/config.json' },
+    { provider: 'ga4', siteId: 'G-ABCD1234', policyVersion: '2026-12' },
+    { provider: 'google_analytics', siteId: 'G-ZYX987654' },
+    { provider: 'plausible', siteId: 'example.com' },
+    { provider: 'plausible', siteId: 'example.com', scriptUrl: 'https://stats.example.com/js/script.js' },
+    { provider: 'umami', siteId: 'site-uuid-123', scriptUrl: 'https://umami.example.com/script.js' },
+    { provider: 'posthog', siteId: 'phc_abc123', apiHost: 'https://us.i.posthog.com' },
+    { provider: 'posthog', siteId: 'phc_abc123', apiHost: 'https://ph.example.com:8443' },
+    { provider: 'posthog', scriptUrl: 'https://cdn.example.com/posthog.js' },
+    { provider: 'custom', scriptUrl: 'https://cdn.example.com/analytics.js' },
+  ];
+  for (const analytics of validAnalytics) {
+    const cfg = structuredClone(DEFAULT_CONFIG);
+    cfg.analytics = analytics;
+    assert.doesNotThrow(() => validateConfig(cfg), `Expected valid analytics: ${JSON.stringify(analytics)}`);
+  }
+
+  // Invalid configs must throw
+  const invalidAnalytics = [
+    'ga4',
+    { provider: 'mixpanel' },
+    { provider: 'ga4' },
+    { provider: 'ga4', siteId: 'UA-12345-1' },
+    { provider: 'ga4', siteId: 'G-12' },
+    { provider: 'plausible' },
+    { provider: 'plausible', siteId: '   ' },
+    { provider: 'umami', siteId: 'abc' },
+    { provider: 'umami', scriptUrl: 'https://umami.example.com/script.js' },
+    { provider: 'umami', siteId: 'abc', scriptUrl: 'http://umami.example.com/script.js' },
+    { provider: 'posthog' },
+    { provider: 'custom', scriptUrl: 'http://cdn.example.com/a.js' },
+    { provider: 'custom', scriptUrl: 'https://user:pass@cdn.example.com/a.js' },
+    { provider: 'custom', scriptUrl: 'https://cdn.example.com/a b.js' },
+    { provider: 'custom', scriptUrl: 'https://cdn.example.com/a\nb.js' },
+    { provider: 'posthog', siteId: 'phc_1', apiHost: 'https://ph.example.com/path' },
+    { provider: 'posthog', siteId: 'phc_1', apiHost: 'https://ph.example.com/' },
+    { provider: 'posthog', siteId: 'phc_1', apiHost: 'https://ph.example.com?a=1' },
+    { provider: 'posthog', siteId: 'phc_1', apiHost: 'https://ph.example.com#frag' },
+    { provider: 'posthog', siteId: 'phc_1', apiHost: 'https://u:p@ph.example.com' },
+    { provider: 'none', configEndpoint: '//evil.com/config.json' },
+    { provider: 'none', configEndpoint: 'https://evil.com/config.json' },
+    { provider: 'none', configEndpoint: '/telemetry/config json' },
+    { provider: 'none', configEndpoint: '/telemetry/config\n.json' },
+    { provider: 'none', policyVersion: '' },
+    { provider: 'none', policyVersion: '2026\n12' },
+  ];
+  for (const analytics of invalidAnalytics) {
+    const cfg = structuredClone(DEFAULT_CONFIG);
+    cfg.analytics = analytics;
+    assert.throws(() => validateConfig(cfg), `Expected invalid analytics: ${JSON.stringify(analytics)}`);
+  }
+});
+
+test('renderPage emits escaped data-analytics-* attributes with strict CSP and zero inline scripts', () => {
+  // Without analytics: no data-analytics-* emitted
+  const plainHtml = renderPage(DEFAULT_CONFIG);
+  assert.doesNotMatch(plainHtml, /data-analytics-/);
+
+  // provider: 'none' with configEndpoint emits only configEndpoint
+  const noneCfg = structuredClone(DEFAULT_CONFIG);
+  noneCfg.analytics = {
+    provider: 'none',
+    configEndpoint: '/custom/telemetry.json',
+    policyVersion: '2026-12',
+  };
+  const noneHtml = renderPage(noneCfg);
+  assert.match(noneHtml, /data-analytics-config-endpoint="\/custom\/telemetry\.json"/);
+  assert.doesNotMatch(noneHtml, /data-analytics-provider=/);
+  assert.doesNotMatch(noneHtml, /data-analytics-policy-version=/);
+  assertStrictCspAndNoExternalAssets(noneHtml, 'analytics-none');
+
+  // google_analytics normalizes to ga4 and escapes attributes safely
+  const gaCfg = structuredClone(DEFAULT_CONFIG);
+  gaCfg.analytics = {
+    provider: 'google_analytics',
+    siteId: 'G-TEST1234',
+    scriptUrl: 'https://www.googletagmanager.com/gtag/js?id=G-TEST1234&x="y"',
+    apiHost: 'https://analytics.example.com',
+    policyVersion: 'v1"<&>',
+    configEndpoint: '/telemetry/config.json',
+  };
+  const gaHtml = renderPage(gaCfg);
+  assert.match(gaHtml, /data-analytics-provider="ga4"/);
+  assert.match(gaHtml, /data-analytics-site-id="G-TEST1234"/);
+  assert.match(gaHtml, /data-analytics-script-url="https:\/\/www\.googletagmanager\.com\/gtag\/js\?id=G-TEST1234&amp;x=&quot;y&quot;"/);
+  assert.match(gaHtml, /data-analytics-api-host="https:\/\/analytics\.example\.com"/);
+  assert.match(gaHtml, /data-analytics-policy-version="v1&quot;&lt;&amp;&gt;"/);
+  assert.match(gaHtml, /data-analytics-config-endpoint="\/telemetry\/config\.json"/);
+  assertStrictCspAndNoExternalAssets(gaHtml, 'analytics-ga4');
+});
+
+test('landing.js runtime telemetry flow: unconfigured, decline, accept + re-fetch + GA4 + funnel + PII strip', async () => {
+  const landingSrc = await readFile(path.join(MODULE_DIR, 'src', 'landing.js'), 'utf8');
+
+  // 1. Unconfigured runtime and no static fallback -> zero banner, zero scripts
+  const uncfgHarness = createAnalyticsHarness({
+    fetchImpl: () =>
+      Promise.resolve({
+        ok: true,
+        json: () =>
+          Promise.resolve({
+            enabled: false,
+            configured: false,
+            consentPolicyVersion: '2026-12',
+            sentryDsn: null,
+            sentryEnvironment: null,
+            sentryTracesSampleRate: 0.0,
+            analyticsProvider: 'none',
+            analyticsScriptUrl: null,
+            analyticsSiteId: null,
+            analyticsApiHost: null,
+          }),
+      }),
+  });
+  vm.runInNewContext(landingSrc, { document: uncfgHarness.doc, window: uncfgHarness.win, navigator: {}, URL });
+  await flushMicrotasks();
+  assert.equal(uncfgHarness.getConsentBar(), null);
+  assert.equal(uncfgHarness.getAnalyticsScripts().length, 0);
+
+  // 2. Configured runtime without consent + pt-BR copy + Essential only -> denied, zero scripts
+  const declineHarness = createAnalyticsHarness({
+    lang: 'pt-BR',
+    fetchImpl: () =>
+      Promise.resolve({
+        ok: true,
+        json: () =>
+          Promise.resolve({
+            enabled: false,
+            configured: true,
+            consentPolicyVersion: '2026-12',
+            sentryDsn: null,
+            sentryEnvironment: null,
+            sentryTracesSampleRate: 0.0,
+            analyticsProvider: 'none',
+            analyticsScriptUrl: null,
+            analyticsSiteId: null,
+            analyticsApiHost: null,
+          }),
+      }),
+  });
+  vm.runInNewContext(landingSrc, { document: declineHarness.doc, window: declineHarness.win, navigator: {}, URL });
+  await flushMicrotasks();
+  const ptBar = declineHarness.getConsentBar();
+  assert.ok(ptBar, 'Consent bar must render when runtime is configured without saved consent');
+  assert.equal(ptBar.getAttribute('role'), 'region');
+  assert.equal(declineHarness.getAcceptBtn().textContent, 'Aceitar');
+  assert.equal(declineHarness.getDeclineBtn().textContent, 'Somente essenciais');
+  assert.equal(declineHarness.getAnalyticsScripts().length, 0);
+
+  // Unconsented lrkTrackEvent is a safe no-op
+  declineHarness.win.lrkTrackEvent('lp_cta_click', { location: 'header' });
+  declineHarness.getDeclineBtn().dispatch('click');
+  await flushMicrotasks();
+  assert.equal(declineHarness.getConsentBar(), null);
+  const savedDecline = JSON.parse(declineHarness.storage.get('lrk-telemetry-consent:2026-12'));
+  assert.equal(savedDecline.essential, true);
+  assert.equal(savedDecline.analytics, false);
+  assert.equal(savedDecline.errorReporting, false);
+  assert.equal(savedDecline.policyVersion, '2026-12');
+  assert.ok(declineHarness.cookies.some((c) => c.startsWith('kit_consent=denied; Path=/; Max-Age=31536000; SameSite=Lax; Secure')));
+  assert.equal(declineHarness.getAnalyticsScripts().length, 0);
+
+  // 3. Accept flow -> saves consent, sets granted cookie, re-fetches, loads GA4, fires page_view + funnel + strips PII
+  const fetchCalls = [];
+  const headerCta = createVmElement('a', { class: 'btn btn-primary header-cta' });
+  const heroPrimary = createVmElement('a', { class: 'btn btn-stage-primary' });
+  const heroSecondary = createVmElement('a', { class: 'btn btn-stage-ghost' });
+  const planCta = createVmElement('a', { class: 'btn btn-primary', 'data-plan-cta': '' });
+  const planCard = createVmElement('article', { 'data-plan-card': '', 'data-plan-id': 'pro' });
+  const billingChecked = createVmElement('button', { 'data-billing-interval': 'annual', 'aria-checked': 'true' });
+  const convShell = createVmElement('div', { class: 'conversion-shell' }, {
+    querySelector: (sel) =>
+      sel === '[data-billing-toggle] [data-billing-interval][aria-checked="true"]' ? billingChecked : null,
+  });
+  planCard.closest = (sel) => (sel === '.conversion-shell' ? convShell : sel === '[data-plan-card]' ? planCard : null);
+  planCta.closest = (sel) => (sel === '[data-plan-card]' ? planCard : sel === '.conversion-shell' ? convShell : null);
+
+  const acceptHarness = createAnalyticsHarness({
+    lang: 'en',
+    mode: 'sale',
+    location: {
+      protocol: 'https:',
+      origin: 'https://example.com',
+      pathname: '/checkout/public/thanks/secret_tok_999',
+      search: '?email=user@example.com',
+      hash: '#done',
+    },
+    domElements: {
+      '.header-cta': [headerCta],
+      '.hero-actions a': [heroPrimary, heroSecondary],
+      '[data-plan-cta]': [planCta],
+    },
+    fetchImpl: (url, opts) => {
+      fetchCalls.push({ url, opts });
+      if (fetchCalls.length === 1) {
+        return Promise.resolve({
+          ok: true,
+          json: () =>
+            Promise.resolve({
+              enabled: false,
+              configured: true,
+              consentPolicyVersion: '2026-12',
+              sentryDsn: null,
+              sentryEnvironment: null,
+              sentryTracesSampleRate: 0.0,
+              analyticsProvider: 'none',
+              analyticsScriptUrl: null,
+              analyticsSiteId: null,
+              analyticsApiHost: null,
+            }),
+        });
+      }
+      return Promise.resolve({
+        ok: true,
+        json: () =>
+          Promise.resolve({
+            enabled: true,
+            configured: true,
+            consentPolicyVersion: '2026-12',
+            sentryDsn: null,
+            sentryEnvironment: null,
+            sentryTracesSampleRate: 0.0,
+            analyticsProvider: 'ga4',
+            analyticsScriptUrl: null,
+            analyticsSiteId: 'G-TEST1234',
+            analyticsApiHost: null,
+          }),
+      });
+    },
+  });
+  vm.runInNewContext(landingSrc, { document: acceptHarness.doc, window: acceptHarness.win, navigator: {}, URL });
+  await flushMicrotasks();
+
+  assert.equal(acceptHarness.getAcceptBtn().textContent, 'Accept');
+  assert.equal(acceptHarness.getDeclineBtn().textContent, 'Essential only');
+  // Unconsented click must NOT be queued or sent
+  headerCta.dispatch('click');
+  assert.equal(acceptHarness.win.dataLayer, undefined);
+
+  acceptHarness.getAcceptBtn().dispatch('click');
+  await flushMicrotasks(12);
+
+  assert.equal(fetchCalls.length, 2, 'Accept must re-fetch runtime config');
+  assert.equal(fetchCalls[0].url, '/telemetry/config.json');
+  assert.equal(fetchCalls[0].opts.credentials, 'same-origin');
+  assert.equal(fetchCalls[1].opts.credentials, 'same-origin');
+  assert.equal(acceptHarness.getConsentBar(), null);
+  const savedAccept = JSON.parse(acceptHarness.storage.get('lrk-telemetry-consent:2026-12'));
+  assert.equal(savedAccept.analytics, true);
+  assert.equal(savedAccept.errorReporting, true);
+  assert.ok(acceptHarness.cookies.some((c) => c.startsWith('kit_consent=granted; Path=/; Max-Age=31536000; SameSite=Lax; Secure')));
+
+  const scripts = acceptHarness.getAnalyticsScripts();
+  assert.equal(scripts.length, 1);
+  assert.equal(scripts[0].src, 'https://www.googletagmanager.com/gtag/js?id=G-TEST1234');
+
+  const dl = acceptHarness.win.dataLayer.map((args) => Array.from(args));
+  const plain = (v) => JSON.parse(JSON.stringify(v));
+  assert.equal(dl[0][0], 'js');
+  assert.deepEqual(plain(dl[1]), ['config', 'G-TEST1234', { send_page_view: false }]);
+  assert.equal(dl[2][0], 'event');
+  assert.equal(dl[2][1], 'page_view');
+  assert.equal(dl[2][2].page_path, '/checkout/public/thanks/[redacted]');
+  assert.equal(dl[2][2].page_location, 'https://example.com/checkout/public/thanks/[redacted]');
+
+  headerCta.dispatch('click');
+  heroPrimary.dispatch('click');
+  heroSecondary.dispatch('click');
+  planCta.dispatch('click');
+  acceptHarness.win.lrkTrackEvent('custom_ev', {
+    ok: true,
+    count: 3,
+    badNum: NaN,
+    nested: { a: 1 },
+    email: 'a@b.com',
+    password: 'pw',
+    token: 't',
+    secret: 's',
+    cpf: '000',
+    cnpj: '00',
+    tax_id: '1',
+    phone: '999',
+    credit_card: '4111',
+    card_number: '4111',
+    authorization: 'Bearer x',
+    cookie: 'sid=1',
+    path: '/checkout/public/thanks/tok_xyz?secret=1#h',
+    longText: 'x'.repeat(250),
+  });
+
+  const events = acceptHarness.win.dataLayer.map((a) => Array.from(a)).filter((a) => a[0] === 'event');
+  assert.deepEqual(plain(events[1]), ['event', 'lp_cta_click', { location: 'header', mode: 'sale' }]);
+  assert.deepEqual(plain(events[2]), ['event', 'lp_cta_click', { location: 'hero_primary', mode: 'sale' }]);
+  assert.deepEqual(plain(events[3]), ['event', 'lp_cta_click', { location: 'hero_secondary', mode: 'sale' }]);
+  assert.deepEqual(plain(events[4]), ['event', 'lp_plan_click', { plan_id: 'pro', interval: 'annual' }]);
+  assert.equal(events[5][1], 'custom_ev');
+  assert.deepEqual(plain(events[5][2]), {
+    ok: true,
+    count: 3,
+    path: '/checkout/public/thanks/[redacted]',
+    longText: 'x'.repeat(200),
+  });
+});
+
+test('landing.js supports PostHog, Plausible, Umami, Custom providers, form funnel events, and static 404 fallback', async () => {
+  const landingSrc = await readFile(path.join(MODULE_DIR, 'src', 'landing.js'), 'utf8');
+  const consentedSeed = {
+    'lrk-telemetry-consent:2026-12': JSON.stringify({
+      essential: true,
+      analytics: true,
+      errorReporting: true,
+      policyVersion: '2026-12',
+      updatedAt: '2026-12-27T00:00:00.000Z',
+    }),
+  };
+
+  // PostHog: script load triggers init + $pageview + queued event flush
+  const phInitCalls = [];
+  const phCaptures = [];
+  const phHarness = createAnalyticsHarness({
+    storageSeed: consentedSeed,
+    htmlAttrs: {
+      'data-analytics-provider': 'posthog',
+      'data-analytics-site-id': 'phc_12345',
+      'data-analytics-api-host': 'https://eu.i.posthog.com',
+      'data-analytics-policy-version': '2026-12',
+    },
+    fetchImpl: () => Promise.resolve({ ok: false, status: 404 }),
+  });
+  vm.runInNewContext(landingSrc, { document: phHarness.doc, window: phHarness.win, navigator: {}, URL });
+  await flushMicrotasks();
+  assert.equal(phHarness.getConsentBar(), null, 'Returning consented user skips banner');
+  const phScripts = phHarness.getAnalyticsScripts();
+  assert.equal(phScripts.length, 1);
+  assert.equal(phScripts[0].src, 'https://eu-assets.i.posthog.com/static/array.js');
+  assert.equal(phScripts[0].getAttribute('data-project-key'), 'phc_12345');
+
+  // Queue event before PostHog finishes loading
+  phHarness.win.lrkTrackEvent('lp_lead_submit', { mode: 'lead', email: 'drop@me.com' });
+  assert.equal(phCaptures.length, 0);
+
+  // Simulate script load
+  phHarness.win.posthog = {
+    init: (key, opts) => phInitCalls.push({ key, opts }),
+    capture: (ev, props) => phCaptures.push({ ev, props }),
+  };
+  phScripts[0].dispatch('load');
+  const plain = (v) => JSON.parse(JSON.stringify(v));
+  assert.deepEqual(plain(phInitCalls), [
+    {
+      key: 'phc_12345',
+      opts: { api_host: 'https://eu.i.posthog.com', capture_pageview: false, disable_session_recording: true },
+    },
+  ]);
+  assert.equal(phCaptures[0].ev, '$pageview');
+  assert.deepEqual(plain(phCaptures[1]), { ev: 'lp_lead_submit', props: { mode: 'lead' } });
+
+  // Plausible: data-domain + no double page_view
+  const plCalls = [];
+  const plHarness = createAnalyticsHarness({
+    storageSeed: consentedSeed,
+    htmlAttrs: {
+      'data-analytics-provider': 'plausible',
+      'data-analytics-site-id': 'example.com',
+      'data-analytics-script-url': 'https://stats.example.com/js/script.js',
+    },
+    extraWindow: { plausible: (ev, opts) => plCalls.push({ ev, opts }) },
+    fetchImpl: () => Promise.reject(new Error('offline')),
+  });
+  vm.runInNewContext(landingSrc, { document: plHarness.doc, window: plHarness.win, navigator: {}, URL });
+  await flushMicrotasks();
+  const plScripts = plHarness.getAnalyticsScripts();
+  assert.equal(plScripts.length, 1);
+  assert.equal(plScripts[0].src, 'https://stats.example.com/js/script.js');
+  assert.equal(plScripts[0].getAttribute('data-domain'), 'example.com');
+  assert.equal(plCalls.length, 0, 'Plausible must not double-fire initial page_view');
+  plHarness.win.lrkTrackEvent('lp_waitlist_submit', { mode: 'waitlist' });
+  assert.deepEqual(plain(plCalls), [{ ev: 'lp_waitlist_submit', opts: { props: { mode: 'waitlist' } } }]);
+
+  // Umami: data-website-id + no double page_view
+  const umamiCalls = [];
+  const umamiHarness = createAnalyticsHarness({
+    storageSeed: consentedSeed,
+    htmlAttrs: {
+      'data-analytics-provider': 'umami',
+      'data-analytics-site-id': 'uuid-umami-1',
+      'data-analytics-script-url': 'https://umami.example.com/script.js',
+    },
+    extraWindow: { umami: { track: (ev, props) => umamiCalls.push({ ev, props }) } },
+    fetchImpl: () => Promise.resolve({ ok: false, status: 404 }),
+  });
+  vm.runInNewContext(landingSrc, { document: umamiHarness.doc, window: umamiHarness.win, navigator: {}, URL });
+  await flushMicrotasks();
+  const umamiScripts = umamiHarness.getAnalyticsScripts();
+  assert.equal(umamiScripts.length, 1);
+  assert.equal(umamiScripts[0].getAttribute('data-website-id'), 'uuid-umami-1');
+  assert.equal(umamiCalls.length, 0, 'Umami must not double-fire initial page_view');
+  umamiHarness.win.lrkTrackEvent('lp_pwyw_submit', { mode: 'pwyw', interval: 'monthly' });
+  assert.deepEqual(plain(umamiCalls), [{ ev: 'lp_pwyw_submit', props: { mode: 'pwyw', interval: 'monthly' } }]);
+
+  // Custom provider + form submit listeners (PWYW, lead, waitlist)
+  const customCalls = [];
+  const pwywForm = createVmElement('form', { 'data-lp-form': '', 'data-lp-pwyw': '', 'data-demo': 'true' }, {
+    querySelector: (sel) => (sel === '[data-pwyw-interval-input]' ? { value: 'annual' } : null),
+    querySelectorAll: () => [],
+  });
+  const customHarness = createAnalyticsHarness({
+    mode: 'pwyw',
+    storageSeed: consentedSeed,
+    htmlAttrs: {
+      'data-analytics-provider': 'custom',
+      'data-analytics-script-url': 'https://cdn.example.com/custom-analytics.js',
+    },
+    extraWindow: { lrkAnalytics: { track: (ev, props) => customCalls.push({ ev, props }) } },
+    domElements: { 'form[data-lp-form]': [pwywForm] },
+    fetchImpl: () => Promise.resolve({ ok: false, status: 404 }),
+  });
+  vm.runInNewContext(landingSrc, { document: customHarness.doc, window: customHarness.win, navigator: {}, URL });
+  await flushMicrotasks();
+  assert.equal(customHarness.getAnalyticsScripts()[0].src, 'https://cdn.example.com/custom-analytics.js');
+  pwywForm.dispatch('submit');
+  assert.deepEqual(plain(customCalls), [{ ev: 'lp_pwyw_submit', props: { mode: 'pwyw', interval: 'annual' } }]);
+
+  // Lead and waitlist form submit listeners
+  for (const mode of ['lead', 'waitlist']) {
+    const calls = [];
+    const form = createVmElement('form', { 'data-lp-form': '', 'data-demo': 'true' }, {
+      querySelector: () => null,
+      querySelectorAll: () => [],
+    });
+    const h = createAnalyticsHarness({
+      mode,
+      storageSeed: consentedSeed,
+      htmlAttrs: {
+        'data-analytics-provider': 'custom',
+        'data-analytics-script-url': 'https://cdn.example.com/custom-analytics.js',
+      },
+      extraWindow: { lrkAnalytics: { track: (ev, props) => calls.push({ ev, props }) } },
+      domElements: { 'form[data-lp-form]': [form] },
+      fetchImpl: () => Promise.resolve({ ok: false, status: 404 }),
+    });
+    vm.runInNewContext(landingSrc, { document: h.doc, window: h.win, navigator: {}, URL });
+    await flushMicrotasks();
+    form.dispatch('submit');
+    assert.deepEqual(plain(calls), [{ ev: `lp_${mode}_submit`, props: { mode } }]);
+  }
+});
+
+test('landing.js and landing.css contain no forbidden DOM sinks, eval, or transition: all', async () => {
+  const js = await readFile(path.join(MODULE_DIR, 'src', 'landing.js'), 'utf8');
+  const css = await readFile(path.join(MODULE_DIR, 'src', 'landing.css'), 'utf8');
+  assert.doesNotMatch(js, /\b(innerHTML|outerHTML|insertAdjacentHTML|document\.write|eval)\s*[=(]/);
+  assert.doesNotMatch(js, /\bnew\s+Function\b/);
+  assert.doesNotMatch(css, /transition\s*:\s*all\b/i);
+  assert.match(css, /\.lp-consent-bar\b/);
+  assert.match(css, /transition-property:/);
+});

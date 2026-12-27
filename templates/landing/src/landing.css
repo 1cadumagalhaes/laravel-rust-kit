@@ -2444,6 +2444,113 @@ img.precision-art--dark {
   }
 }
 
+/* ========================================================================== */
+/* Consent bar (LGPD / GDPR telemetry gate)                                   */
+/* ========================================================================== */
+.lp-consent-bar {
+  position: fixed;
+  inset-block-end: 1rem;
+  inset-inline: 1rem;
+  z-index: 80;
+  max-inline-size: 56rem;
+  margin-inline: auto;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem 1.25rem;
+  padding: 0.875rem 1.125rem;
+  background-color: var(--card);
+  color: var(--foreground);
+  border: 1px solid var(--border);
+  border-radius: var(--lp-radius-surface);
+  box-shadow: var(--shadow-popover);
+}
+
+.lp-consent-copy {
+  flex: 1 1 18rem;
+  display: grid;
+  gap: 0.25rem;
+  min-inline-size: 0;
+}
+
+.lp-consent-title {
+  margin: 0;
+  font-size: var(--text-sm);
+  font-weight: 600;
+  line-height: 1.35;
+  color: var(--foreground);
+}
+
+.lp-consent-desc {
+  margin: 0;
+  font-size: var(--text-xs);
+  line-height: 1.45;
+  color: var(--muted-foreground);
+}
+
+.lp-consent-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.lp-consent-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-block-size: 2.5rem;
+  padding: 0.5rem 1rem;
+  font-family: inherit;
+  font-size: var(--text-sm);
+  font-weight: 500;
+  line-height: 1.2;
+  white-space: nowrap;
+  border-radius: var(--lp-radius-control);
+  border: 1px solid var(--border);
+  cursor: pointer;
+  transition-property: background-color, border-color, color, opacity;
+  transition-duration: var(--duration-fast);
+  transition-timing-function: var(--ease-out);
+}
+
+.lp-consent-btn--secondary {
+  background-color: transparent;
+  color: var(--foreground);
+  border-color: var(--border);
+}
+
+.lp-consent-btn--primary {
+  background-color: var(--primary);
+  color: var(--primary-foreground);
+  border-color: var(--primary);
+}
+
+@media (hover: hover) {
+  .lp-consent-btn--secondary:hover {
+    background-color: var(--card);
+    border-color: var(--foreground);
+  }
+  .lp-consent-btn--primary:hover {
+    opacity: 0.92;
+  }
+}
+
+@media (max-width: 32rem) {
+  .lp-consent-bar {
+    inset-block-end: 0.75rem;
+    inset-inline: 0.75rem;
+    padding: 0.875rem;
+  }
+  .lp-consent-actions {
+    inline-size: 100%;
+  }
+  .lp-consent-btn {
+    flex: 1 1 auto;
+  }
+}
+
 [hidden] {
   display: none !important;
 }

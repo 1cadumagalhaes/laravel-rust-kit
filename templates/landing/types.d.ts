@@ -7,6 +7,22 @@ export type LandingTheme = 'precision' | 'editorial' | 'playful';
 export type ConversionMode = 'waitlist' | 'lead' | 'sale' | 'pwyw';
 export type PricingIntervalId = 'monthly' | 'annual' | 'one_time';
 export type ColorScheme = 'light' | 'dark' | 'system';
+export type LandingAnalyticsProvider =
+  | 'none'
+  | 'ga4'
+  | 'plausible'
+  | 'posthog'
+  | 'umami'
+  | 'custom';
+
+export interface LandingAnalyticsConfig {
+  provider: LandingAnalyticsProvider;
+  scriptUrl?: string;
+  siteId?: string;
+  apiHost?: string;
+  policyVersion?: string;
+  configEndpoint?: string;
+}
 
 export interface PricingIntervalOption {
   id: PricingIntervalId;
@@ -337,6 +353,8 @@ export interface LandingConfig {
   conversion: ConversionConfig;
   faq: FaqConfig;
   footerLinks: FooterLinkConfig[];
+  /** Optional consent-gated analytics & runtime telemetry endpoint configuration. */
+  analytics?: LandingAnalyticsConfig;
 }
 
 export interface BuildOptions {
