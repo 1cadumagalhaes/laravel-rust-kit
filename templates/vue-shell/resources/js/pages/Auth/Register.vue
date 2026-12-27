@@ -21,6 +21,7 @@ import Separator from '@/components/ui/Separator.vue';
 import { useI18n } from '@/composables/useI18n';
 import { useShell } from '@/composables/useShell';
 import { evaluatePasswordStrength, isValidEmail } from '@/lib/validation';
+import { trackEvent } from '@/lib/telemetry';
 import type { RegisterPageProps } from '@/types/auth';
 
 const props = defineProps<RegisterPageProps>();
@@ -237,6 +238,7 @@ function submit(): void {
     focusFirstInvalidField();
     return;
   }
+  trackEvent('auth_signup_submitted', { method: 'password' });
   form.post('/register', {
     preserveScroll: true,
     onError: () => focusFirstInvalidField(),

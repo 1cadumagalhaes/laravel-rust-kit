@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, ref, watch } from 'vue';
+import { computed, nextTick, onMounted, ref, watch } from 'vue';
 import { Head, Link, router } from '@inertiajs/vue3';
 import {
   Check,
@@ -32,6 +32,7 @@ import { minorUnitExponent, registerMessages } from '@/lib/i18n';
 import { checkoutEnMessages, checkoutPtBrMessages } from '@/lib/i18n-checkout';
 import { cn } from '@/lib/utils';
 import { isValidEmail } from '@/lib/validation';
+import { trackEvent } from '@/lib/telemetry';
 import { csrfHeaders, extractErrorMessage } from '@/lib/webauthn';
 import type {
   BillingProviderId,
@@ -310,6 +311,35 @@ function primaryPriceFor(plan: PublicCheckoutPlanDto): PlanPriceDto | null {
 /* -------------------------------------------------------------------------- */
 /* State A — Thank-you / Grant view                                           */
 /* -------------------------------------------------------------------------- */
+
+const trackedGrantKey = ref<string | null>(null);
+
+function trackGrantCompletion(): void {
+  const grant = props.grant;
+  if (!grant) {
+    return;
+  }
+  const key = `${grant.leadId}:${grant.status}`;
+  if (trackedGrantKey.value === key) {
+    return;
+  }
+  trackedGrantKey.value = key;
+  trackEvent('checkout_public_completed', {
+    mode: grant.amountMinor > 0 ? 'paid' : 'free',
+    status: grant.status,
+  });
+}
+
+onMounted(() => {
+  trackGrantCompletion();
+});
+
+watch(
+  () => props.grant,
+  () => {
+    trackGrantCompletion();
+  },
+);
 
 const grantStatusMeta = computed<{
   variant: 'success' | 'warning' | 'destructive' | 'secondary';
@@ -864,6 +894,13 @@ async function submitCheckout(): Promise<void> {
   };
 
   submitting.value = true;
+  trackEvent('checkout_public_started', {
+    mode: paid ? 'paid' : 'free',
+    currency: selectedPrice.value.amount.currency,
+    amount_minor: amountMinor,
+    interval: selectedPrice.value.interval,
+    provider: paid ? selectedProvider.value?.provider : undefined,
+  });
   try {
     const response = await fetch('/checkout/public', {
       method: 'POST',

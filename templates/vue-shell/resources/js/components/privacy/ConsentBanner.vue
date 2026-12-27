@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { Link, router } from '@inertiajs/vue3';
 import { ShieldCheck } from 'lucide-vue-next';
 import Button from '@/components/ui/Button.vue';
@@ -7,15 +7,18 @@ import Switch from '@/components/ui/Switch.vue';
 import { useI18n } from '@/composables/useI18n';
 import { useShell } from '@/composables/useShell';
 import {
+  OPEN_CONSENT_BANNER_EVENT,
   applyTelemetry,
+  identifyAnalyticsUser,
   readStoredConsent,
+  resetAnalyticsUser,
   saveStoredConsent,
   syncPrivacyConsent,
   type TelemetryConsentRecord,
 } from '@/lib/telemetry';
 
 const { telemetry, user } = useShell();
-const { t } = useI18n();
+const { t, locale } = useI18n();
 
 const policyVersion = computed(() => telemetry.value?.consentPolicyVersion || '2026-12');
 
@@ -24,6 +27,24 @@ const expanded = ref(false);
 const analyticsEnabled = ref(false);
 const errorReportingEnabled = ref(false);
 const currentConsent = ref<TelemetryConsentRecord | null>(null);
+
+function syncAnalyticsIdentity(): void {
+  if (user.value?.id && currentConsent.value?.analytics) {
+    identifyAnalyticsUser(user.value.id, { locale: locale.value.locale });
+  } else if (!user.value) {
+    resetAnalyticsUser();
+  }
+}
+
+function openBanner(): void {
+  const stored = readStoredConsent(policyVersion.value);
+  if (stored) {
+    analyticsEnabled.value = stored.analytics;
+    errorReportingEnabled.value = stored.errorReporting;
+  }
+  expanded.value = true;
+  visible.value = true;
+}
 
 function persist(analytics: boolean, errorReporting: boolean): void {
   const record: TelemetryConsentRecord = {
@@ -43,12 +64,13 @@ function persist(analytics: boolean, errorReporting: boolean): void {
 
   void syncPrivacyConsent(record, Boolean(user.value));
 
+  applyTelemetry(telemetry.value, record);
+  syncAnalyticsIdentity();
+
   if ((record.analytics || record.errorReporting) && telemetry.value?.enabled !== true) {
     router.reload({
       only: ['telemetry'],
     });
-  } else {
-    applyTelemetry(telemetry.value, record);
   }
 }
 
@@ -69,6 +91,7 @@ function toggleDetails(): void {
 }
 
 onMounted(() => {
+  window.addEventListener(OPEN_CONSENT_BANNER_EVENT, openBanner);
   const stored = readStoredConsent(policyVersion.value);
   if (stored) {
     currentConsent.value = stored;
@@ -76,16 +99,29 @@ onMounted(() => {
     errorReportingEnabled.value = stored.errorReporting;
     visible.value = false;
     applyTelemetry(telemetry.value, stored);
-  } else {
+    syncAnalyticsIdentity();
+  } else if (telemetry.value?.configured !== false) {
     visible.value = true;
   }
+});
+
+onBeforeUnmount(() => {
+  window.removeEventListener(OPEN_CONSENT_BANNER_EVENT, openBanner);
 });
 
 watch(telemetry, (next) => {
   if (currentConsent.value) {
     applyTelemetry(next, currentConsent.value);
+    syncAnalyticsIdentity();
   }
 });
+
+watch(
+  () => user.value?.id ?? null,
+  () => {
+    syncAnalyticsIdentity();
+  },
+);
 </script>
 
 <template>

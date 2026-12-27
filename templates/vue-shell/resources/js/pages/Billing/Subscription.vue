@@ -34,6 +34,7 @@ import Label from '@/components/ui/Label.vue';
 import AppLayout from '@/layouts/AppLayout.vue';
 import { useI18n } from '@/composables/useI18n';
 import { csrfHeaders, extractErrorMessage } from '@/lib/webauthn';
+import { trackEvent } from '@/lib/telemetry';
 import type {
   BillingIntervalDto,
   BillingOverviewPageProps,
@@ -220,6 +221,10 @@ async function confirmCancel(): Promise<void> {
       cancelError.value = extractErrorMessage(payload, t('billing.subscription.cancelError'));
       return;
     }
+    trackEvent('billing_subscription_canceled', {
+      plan_key: current.planKey ?? 'unknown',
+      has_reason: trimmedReason !== '',
+    });
     cancelOpen.value = false;
     router.reload();
   } catch {

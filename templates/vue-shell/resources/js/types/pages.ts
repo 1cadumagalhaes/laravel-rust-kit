@@ -373,10 +373,11 @@ export interface StatusPageProps {
   components: StatusComponentDto[];
 }
 
-export type AnalyticsProvider = 'none' | 'plausible' | 'posthog' | 'umami';
+export type AnalyticsProvider = 'none' | 'ga4' | 'plausible' | 'posthog' | 'umami' | 'custom';
 
 export interface TelemetryPublicDto {
   enabled: boolean;
+  configured?: boolean;
   consentPolicyVersion: string;
   sentryDsn: string | null;
   sentryEnvironment: string | null;
@@ -384,4 +385,5 @@ export interface TelemetryPublicDto {
   analyticsProvider: AnalyticsProvider;
   analyticsScriptUrl: string | null;
   analyticsSiteId: string | null;
+  analyticsApiHost?: string | null;
 }

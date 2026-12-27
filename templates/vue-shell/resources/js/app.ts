@@ -1,8 +1,9 @@
-import { createInertiaApp, usePage } from '@inertiajs/vue3';
+import { createInertiaApp, router, usePage } from '@inertiajs/vue3';
 import { ConfigProvider } from 'reka-ui';
 import { computed, createApp, defineComponent, h, watchEffect, type DefineComponent } from 'vue';
 import { initTheme } from '@/composables/useTheme';
 import { isRtlLocale } from '@/lib/i18n';
+import { trackPageView } from '@/lib/telemetry';
 import '../css/app.css';
 
 const pages = import.meta.glob<{ default: DefineComponent }>('./pages/**/*.vue');
@@ -42,6 +43,10 @@ void createInertiaApp({
     }
 
     initTheme();
+
+    router.on('navigate', () => {
+      trackPageView();
+    });
 
     const Root = defineComponent({
       name: 'ShellRoot',

@@ -21,6 +21,7 @@ import Separator from '@/components/ui/Separator.vue';
 import { useI18n } from '@/composables/useI18n';
 import { useShell } from '@/composables/useShell';
 import { isValidEmail } from '@/lib/validation';
+import { trackEvent } from '@/lib/telemetry';
 import {
   csrfHeaders,
   extractErrorMessage,
@@ -165,6 +166,7 @@ function submit(): void {
     focusFirstLoginError();
     return;
   }
+  trackEvent('auth_login_submitted', { method: 'password' });
   form.post('/login', {
     preserveScroll: true,
     onError: () => focusFirstLoginError(),
@@ -179,6 +181,7 @@ async function signInWithPasskey(): Promise<void> {
   }
 
   passkeyProcessing.value = true;
+  trackEvent('auth_login_submitted', { method: 'passkey' });
   try {
     const optionsResponse = await fetch('/passkeys/login/options', {
       method: 'POST',
@@ -248,6 +251,7 @@ function requestMagicLink(): void {
     void nextTick(() => document.getElementById('magic-link-email')?.focus());
     return;
   }
+  trackEvent('auth_login_submitted', { method: 'magic_link' });
   magicForm.post('/auth/magic-link', {
     preserveScroll: true,
     onSuccess: () => {
@@ -420,6 +424,7 @@ function requestMagicLink(): void {
               :key="provider.id"
               :href="socialRedirectHref(provider.id)"
               :class="providerLinkClass"
+              @click="trackEvent('auth_login_submitted', { method: 'social', provider: provider.id })"
             >
               <SocialProviderIcon :provider-id="provider.id" />
               <span>

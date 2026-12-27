@@ -15,6 +15,7 @@ import Label from '@/components/ui/Label.vue';
 import Separator from '@/components/ui/Separator.vue';
 import { useI18n } from '@/composables/useI18n';
 import { isValidEmail } from '@/lib/validation';
+import { trackEvent } from '@/lib/telemetry';
 import type { ContactPageProps } from '@/types/pages';
 
 const NAME_MIN_LEN = 2;
@@ -192,6 +193,8 @@ function submit(): void {
     focusFirstError();
     return;
   }
+
+  trackEvent('contact_form_submitted', { source: 'public_contact' });
 
   form
     .transform((data) => ({

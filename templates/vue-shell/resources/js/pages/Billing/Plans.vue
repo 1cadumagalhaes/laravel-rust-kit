@@ -30,6 +30,7 @@ import { useShell } from '@/composables/useShell';
 import { minorUnitExponent } from '@/lib/i18n';
 import { usePwywI18n } from '@/lib/i18n-pwyw';
 import { csrfHeaders, extractErrorMessage } from '@/lib/webauthn';
+import { trackEvent } from '@/lib/telemetry';
 import type { SelectOption } from '@/components/ui';
 import type {
   BillingIntervalDto,
@@ -836,6 +837,11 @@ function openCheckout(plan: PlanDto): void {
   if (!price || (!provider && !isZeroEligiblePwyw(price))) {
     return;
   }
+  trackEvent('billing_plan_checkout_opened', {
+    plan_key: plan.planKey,
+    interval: price.interval,
+    is_pwyw: isPwywPrice(price),
+  });
   /** Only the experiment plan may be attributed to `pricing_cta_copy`. */
   if (plan.planKey === experimentPlanKey.value) {
     trackCheckoutStarted();
@@ -894,6 +900,14 @@ async function submitCheckout(): Promise<void> {
       : checkoutForm.amount.minorUnits;
   checkoutError.value = null;
   checkoutProcessing.value = true;
+  trackEvent('billing_checkout_submitted', {
+    plan_key: checkoutForm.planKey,
+    interval: checkoutForm.interval,
+    mode: zeroPwyw || amountMinorUnits === 0 ? 'free' : 'paid',
+    currency: checkoutForm.amount.currency,
+    amount_minor: amountMinorUnits,
+    provider: zeroPwyw ? undefined : checkoutForm.provider,
+  });
   try {
     const response = await fetch('/billing/checkout', {
       method: 'POST',
