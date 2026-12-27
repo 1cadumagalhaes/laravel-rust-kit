@@ -25,6 +25,7 @@ use kit_billing::{
     BillingPrivacyHook, BillingProviderRegistry, BillingService, BillingServiceError,
     BillingServiceProvider, IngestWebhookOutcome, PostgresEntitlementChecker, PricingModeDto,
     UpsertCustomerInput, UpsertPlanInput, UpsertPlanPriceInput, export_billing_types,
+    hash_public_lead_token, register_public_billing_routes,
 };
 use kit_billing_abacatepay::{AbacatePayBillingProvider, AbacatePayConfig};
 use kit_billing_stripe::{StripeBillingProvider, StripeConfig};
@@ -42,7 +43,7 @@ use kit_core::provider::{KitCoreBootState, KitCoreServiceProvider};
 use kit_core::tenancy::{AccountId, ActorContext, UserId, with_tenant_tx};
 use laravel::config::Env;
 use laravel::config::database::ConnectionConfig;
-use laravel::testing::MakesConsoleRequests;
+use laravel::testing::{MakesConsoleRequests, MakesHttpRequests};
 use laravel::{Application, db};
 use serde_json::{Value, json};
 use sha2::Sha256;
@@ -8278,6 +8279,738 @@ async fn pwyw_fixed_plan_regression_rejects_zero_and_wrong_amount() {
         assert_eq!(count_entitlements_for_account(account).await, 0);
     })
     .await;
+
+    mock.stop().await;
+}
+
+// ---------------------------------------------------------------------------
+// Public (guest) PWYW checkout & billing_public_leads RLS tests
+// ---------------------------------------------------------------------------
+
+fn public_test_app(service: BillingService) -> Application {
+    Application::configure()
+        .replace_env(Env::default())
+        .with_config(|config, _| {
+            config.cache.default = "memory".into();
+            config.queue.default = "sync".into();
+            config.database.default = "app".into();
+            config
+                .database
+                .add_connection("app", ConnectionConfig::new(app_db_url()).max_connections(4));
+            config
+                .database
+                .add_connection("admin", ConnectionConfig::new(admin_db_url()));
+            config
+                .database
+                .add_connection("superuser", ConnectionConfig::new(super_db_url()));
+        })
+        .with_providers(|providers| {
+            providers.add(BillingServiceProvider);
+            providers.add(KitCoreServiceProvider);
+        })
+        .with_services(move |services| {
+            services.instance(service);
+        })
+        .with_routing(|routing, _| {
+            routing.routes(register_public_billing_routes);
+        })
+        .create()
+}
+
+fn header_str<'a>(headers: &'a axum::http::HeaderMap, name: &str) -> Option<&'a str> {
+    headers.get(name).and_then(|v| v.to_str().ok())
+}
+
+#[tokio::test]
+async fn public_pwyw_leads_migration_rls_and_isolation() {
+    let _guard = PG_LOCK.lock().await;
+    let app = test_app();
+    ensure_ready(&app).await;
+
+    app.scope(async || {
+        let su = db::connection("superuser").expect("superuser connection");
+        let admin = db::connection("admin").expect("admin connection");
+
+        let rls = admin
+            .query(
+                "SELECT c.relname, c.relrowsecurity, c.relforcerowsecurity
+                 FROM pg_class c
+                 JOIN pg_namespace n ON n.oid = c.relnamespace
+                 WHERE n.nspname = 'public'
+                   AND c.relname = 'billing_public_leads'",
+            )
+            .select_one_as::<RlsMetadataRow>()
+            .await
+            .expect("query billing_public_leads rls")
+            .expect("billing_public_leads must exist");
+        assert!(rls.relrowsecurity, "ENABLE ROW LEVEL SECURITY required");
+        assert!(rls.relforcerowsecurity, "FORCE ROW LEVEL SECURITY required");
+
+        for fn_name in [
+            "billing_find_public_lead_for_webhook",
+            "billing_reconcile_public_lead",
+        ] {
+            let fn_name_q = fn_name.to_owned();
+            let secdef = db::query!(
+                su,
+                "SELECT p.prosecdef
+                 FROM pg_proc p
+                 JOIN pg_namespace n ON n.oid = p.pronamespace
+                 WHERE n.nspname = 'public'
+                   AND p.proname = {fn_name_q}"
+            )
+            .scalar::<bool>()
+            .await
+            .expect("query secdef")
+            .unwrap_or(false);
+            assert!(secdef, "{fn_name} must be SECURITY DEFINER");
+        }
+
+        let public_exec_find = su
+            .query(
+                "SELECT has_function_privilege(
+                    'public',
+                    'public.billing_find_public_lead_for_webhook(text, text, uuid)',
+                    'EXECUTE'
+                )",
+            )
+            .scalar::<bool>()
+            .await
+            .expect("public exec find")
+            .unwrap_or(true);
+        assert!(!public_exec_find, "PUBLIC must not execute find helper");
+
+        let public_exec_rec = su
+            .query(
+                "SELECT has_function_privilege(
+                    'public',
+                    'public.billing_reconcile_public_lead(text, text, uuid, text)',
+                    'EXECUTE'
+                )",
+            )
+            .scalar::<bool>()
+            .await
+            .expect("public exec reconcile")
+            .unwrap_or(true);
+        assert!(!public_exec_rec, "PUBLIC must not execute reconcile helper");
+
+        let app_exec_find = su
+            .query(
+                "SELECT has_function_privilege(
+                    'app_user',
+                    'public.billing_find_public_lead_for_webhook(text, text, uuid)',
+                    'EXECUTE'
+                )",
+            )
+            .scalar::<bool>()
+            .await
+            .expect("app_user exec find")
+            .unwrap_or(false);
+        assert!(app_exec_find, "app_user must execute find helper");
+
+        let app_exec_rec = su
+            .query(
+                "SELECT has_function_privilege(
+                    'app_user',
+                    'public.billing_reconcile_public_lead(text, text, uuid, text)',
+                    'EXECUTE'
+                )",
+            )
+            .scalar::<bool>()
+            .await
+            .expect("app_user exec reconcile")
+            .unwrap_or(false);
+        assert!(app_exec_rec, "app_user must execute reconcile helper");
+
+        // RLS isolation as app_user (NOBYPASSRLS).
+        let id_a = Uuid::now_v7();
+        let id_b = Uuid::now_v7();
+        let hash_a = hash_public_lead_token(&format!("tok_a_{id_a}"));
+        let hash_b = hash_public_lead_token(&format!("tok_b_{id_b}"));
+
+        db::transaction(async move |tx| {
+            let ha = hash_a.clone();
+            let hb = hash_b.clone();
+            db::query!(
+                tx,
+                "INSERT INTO billing_public_leads (
+                    id, email, plan_code, currency, amount_minor, pricing_mode,
+                    status, download_token_hash
+                )
+                VALUES ({id_a}, 'a@example.test', 'ebook', 'BRL', 0, 'pay_what_you_want', 'granted', {ha})"
+            )
+            .statement()
+            .await?;
+            db::query!(
+                tx,
+                "INSERT INTO billing_public_leads (
+                    id, email, plan_code, currency, amount_minor, pricing_mode,
+                    status, download_token_hash
+                )
+                VALUES ({id_b}, 'b@example.test', 'ebook', 'BRL', 2500, 'pay_what_you_want', 'pending', {hb})"
+            )
+            .statement()
+            .await?;
+
+            // Unscoped SELECT returns 0 rows.
+            let unscoped = tx
+                .query("SELECT count(*) FROM billing_public_leads")
+                .scalar::<i64>()
+                .await?
+                .unwrap_or(-1);
+            assert_eq!(unscoped, 0, "unscoped app_user SELECT must return 0 rows");
+
+            // Scoped to hash_a returns ONLY row A.
+            db::query!(tx, "SELECT set_config('app.public_lead_token_hash', {ha}, true)")
+                .scalar::<String>()
+                .await?;
+            let scoped_ids: Vec<Uuid> = tx
+                .query("SELECT id FROM billing_public_leads ORDER BY id")
+                .select_as::<(Uuid,)>()
+                .await?
+                .into_iter()
+                .map(|r| r.0)
+                .collect();
+            assert_eq!(scoped_ids, vec![id_a], "token scope must return ONLY row A");
+
+            // Clear token hash and verify is_platform_admin = 'true' returns both rows.
+            tx.query("SELECT set_config('app.public_lead_token_hash', '', true)")
+                .scalar::<String>()
+                .await?;
+            tx.query("SELECT set_config('app.is_platform_admin', 'true', true)")
+                .scalar::<String>()
+                .await?;
+            let admin_cnt_1 = db::query!(
+                tx,
+                "SELECT count(*) FROM billing_public_leads WHERE id IN ({id_a}, {id_b})"
+            )
+            .scalar::<i64>()
+            .await?
+            .unwrap_or(0);
+            assert_eq!(admin_cnt_1, 2, "is_platform_admin must see both rows");
+
+            // Verify platform_admin = 'true' also returns both rows.
+            tx.query("SELECT set_config('app.is_platform_admin', '', true)")
+                .scalar::<String>()
+                .await?;
+            tx.query("SELECT set_config('app.platform_admin', 'true', true)")
+                .scalar::<String>()
+                .await?;
+            let admin_cnt_2 = db::query!(
+                tx,
+                "SELECT count(*) FROM billing_public_leads WHERE id IN ({id_a}, {id_b})"
+            )
+            .scalar::<i64>()
+            .await?
+            .unwrap_or(0);
+            assert_eq!(admin_cnt_2, 2, "platform_admin must see both rows");
+
+            Ok(())
+        })
+        .await
+        .expect("app_user RLS assertions");
+
+        // Monotonic transitions via SECURITY DEFINER helper.
+        let bad_status = db::query!(
+            "SELECT billing_reconcile_public_lead(NULL, NULL, {id_a}, 'pending')"
+        )
+        .scalar::<Option<Uuid>>()
+        .await;
+        assert!(bad_status.is_err(), "invalid status must raise exception");
+
+        // granted must NOT regress to failed.
+        let rec_a = db::query!(
+            "SELECT billing_reconcile_public_lead(NULL, NULL, {id_a}, 'failed')"
+        )
+        .scalar::<Option<Uuid>>()
+        .await
+        .expect("reconcile granted->failed")
+        .flatten();
+        assert_eq!(rec_a, Some(id_a));
+        let status_a = db::query!(admin, "SELECT status FROM billing_public_leads WHERE id = {id_a}")
+            .scalar::<String>()
+            .await
+            .expect("status_a")
+            .unwrap_or_default();
+        assert_eq!(status_a, "granted", "granted must never regress to failed");
+
+        // pending -> paid, then paid must NOT regress to failed.
+        db::query!(
+            "SELECT billing_reconcile_public_lead(NULL, NULL, {id_b}, 'paid')"
+        )
+        .scalar::<Option<Uuid>>()
+        .await
+        .expect("reconcile pending->paid");
+        db::query!(
+            "SELECT billing_reconcile_public_lead(NULL, NULL, {id_b}, 'failed')"
+        )
+        .scalar::<Option<Uuid>>()
+        .await
+        .expect("reconcile paid->failed");
+        let status_b = db::query!(admin, "SELECT status FROM billing_public_leads WHERE id = {id_b}")
+            .scalar::<String>()
+            .await
+            .expect("status_b")
+            .unwrap_or_default();
+        assert_eq!(status_b, "paid", "paid must never regress to failed");
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn public_pwyw_http_free_grant_validation_and_rate_limit() {
+    let _guard = PG_LOCK.lock().await;
+    let boot_app = test_app();
+    ensure_ready(&boot_app).await;
+    let mock = MockApi::start(0).await;
+    let service = build_service(
+        &boot_app,
+        &mock,
+        STRIPE_WEBHOOK_SECRET,
+        ABACATE_WEBHOOK_SECRET,
+        ABACATE_WEBHOOK_PUBLIC_KEY,
+    )
+    .await;
+    let app = public_test_app(service.clone());
+
+    let pwyw_price_id = boot_app
+        .scope(async || {
+            let pwyw_plan_id = service
+                .upsert_plan(plan_input("pub_pwyw_free", &["dl_kit"], false))
+                .await
+                .expect("upsert public pwyw plan");
+            let rec_plan_id = service
+                .upsert_plan(plan_input("pub_recurring_only", &["sub_feat"], false))
+                .await
+                .expect("upsert recurring-only plan");
+            service
+                .upsert_plan_price(UpsertPlanPriceInput {
+                    billing_plan_id: rec_plan_id,
+                    provider: BillingProviderId::Stripe,
+                    environment: BillingEnvironment::Sandbox,
+                    provider_product_id: "prod_pub_rec".to_owned(),
+                    provider_price_id: "price_pub_rec_monthly".to_owned(),
+                    interval: BillingInterval::Monthly,
+                    amount: Money::new(2900, CurrencyCode::BRL),
+                    pricing_mode: PricingMode::Fixed,
+                    min_amount_minor: 0,
+                    max_amount_minor: None,
+                    preset_amounts_minor: vec![],
+                    active: true,
+                    metadata: json!({}),
+                })
+                .await
+                .expect("upsert recurring price");
+            service
+                .upsert_plan_price(UpsertPlanPriceInput {
+                    billing_plan_id: pwyw_plan_id,
+                    provider: BillingProviderId::Stripe,
+                    environment: BillingEnvironment::Sandbox,
+                    provider_product_id: "prod_pub_pwyw".to_owned(),
+                    provider_price_id: "price_pub_pwyw_brl".to_owned(),
+                    interval: BillingInterval::OneTime,
+                    amount: Money::new(1900, CurrencyCode::BRL),
+                    pricing_mode: PricingMode::PayWhatYouWant,
+                    min_amount_minor: 0,
+                    max_amount_minor: Some(50000),
+                    preset_amounts_minor: vec![0, 1900, 3900],
+                    active: true,
+                    metadata: json!({}),
+                })
+                .await
+                .expect("upsert pwyw price")
+        })
+        .await;
+
+    // Anonymous GET /checkout/public returns active PWYW plan and excludes recurring-only plan.
+    let get_res = app
+        .get("/checkout/public")
+        .header("x-inertia", "true")
+        .await;
+    assert_eq!(get_res.status().as_u16(), 200);
+    let get_body = get_res.text();
+    assert!(get_body.contains("pub_pwyw_free"), "{get_body}");
+    assert!(!get_body.contains("pub_recurring_only"), "{get_body}");
+    assert!(get_body.contains("Public/Checkout"), "{get_body}");
+
+    // Pure JSON POST /checkout/public with $0 PWYW creates 'granted' lead storing ONLY hash.
+    let zero_res = app
+        .post("/checkout/public")
+        .header("accept", "application/json")
+        .header("content-type", "application/json")
+        .body(
+            json!({
+                "email": "Guest@Example.Test",
+                "name": "Ada Guest",
+                "priceId": pwyw_price_id.to_string(),
+                "amountMinor": 0,
+                "marketingConsent": true
+            })
+            .to_string(),
+        )
+        .await;
+    assert_eq!(zero_res.status().as_u16(), 200);
+    let zero_json: Value = serde_json::from_str(&zero_res.text()).expect("zero json");
+    assert_eq!(zero_json["status"], "granted");
+    assert!(zero_json["checkoutUrl"].is_null());
+    assert!(zero_json["provider"].is_null());
+    let thanks_url = zero_json["thanksUrl"]
+        .as_str()
+        .expect("thanksUrl")
+        .to_owned();
+    let raw_token = thanks_url
+        .strip_prefix("/checkout/public/thanks/")
+        .expect("thanks prefix")
+        .to_owned();
+    let lead_id = Uuid::parse_str(zero_json["leadId"].as_str().expect("leadId")).expect("uuid");
+
+    boot_app
+        .scope(async || {
+            #[derive(Debug, db::FromRow)]
+            struct StoredLeadRow {
+                email: String,
+                status: String,
+                download_token_hash: Option<String>,
+                ip_hash: Option<String>,
+            }
+            let admin = db::connection("admin").expect("admin connection");
+            let stored = db::query!(
+                admin,
+                "SELECT email, status, download_token_hash, ip_hash
+                 FROM billing_public_leads
+                 WHERE id = {lead_id}"
+            )
+            .select_one_as::<StoredLeadRow>()
+            .await
+            .expect("query stored lead")
+            .expect("stored lead row");
+            assert_eq!(stored.email, "guest@example.test");
+            assert_eq!(stored.status, "granted");
+            assert_eq!(
+                stored.download_token_hash.as_deref(),
+                Some(hash_public_lead_token(&raw_token).as_str()),
+                "must store SHA-256 hash only"
+            );
+            assert_ne!(stored.download_token_hash.as_deref(), Some(raw_token.as_str()));
+            if let Some(ref ip_hash) = stored.ip_hash {
+                assert_eq!(ip_hash.len(), 64);
+                assert!(!ip_hash.contains("127.0.0.1"));
+            }
+        })
+        .await;
+
+    // GET /checkout/public/thanks/{token} returns 200 with grant and no secrets.
+    let thanks_res = app
+        .get(&thanks_url)
+        .header("x-inertia", "true")
+        .await;
+    assert_eq!(thanks_res.status().as_u16(), 200);
+    let thanks_body = thanks_res.text();
+    assert!(thanks_body.contains("granted"), "{thanks_body}");
+    assert!(thanks_body.contains("guest@example.test"), "{thanks_body}");
+    assert!(!thanks_body.contains("downloadTokenHash"), "{thanks_body}");
+    assert!(!thanks_body.contains("ipHash"), "{thanks_body}");
+
+    // Unknown token returns 404.
+    let missing_res = app
+        .get("/checkout/public/thanks/does-not-exist-token")
+        .header("accept", "application/json")
+        .await;
+    assert_eq!(missing_res.status().as_u16(), 404);
+
+    // Invalid email and out-of-bounds amount return 400.
+    let bad_email = app
+        .post("/checkout/public")
+        .header("accept", "application/json")
+        .header("content-type", "application/json")
+        .body(
+            json!({
+                "email": "not-an-email",
+                "priceId": pwyw_price_id.to_string(),
+                "amountMinor": 0
+            })
+            .to_string(),
+        )
+        .await;
+    assert_eq!(bad_email.status().as_u16(), 400);
+
+    let bad_amount = app
+        .post("/checkout/public")
+        .header("accept", "application/json")
+        .header("content-type", "application/json")
+        .body(
+            json!({
+                "email": "valid@example.test",
+                "priceId": pwyw_price_id.to_string(),
+                "amountMinor": 999_999
+            })
+            .to_string(),
+        )
+        .await;
+    assert_eq!(bad_amount.status().as_u16(), 400);
+
+    // Browser POST redirects 303 See Other to thanks_url.
+    let redirect_res = app
+        .post("/checkout/public")
+        .header("content-type", "application/json")
+        .body(
+            json!({
+                "email": "browser@example.test",
+                "priceId": pwyw_price_id.to_string(),
+                "amountMinor": 0
+            })
+            .to_string(),
+        )
+        .await;
+    assert_eq!(redirect_res.status().as_u16(), 303);
+    let loc = header_str(redirect_res.headers(), "location").expect("location header");
+    assert!(loc.starts_with("/checkout/public/thanks/"), "{loc}");
+
+    // Rate limit triggers 429 after 10 attempts per minute from same IP.
+    let mut saw_429 = false;
+    for _ in 0..12 {
+        let res = app
+            .post("/checkout/public")
+            .header("accept", "application/json")
+            .header("content-type", "application/json")
+            .body(
+                json!({
+                    "email": "bad-email",
+                    "priceId": pwyw_price_id.to_string(),
+                    "amountMinor": 0
+                })
+                .to_string(),
+            )
+            .await;
+        if res.status().as_u16() == 429 {
+            saw_429 = true;
+            break;
+        }
+    }
+    assert!(saw_429, "expected 429 Too Many Requests under rate limit");
+    assert!(
+        mock.request_paths().is_empty(),
+        "free grants and validation errors must never call PSP"
+    );
+
+    mock.stop().await;
+}
+
+#[tokio::test]
+async fn public_pwyw_http_paid_checkout_and_webhook_reconciliation() {
+    let _guard = PG_LOCK.lock().await;
+    let boot_app = test_app();
+    ensure_ready(&boot_app).await;
+    let mock = MockApi::start(0).await;
+    let service = build_service(
+        &boot_app,
+        &mock,
+        STRIPE_WEBHOOK_SECRET,
+        ABACATE_WEBHOOK_SECRET,
+        ABACATE_WEBHOOK_PUBLIC_KEY,
+    )
+    .await;
+    let app = public_test_app(service.clone());
+
+    let price_id = boot_app
+        .scope(async || {
+            let paid_plan_id = service
+                .upsert_plan(plan_input("pub_pwyw_paid", &["paid_kit"], false))
+                .await
+                .expect("upsert paid pwyw plan");
+            service
+                .upsert_plan_price(UpsertPlanPriceInput {
+                    billing_plan_id: paid_plan_id,
+                    provider: BillingProviderId::Stripe,
+                    environment: BillingEnvironment::Sandbox,
+                    provider_product_id: "prod_pub_paid".to_owned(),
+                    provider_price_id: "price_pub_paid_brl".to_owned(),
+                    interval: BillingInterval::OneTime,
+                    amount: Money::new(4900, CurrencyCode::BRL),
+                    pricing_mode: PricingMode::PayWhatYouWant,
+                    min_amount_minor: 0,
+                    max_amount_minor: Some(100_000),
+                    preset_amounts_minor: vec![0, 2500, 4900],
+                    active: true,
+                    metadata: json!({}),
+                })
+                .await
+                .expect("upsert paid pwyw price")
+        })
+        .await;
+
+    let session_id = "cs_pub_pwyw_2500";
+    let session_url = "https://stripe.test/cs_pub_pwyw_2500";
+    mock.set(
+        "POST",
+        "/v1/checkout/sessions",
+        json!({
+            "id": session_id,
+            "url": session_url,
+            "amount_total": 2500,
+            "currency": "BRL",
+            "status": "open",
+            "expires_at": now_sec() + 3600,
+        }),
+    );
+
+    // X-Inertia paid checkout returns 409 Conflict with X-Inertia-Location.
+    let inertia_res = app
+        .post("/checkout/public")
+        .header("x-inertia", "true")
+        .header("accept", "application/json")
+        .header("content-type", "application/json")
+        .body(
+            json!({
+                "email": "paid.guest@example.test",
+                "name": "Paid Guest",
+                "priceId": price_id.to_string(),
+                "amountMinor": 2500
+            })
+            .to_string(),
+        )
+        .await;
+    assert_eq!(inertia_res.status().as_u16(), 409);
+    assert_eq!(
+        header_str(inertia_res.headers(), "x-inertia-location"),
+        Some(session_url)
+    );
+    let outcome: Value = serde_json::from_str(&inertia_res.text()).expect("outcome json");
+    assert_eq!(outcome["status"], "pending");
+    assert_eq!(outcome["checkoutUrl"], session_url);
+    assert_eq!(outcome["provider"], "stripe");
+    let lead_id = Uuid::parse_str(outcome["leadId"].as_str().expect("leadId")).expect("uuid");
+    let thanks_url = outcome["thanksUrl"].as_str().expect("thanksUrl").to_owned();
+
+    // Verify mock Stripe received public_lead_id in metadata.
+    let recorded = mock.recorded_requests();
+    assert_eq!(recorded.len(), 1);
+    assert!(
+        recorded[0].body.contains("public_lead_id")
+            && recorded[0].body.contains(&lead_id.to_string()),
+        "expected public_lead_id metadata in Stripe request: {}",
+        recorded[0].body
+    );
+
+    // Reconcile signed Stripe webhook -> lead status becomes 'paid' with no tenant rows.
+    let ts = now_sec();
+    let mut paid_payload = stripe_checkout_paid_payload(
+        session_id,
+        "cus_pub_guest",
+        AccountId::from_uuid(lead_id),
+        2500,
+        0,
+        ts,
+    );
+    paid_payload["metadata"]["public_lead_id"] = json!(lead_id.to_string());
+    mock.set(
+        "GET",
+        &format!("/v1/checkout/sessions/{session_id}"),
+        paid_payload.clone(),
+    );
+    let body = stripe_event(
+        "evt_pub_pwyw_paid",
+        "checkout.session.completed",
+        false,
+        ts,
+        paid_payload,
+    );
+    let headers = stripe_headers(STRIPE_WEBHOOK_SECRET, ts, &body);
+
+    boot_app
+        .scope(async || {
+            let outcome = service
+                .ingest_and_reconcile_webhook(
+                    BillingProviderId::Stripe,
+                    BillingEnvironment::Sandbox,
+                    &headers,
+                    &body,
+                )
+                .await
+                .expect("reconcile public lead webhook");
+            let event_id = outcome.event_id.expect("event_id");
+
+            #[derive(Debug, db::FromRow)]
+            struct EventRow {
+                status: String,
+                account_id: Option<Uuid>,
+            }
+            let admin = db::connection("admin").expect("admin connection");
+            let ev = db::query!(
+                admin,
+                "SELECT status, account_id FROM billing_webhook_events WHERE id = {event_id}"
+            )
+            .select_one_as::<EventRow>()
+            .await
+            .expect("query webhook event")
+            .expect("webhook event row");
+            assert_eq!(ev.status, "processed");
+            assert!(ev.account_id.is_none(), "public lead webhook must keep account_id NULL");
+
+            let lead_status = db::query!(
+                admin,
+                "SELECT status FROM billing_public_leads WHERE id = {lead_id}"
+            )
+            .scalar::<String>()
+            .await
+            .expect("query lead status")
+            .unwrap_or_default();
+            assert_eq!(lead_status, "paid");
+
+            let tenant_payments = count_entitlements_for_account(AccountId::from_uuid(lead_id)).await;
+            assert_eq!(tenant_payments, 0, "public lead must not create tenant entitlements");
+
+            // Stale failure event must NOT regress 'paid' to 'failed'.
+            let mut failed_payload = stripe_checkout_paid_payload(
+                session_id,
+                "cus_pub_guest",
+                AccountId::from_uuid(lead_id),
+                2500,
+                0,
+                ts + 10,
+            );
+            failed_payload["payment_status"] = json!("unpaid");
+            failed_payload["status"] = json!("expired");
+            failed_payload["metadata"]["public_lead_id"] = json!(lead_id.to_string());
+            mock.set(
+                "GET",
+                &format!("/v1/checkout/sessions/{session_id}"),
+                failed_payload.clone(),
+            );
+            let fail_body = stripe_event(
+                "evt_pub_pwyw_expired",
+                "checkout.session.expired",
+                false,
+                ts + 10,
+                failed_payload,
+            );
+            let fail_headers = stripe_headers(STRIPE_WEBHOOK_SECRET, ts + 10, &fail_body);
+            service
+                .ingest_and_reconcile_webhook(
+                    BillingProviderId::Stripe,
+                    BillingEnvironment::Sandbox,
+                    &fail_headers,
+                    &fail_body,
+                )
+                .await
+                .expect("reconcile stale expired event");
+            let lead_status_after = db::query!(
+                admin,
+                "SELECT status FROM billing_public_leads WHERE id = {lead_id}"
+            )
+            .scalar::<String>()
+            .await
+            .expect("query lead status after expired")
+            .unwrap_or_default();
+            assert_eq!(lead_status_after, "paid", "paid lead must never regress");
+        })
+        .await;
+
+    // GET /checkout/public/thanks/{token} reflects status: "paid".
+    let thanks_res = app.get(&thanks_url).header("x-inertia", "true").await;
+    assert_eq!(thanks_res.status().as_u16(), 200);
+    let thanks_body = thanks_res.text();
+    assert!(thanks_body.contains("\"status\":\"paid\""), "{thanks_body}");
 
     mock.stop().await;
 }

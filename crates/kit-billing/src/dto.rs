@@ -9,9 +9,9 @@
 use std::fmt;
 
 use kit_core::billing::{
-    BillingEnvironment, BillingInterval, BillingProviderId, CountryCode, EntitlementSourceType,
-    Money, PaymentKind, PaymentMethodKind, PaymentStatus, PricingMode, ProviderCapabilities,
-    SubscriptionStatus, TaxIdPolicy,
+    BillingEnvironment, BillingInterval, BillingProviderId, CountryCode, CurrencyCode,
+    EntitlementSourceType, Money, PaymentKind, PaymentMethodKind, PaymentStatus, PricingMode,
+    ProviderCapabilities, SubscriptionStatus, TaxIdPolicy,
 };
 use kit_core::i18n::IsoDateTime;
 use kit_core::inertia::InertiaPage;
@@ -563,6 +563,96 @@ pub struct BillingOverviewPageProps {
 
 impl InertiaPage for BillingOverviewPageProps {
     const COMPONENT: &'static str = "Billing/Overview";
+}
+
+/// Public-facing plan card exposed on the guest checkout page.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export_to = "PublicCheckoutPlanDto.ts")]
+pub struct PublicCheckoutPlanDto {
+    /// Plan identifier (UUIDv7 string).
+    pub id: String,
+    /// Stable internal plan slug.
+    pub plan_code: String,
+    /// Display name.
+    pub name: String,
+    /// Optional description.
+    pub description: Option<String>,
+    /// Feature keys included in this plan.
+    pub features: Vec<String>,
+    /// Active one-time prices attached to this plan.
+    pub prices: Vec<PlanPriceDto>,
+}
+
+/// Sanitized public lead grant returned on the thank-you page.
+///
+/// Never exposes `download_token_hash` or `ip_hash`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export_to = "PublicLeadGrantDto.ts")]
+pub struct PublicLeadGrantDto {
+    /// Public lead identifier (UUIDv7 string).
+    pub lead_id: String,
+    /// Normalized lead email address.
+    pub email: String,
+    /// Optional lead display name.
+    pub name: Option<String>,
+    /// Internal plan slug.
+    pub plan_code: String,
+    /// Three-letter ISO currency code.
+    pub currency: String,
+    /// Amount in minor units.
+    #[ts(type = "number")]
+    pub amount_minor: i64,
+    /// Pricing mode used for this lead.
+    pub pricing_mode: PricingModeDto,
+    /// Provider slug when a paid PSP checkout was used.
+    pub provider: Option<BillingProviderId>,
+    /// Lead status (`pending`, `granted`, `paid`, or `failed`).
+    pub status: String,
+    /// Whether marketing consent was granted.
+    pub marketing_consent: bool,
+    /// Creation timestamp.
+    pub created_at: IsoDateTime,
+}
+
+/// Props for the `Public/Checkout` Inertia page.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export_to = "PublicCheckoutPageProps.ts")]
+pub struct PublicCheckoutPageProps {
+    /// Publicly purchasable one-time / PWYW plans.
+    pub plans: Vec<PublicCheckoutPlanDto>,
+    /// Default currency inferred from the first public price (or `USD`).
+    pub default_currency: CurrencyCode,
+    /// Distinct registered provider identifiers available for checkout.
+    pub available_providers: Vec<BillingProviderId>,
+    /// Capability descriptions for registered providers.
+    pub providers: Vec<ProviderCapabilityDto>,
+    /// Lead grant shown on the thank-you route, when a valid token is present.
+    pub grant: Option<PublicLeadGrantDto>,
+}
+
+impl InertiaPage for PublicCheckoutPageProps {
+    const COMPONENT: &'static str = "Public/Checkout";
+}
+
+/// Result of submitting a public (guest) checkout.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PublicCheckoutOutcome {
+    /// Newly created public lead identifier (UUIDv7).
+    pub lead_id: uuid::Uuid,
+    /// Initial lead status (`granted` for free/$0 PWYW, `pending` for paid PSP checkout).
+    pub status: String,
+    /// Relative thank-you URL containing the opaque capability token.
+    pub thanks_url: String,
+    /// Hosted PSP checkout URL for paid checkouts.
+    pub checkout_url: Option<String>,
+    /// Inline Pix QR code payload when provided by the PSP.
+    pub qr_code: Option<String>,
+    /// Provider slug for paid checkouts.
+    pub provider: Option<BillingProviderId>,
 }
 
 #[cfg(test)]
