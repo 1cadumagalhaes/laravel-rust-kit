@@ -12,6 +12,9 @@ use kit_core::tenancy::AccountMode;
 /// The application's display name.
 pub const APP_NAME: &str = "Kit App";
 
+/// The frontend shell compiled into this application (`vue`, `react`, or `svelte`).
+pub const FRONTEND: &str = "vue";
+
 /// The account shapes this application allows.
 pub const ACCOUNT_MODE: AccountMode = AccountMode::Both;
 

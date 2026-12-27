@@ -46,7 +46,7 @@ pub struct S3Config {
     pub secret_access_key: String,
     /// Optional STS session token.
     pub session_token: Option<String>,
-    /// Server-side encryption algorithm S3 applies to uploads (`AES256` or `aws:kms`).
+    /// Server-side encryption algorithm S3 applies to uploads (`AES256`, `aws:kms` or `aws:kms:dsse`).
     ///
     /// Unset by default: no `x-amz-server-side-encryption` header is sent, so an
     /// existing bucket policy or bucket default encryption keeps deciding.
@@ -207,7 +207,7 @@ impl S3Config {
             let algorithm = algorithm.trim().to_ascii_lowercase();
             if algorithm != "aes256" && algorithm != "aws:kms" && algorithm != "aws:kms:dsse" {
                 return Err(StorageError::Config(format!(
-                    "S3 server-side encryption `{algorithm}` must be AES256 or aws:kms"
+                    "S3 server-side encryption `{algorithm}` must be AES256, aws:kms or aws:kms:dsse"
                 )));
             }
         }

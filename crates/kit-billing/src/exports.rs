@@ -16,11 +16,12 @@ use ts_rs::{Config, TS};
 use crate::dto::{
     BillingIntervalDto, BillingOverviewPageProps, EntitlementDto, EntitlementSourceTypeDto,
     PayerMetadataFormDto, PaymentDto, PaymentKindDto, PaymentMethodKindDto, PaymentStatusDto,
-    PlanDto, PlanPriceDto, ProviderCapabilityDto, SubscriptionDto, SubscriptionStatusDto,
+    PlanDto, PlanPriceDto, PricingModeDto, ProviderCapabilityDto, SubscriptionDto,
+    SubscriptionStatusDto,
 };
 
 /// All `.ts` files exported by [`export_billing_types`], in alphabetical order.
-pub const BILLING_TYPE_FILES: [&str; 19] = [
+pub const BILLING_TYPE_FILES: [&str; 20] = [
     "BillingEnvironment.ts",
     "BillingIntervalDto.ts",
     "BillingOverviewPageProps.ts",
@@ -35,6 +36,7 @@ pub const BILLING_TYPE_FILES: [&str; 19] = [
     "PaymentStatusDto.ts",
     "PlanDto.ts",
     "PlanPriceDto.ts",
+    "PricingModeDto.ts",
     "ProviderCapabilities.ts",
     "ProviderCapabilityDto.ts",
     "SubscriptionDto.ts",
@@ -69,6 +71,7 @@ pub fn export_billing_types(out_dir: &Path) -> Result<Vec<String>, ExportError> 
     PaymentStatusDto::export(&config)?;
     PlanDto::export(&config)?;
     PlanPriceDto::export(&config)?;
+    PricingModeDto::export(&config)?;
     ProviderCapabilities::export(&config)?;
     ProviderCapabilityDto::export(&config)?;
     SubscriptionDto::export(&config)?;

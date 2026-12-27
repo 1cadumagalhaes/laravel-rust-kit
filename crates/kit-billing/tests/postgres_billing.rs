@@ -23,8 +23,8 @@ use hmac::{Hmac, KeyInit, Mac};
 use kit_billing::{
     BILLING_TYPE_FILES, BillingConfig, BillingOverviewPageProps, BillingPiiCipher,
     BillingPrivacyHook, BillingProviderRegistry, BillingService, BillingServiceError,
-    BillingServiceProvider, IngestWebhookOutcome, PostgresEntitlementChecker, UpsertCustomerInput,
-    UpsertPlanInput, UpsertPlanPriceInput, export_billing_types,
+    BillingServiceProvider, IngestWebhookOutcome, PostgresEntitlementChecker, PricingModeDto,
+    UpsertCustomerInput, UpsertPlanInput, UpsertPlanPriceInput, export_billing_types,
 };
 use kit_billing_abacatepay::{AbacatePayBillingProvider, AbacatePayConfig};
 use kit_billing_stripe::{StripeBillingProvider, StripeConfig};
@@ -32,8 +32,8 @@ use kit_core::billing::{
     BillingEnvironment, BillingError, BillingInterval, BillingProvider, BillingProviderId,
     BillingWebhookEvent, CancelSubscriptionRequest, CanonicalPayment, CanonicalSubscription,
     CheckoutSession, CountryCode, CreateCheckoutRequest, CurrencyCode, EntitlementSourceType,
-    Money, PayerMetadata, PaymentMethodKind, PaymentStatus, PortalRequest, ProviderCapabilities,
-    RefundRequest, SubscriptionStatus, TaxIdPolicy, WebhookError,
+    Money, PayerMetadata, PaymentMethodKind, PaymentStatus, PortalRequest, PricingMode,
+    ProviderCapabilities, RefundRequest, SubscriptionStatus, TaxIdPolicy, WebhookError,
 };
 use kit_core::controls::{ActorPermissionAuthorizer, Authorizer, EntitlementChecker};
 use kit_core::extensions::{PrivacyHook, PrivacySubject};
@@ -1071,6 +1071,10 @@ async fn seed_catalog_price(
             provider_price_id,
             interval,
             amount: Money::new(amount_minor, CurrencyCode::BRL),
+            pricing_mode: PricingMode::Fixed,
+            min_amount_minor: 0,
+            max_amount_minor: None,
+            preset_amounts_minor: Vec::new(),
             active: true,
             metadata: json!({}),
         })
@@ -4720,6 +4724,10 @@ async fn scenario_12_checkout_catalog_validation_rejects_mismatches() {
                 provider_price_id: "price_explicit_b".to_owned(),
                 interval: BillingInterval::Monthly,
                 amount: Money::new(9990, CurrencyCode::BRL),
+                pricing_mode: PricingMode::Fixed,
+                min_amount_minor: 0,
+                max_amount_minor: None,
+                preset_amounts_minor: Vec::new(),
                 active: true,
                 metadata: json!({}),
             })
@@ -7250,4 +7258,1026 @@ async fn scenario_21_webhook_failed_retry_claim_and_attempts_preserved() {
         assert!(row.error.is_none());
     })
     .await;
+}
+
+// ---------------------------------------------------------------------------
+// V1.2-PWYW: One-Time Pay What You Want pricing, $0 instant grant, paid flow
+// ---------------------------------------------------------------------------
+
+#[tokio::test]
+async fn pwyw_migration_schema_and_check_constraints() {
+    let _guard = PG_LOCK.lock().await;
+    let app = test_app();
+    ensure_ready(&app).await;
+    let mock = MockApi::start(0).await;
+    let service = build_service(
+        &app,
+        &mock,
+        STRIPE_WEBHOOK_SECRET,
+        ABACATE_WEBHOOK_SECRET,
+        ABACATE_WEBHOOK_PUBLIC_KEY,
+    )
+    .await;
+
+    app.scope(async || {
+        let plan_id = service
+            .upsert_plan(plan_input("pwyw_schema_plan", &["pwyw_ebook"], false))
+            .await
+            .expect("upsert schema plan");
+        let admin = db::connection("admin").expect("admin connection");
+
+        // Verify all 4 PWYW columns exist.
+        let col_count = admin
+            .query(
+                "SELECT count(*) FROM information_schema.columns
+                 WHERE table_schema = 'public'
+                   AND table_name = 'billing_plan_prices'
+                   AND column_name IN (
+                       'pricing_mode',
+                       'min_amount_minor',
+                       'max_amount_minor',
+                       'preset_amounts_minor'
+                   )",
+            )
+            .scalar::<i64>()
+            .await
+            .expect("query columns")
+            .unwrap_or(0);
+        assert_eq!(col_count, 4, "all 4 PWYW columns must exist");
+
+        let bad_cases = [
+            ("non-one-time pwyw", "monthly", 4900, 0, Some(50000), "[]"),
+            ("suggested below min", "one_time", 500, 1000, Some(5000), "[]"),
+            ("suggested above max", "one_time", 6000, 1000, Some(5000), "[]"),
+            ("max below min", "one_time", 1000, 2000, Some(1000), "[]"),
+            ("presets not array", "one_time", 1000, 0, Some(5000), "{}"),
+        ];
+        for (label, interval, amount_minor, min_amount, max_amount, presets_json) in bad_cases {
+            let row_id = Uuid::now_v7();
+            let price_id = format!("price_bad_{row_id}");
+            let interval_s = interval.to_owned();
+            let presets_s = presets_json.to_owned();
+            let res = db::query!(
+                admin,
+                "INSERT INTO billing_plan_prices (
+                    id, billing_plan_id, provider, environment,
+                    provider_product_id, provider_price_id, interval,
+                    amount_minor, currency, pricing_mode,
+                    min_amount_minor, max_amount_minor, preset_amounts_minor
+                )
+                VALUES (
+                    {row_id}, {plan_id}, 'stripe', 'sandbox',
+                    'prod_bad', {price_id}, {interval_s},
+                    {amount_minor}, 'BRL', 'pay_what_you_want',
+                    {min_amount}, {max_amount}, {presets_s}::jsonb
+                )"
+            )
+            .statement()
+            .await;
+            assert!(res.is_err(), "{label}: DB CHECK constraint must reject row");
+        }
+    })
+    .await;
+
+    mock.stop().await;
+}
+
+#[tokio::test]
+async fn pwyw_upsert_validation_and_list_active_plans() {
+    let _guard = PG_LOCK.lock().await;
+    let app = test_app();
+    ensure_ready(&app).await;
+    let mock = MockApi::start(0).await;
+    let service = build_service(
+        &app,
+        &mock,
+        STRIPE_WEBHOOK_SECRET,
+        ABACATE_WEBHOOK_SECRET,
+        ABACATE_WEBHOOK_PUBLIC_KEY,
+    )
+    .await;
+
+    app.scope(async || {
+        let plan_id = service
+            .upsert_plan(plan_input("pwyw_catalog_plan", &["ebook_access"], false))
+            .await
+            .expect("upsert pwyw catalog plan");
+
+        let invalid_inputs = [
+            (
+                "monthly pwyw",
+                UpsertPlanPriceInput {
+                    billing_plan_id: plan_id,
+                    provider: BillingProviderId::Stripe,
+                    environment: BillingEnvironment::Sandbox,
+                    provider_product_id: "prod_pwyw".to_owned(),
+                    provider_price_id: "price_pwyw_bad_monthly".to_owned(),
+                    interval: BillingInterval::Monthly,
+                    amount: Money::new(4900, CurrencyCode::BRL),
+                    pricing_mode: PricingMode::PayWhatYouWant,
+                    min_amount_minor: 0,
+                    max_amount_minor: Some(50000),
+                    preset_amounts_minor: vec![0, 2500, 4900],
+                    active: true,
+                    metadata: json!({}),
+                },
+            ),
+            (
+                "suggested below min",
+                UpsertPlanPriceInput {
+                    billing_plan_id: plan_id,
+                    provider: BillingProviderId::Stripe,
+                    environment: BillingEnvironment::Sandbox,
+                    provider_product_id: "prod_pwyw".to_owned(),
+                    provider_price_id: "price_pwyw_bad_min".to_owned(),
+                    interval: BillingInterval::OneTime,
+                    amount: Money::new(500, CurrencyCode::BRL),
+                    pricing_mode: PricingMode::PayWhatYouWant,
+                    min_amount_minor: 1000,
+                    max_amount_minor: Some(5000),
+                    preset_amounts_minor: vec![1000],
+                    active: true,
+                    metadata: json!({}),
+                },
+            ),
+            (
+                "suggested above max",
+                UpsertPlanPriceInput {
+                    billing_plan_id: plan_id,
+                    provider: BillingProviderId::Stripe,
+                    environment: BillingEnvironment::Sandbox,
+                    provider_product_id: "prod_pwyw".to_owned(),
+                    provider_price_id: "price_pwyw_bad_max".to_owned(),
+                    interval: BillingInterval::OneTime,
+                    amount: Money::new(6000, CurrencyCode::BRL),
+                    pricing_mode: PricingMode::PayWhatYouWant,
+                    min_amount_minor: 0,
+                    max_amount_minor: Some(5000),
+                    preset_amounts_minor: vec![1000],
+                    active: true,
+                    metadata: json!({}),
+                },
+            ),
+            (
+                "max below min",
+                UpsertPlanPriceInput {
+                    billing_plan_id: plan_id,
+                    provider: BillingProviderId::Stripe,
+                    environment: BillingEnvironment::Sandbox,
+                    provider_product_id: "prod_pwyw".to_owned(),
+                    provider_price_id: "price_pwyw_bad_bounds".to_owned(),
+                    interval: BillingInterval::OneTime,
+                    amount: Money::new(1000, CurrencyCode::BRL),
+                    pricing_mode: PricingMode::PayWhatYouWant,
+                    min_amount_minor: 2000,
+                    max_amount_minor: Some(1000),
+                    preset_amounts_minor: vec![],
+                    active: true,
+                    metadata: json!({}),
+                },
+            ),
+            (
+                "negative preset",
+                UpsertPlanPriceInput {
+                    billing_plan_id: plan_id,
+                    provider: BillingProviderId::Stripe,
+                    environment: BillingEnvironment::Sandbox,
+                    provider_product_id: "prod_pwyw".to_owned(),
+                    provider_price_id: "price_pwyw_bad_preset".to_owned(),
+                    interval: BillingInterval::OneTime,
+                    amount: Money::new(4900, CurrencyCode::BRL),
+                    pricing_mode: PricingMode::PayWhatYouWant,
+                    min_amount_minor: 0,
+                    max_amount_minor: Some(50000),
+                    preset_amounts_minor: vec![-100],
+                    active: true,
+                    metadata: json!({}),
+                },
+            ),
+        ];
+
+        for (label, input) in invalid_inputs {
+            let err = service.upsert_plan_price(input).await.expect_err(label);
+            assert!(
+                matches!(err, BillingServiceError::InvalidRequest(_)),
+                "{label}: expected InvalidRequest, got {err:?}"
+            );
+        }
+
+        service
+            .upsert_plan_price(UpsertPlanPriceInput {
+                billing_plan_id: plan_id,
+                provider: BillingProviderId::Stripe,
+                environment: BillingEnvironment::Sandbox,
+                provider_product_id: "prod_pwyw_ok".to_owned(),
+                provider_price_id: "price_pwyw_catalog_ok".to_owned(),
+                interval: BillingInterval::OneTime,
+                amount: Money::new(4900, CurrencyCode::BRL),
+                pricing_mode: PricingMode::PayWhatYouWant,
+                min_amount_minor: 0,
+                max_amount_minor: Some(50000),
+                preset_amounts_minor: vec![0, 2500, 4900, 10000],
+                active: true,
+                metadata: json!({}),
+            })
+            .await
+            .expect("upsert valid pwyw price");
+
+        let plans = service.list_active_plans().await.expect("list active plans");
+        let plan = plans
+            .iter()
+            .find(|p| p.plan_key == "pwyw_catalog_plan")
+            .expect("pwyw plan");
+        let price = plan
+            .prices
+            .iter()
+            .find(|p| p.provider_price_id == "price_pwyw_catalog_ok")
+            .expect("pwyw price");
+        assert_eq!(price.pricing_mode, PricingModeDto::PayWhatYouWant);
+        assert_eq!(price.amount, Money::new(4900, CurrencyCode::BRL));
+        assert_eq!(price.min_amount_minor, 0);
+        assert_eq!(price.max_amount_minor, Some(50000));
+        assert_eq!(price.preset_amounts_minor, vec![0, 2500, 4900, 10000]);
+    })
+    .await;
+
+    mock.stop().await;
+}
+
+#[tokio::test]
+async fn pwyw_zero_instant_free_checkout_rls_idempotency_and_customer_preservation() {
+    #[derive(Debug, db::FromRow)]
+    struct ZeroPayRow {
+        id: Uuid,
+        provider_payment_id: String,
+        status: String,
+        amount_minor: i64,
+        refunded_minor: i64,
+        paid_at: Option<jiff::Timestamp>,
+        raw_status: Option<String>,
+    }
+
+    #[derive(Debug, db::FromRow)]
+    struct EntMetaRow {
+        source_type: String,
+        source_id: Option<Uuid>,
+        metadata: serde_json::Value,
+    }
+
+    #[derive(Debug, db::FromRow)]
+    struct CustRow {
+        provider_customer_id: String,
+        billing_email: String,
+    }
+
+    let _guard = PG_LOCK.lock().await;
+    let app = test_app();
+    ensure_ready(&app).await;
+    let mock = MockApi::start(0).await;
+    let service = build_service(
+        &app,
+        &mock,
+        STRIPE_WEBHOOK_SECRET,
+        ABACATE_WEBHOOK_SECRET,
+        ABACATE_WEBHOOK_PUBLIC_KEY,
+    )
+    .await;
+    let account_a = AccountId::new();
+    let account_b = AccountId::new();
+    let account_c = AccountId::new();
+    let checker = PostgresEntitlementChecker::new();
+
+    app.scope(async || {
+        let plan_id = service
+            .upsert_plan(plan_input(
+                "pwyw_zero_plan",
+                &["pwyw_zero_feature"],
+                false,
+            ))
+            .await
+            .expect("upsert pwyw zero plan");
+
+        // Register PWYW price under Polar (deliberately unregistered in `build_service`).
+        service
+            .upsert_plan_price(UpsertPlanPriceInput {
+                billing_plan_id: plan_id,
+                provider: BillingProviderId::Polar,
+                environment: BillingEnvironment::Sandbox,
+                provider_product_id: "prod_pwyw_polar".to_owned(),
+                provider_price_id: "price_pwyw_polar_zero".to_owned(),
+                interval: BillingInterval::OneTime,
+                amount: Money::new(4900, CurrencyCode::BRL),
+                pricing_mode: PricingMode::PayWhatYouWant,
+                min_amount_minor: 0,
+                max_amount_minor: Some(50000),
+                preset_amounts_minor: vec![0, 2500, 4900],
+                active: true,
+                metadata: json!({}),
+            })
+            .await
+            .expect("upsert polar pwyw price");
+
+        // 1. $0 checkout works with unregistered provider, PaymentMethodKind::Other, no payer/CPF.
+        let cid = format!("pwyw_zero_cid_{}", Uuid::now_v7());
+        let mut req_a = checkout_request(
+            account_a,
+            "pwyw_zero_plan",
+            BillingInterval::OneTime,
+            0,
+            PaymentMethodKind::Other,
+            None,
+        );
+        req_a.provider_price_id = "price_pwyw_polar_zero".to_owned();
+        req_a.correlation_id = Some(cid.clone());
+        let expected_success_url = req_a.success_url.clone();
+
+        let session_a1 = service
+            .create_checkout(BillingProviderId::Polar, BillingEnvironment::Sandbox, req_a.clone())
+            .await
+            .expect("$0 pwyw checkout must succeed without registered provider");
+        assert_eq!(session_a1.raw_status.as_deref(), Some("pwyw_zero"));
+        assert!(session_a1.external_id.starts_with("pwyw_zero:"));
+        assert_eq!(session_a1.amount, Money::new(0, CurrencyCode::BRL));
+        assert_eq!(session_a1.url, expected_success_url);
+        assert!(
+            mock.request_paths().is_empty(),
+            "$0 PWYW must make zero outbound PSP requests"
+        );
+
+        // Verify atomic payment + entitlement rows.
+        let admin = db::connection("admin").expect("admin connection");
+        let a_uuid = account_a.as_uuid();
+        let pay_row = db::query!(
+            admin,
+            "SELECT id, provider_payment_id, status, amount_minor, refunded_minor, paid_at, raw_status
+             FROM billing_payments
+             WHERE account_id = {a_uuid} AND provider = 'polar' AND environment = 'sandbox'
+             LIMIT 1"
+        )
+        .select_one_as::<ZeroPayRow>()
+        .await
+        .expect("query zero payment")
+        .expect("zero payment row");
+        assert_eq!(pay_row.provider_payment_id, session_a1.external_id);
+        assert_eq!(pay_row.status, "succeeded");
+        assert_eq!(pay_row.amount_minor, 0);
+        assert_eq!(pay_row.refunded_minor, 0);
+        assert!(pay_row.paid_at.is_some());
+        assert_eq!(pay_row.raw_status.as_deref(), Some("pwyw_zero"));
+
+        let ent_row = db::query!(
+            admin,
+            "SELECT source_type, source_id, metadata
+             FROM account_entitlements
+             WHERE account_id = {a_uuid} AND feature_key = 'pwyw_zero_feature'
+             LIMIT 1"
+        )
+        .select_one_as::<EntMetaRow>()
+        .await
+        .expect("query entitlement")
+        .expect("entitlement row");
+        assert_eq!(ent_row.source_type, "one_time_payment");
+        assert_eq!(ent_row.source_id, Some(pay_row.id));
+        assert_eq!(ent_row.metadata["pricing_mode"], "pay_what_you_want");
+        assert_eq!(ent_row.metadata["amount_minor"], 0);
+        assert!(
+            checker
+                .has_entitlement(account_a, "pwyw_zero_feature")
+                .await
+                .expect("check entitlement a")
+        );
+
+        // 2. RLS isolation: Account B sees 0 payments and 0 entitlements for Account A.
+        let b_visible_payments = with_tenant_tx(account_b, async move |tx| {
+            db::query!(
+                tx,
+                "SELECT count(*) FROM billing_payments WHERE provider = 'polar'"
+            )
+            .scalar::<i64>()
+            .await
+        })
+        .await
+        .expect("rls payment query")
+        .unwrap_or(-1);
+        assert_eq!(b_visible_payments, 0);
+        assert!(
+            !checker
+                .has_entitlement(account_b, "pwyw_zero_feature")
+                .await
+                .expect("check entitlement b")
+        );
+
+        // 3. Same-account correlation_id idempotency.
+        let session_a2 = service
+            .create_checkout(
+                BillingProviderId::Polar,
+                BillingEnvironment::Sandbox,
+                req_a.clone(),
+            )
+            .await
+            .expect("idempotent replay must succeed");
+        assert_eq!(session_a2.external_id, session_a1.external_id);
+        let a_payment_count = db::query!(
+            admin,
+            "SELECT count(*) FROM billing_payments WHERE account_id = {a_uuid}"
+        )
+        .scalar::<i64>()
+        .await
+        .expect("count account a payments")
+        .unwrap_or(0);
+        assert_eq!(a_payment_count, 1);
+        assert!(
+            checker
+                .has_entitlement(account_a, "pwyw_zero_feature")
+                .await
+                .expect("entitlement still active")
+        );
+
+        // 3b. Same-account correlation_id reuse with a different plan fails closed.
+        let other_plan_id = service
+            .upsert_plan(plan_input(
+                "pwyw_zero_plan_other",
+                &["pwyw_zero_other_feature"],
+                false,
+            ))
+            .await
+            .expect("upsert second pwyw zero plan");
+        service
+            .upsert_plan_price(UpsertPlanPriceInput {
+                billing_plan_id: other_plan_id,
+                provider: BillingProviderId::Polar,
+                environment: BillingEnvironment::Sandbox,
+                provider_product_id: "prod_pwyw_zero_other".to_owned(),
+                provider_price_id: "price_pwyw_polar_zero_other".to_owned(),
+                interval: BillingInterval::OneTime,
+                amount: Money::new(2900, CurrencyCode::BRL),
+                pricing_mode: PricingMode::PayWhatYouWant,
+                min_amount_minor: 0,
+                max_amount_minor: None,
+                preset_amounts_minor: vec![0, 2900],
+                active: true,
+                metadata: json!({}),
+            })
+            .await
+            .expect("upsert second pwyw zero price");
+        let mut mismatch_req = checkout_request(
+            account_a,
+            "pwyw_zero_plan_other",
+            BillingInterval::OneTime,
+            0,
+            PaymentMethodKind::Other,
+            None,
+        );
+        mismatch_req.provider_price_id = "price_pwyw_polar_zero_other".to_owned();
+        mismatch_req.correlation_id = Some(cid.clone());
+        let mismatch_err = service
+            .create_checkout(
+                BillingProviderId::Polar,
+                BillingEnvironment::Sandbox,
+                mismatch_req,
+            )
+            .await
+            .expect_err("same-account correlation_id reuse with different plan must fail closed");
+        assert!(
+            matches!(mismatch_err, BillingServiceError::InvalidRequest(_)),
+            "expected InvalidRequest, got {mismatch_err:?}"
+        );
+
+        // 3c. Replaying a correlation_id after explicit revocation never resurrects the entitlement.
+        db::query!(
+            admin,
+            "UPDATE account_entitlements
+             SET revoked_at = now()
+             WHERE account_id = {a_uuid} AND feature_key = 'pwyw_zero_feature'"
+        )
+        .statement()
+        .await
+        .expect("revoke entitlement");
+        assert!(
+            !checker
+                .has_entitlement(account_a, "pwyw_zero_feature")
+                .await
+                .expect("entitlement revoked")
+        );
+        let replay_after_revoke = service
+            .create_checkout(BillingProviderId::Polar, BillingEnvironment::Sandbox, req_a)
+            .await
+            .expect("idempotent replay after revoke still returns payment");
+        assert_eq!(replay_after_revoke.external_id, session_a1.external_id);
+        assert!(
+            !checker
+                .has_entitlement(account_a, "pwyw_zero_feature")
+                .await
+                .expect("replay must not un-revoke entitlement")
+        );
+
+        // 4. Cross-account correlation_id collision fails closed and leaves 0 rows for Account B.
+        let mut req_b = checkout_request(
+            account_b,
+            "pwyw_zero_plan",
+            BillingInterval::OneTime,
+            0,
+            PaymentMethodKind::Other,
+            None,
+        );
+        req_b.provider_price_id = "price_pwyw_polar_zero".to_owned();
+        req_b.correlation_id = Some(cid);
+        let collision_err = service
+            .create_checkout(BillingProviderId::Polar, BillingEnvironment::Sandbox, req_b)
+            .await
+            .expect_err("cross-account correlation_id collision must fail closed");
+        assert!(
+            matches!(collision_err, BillingServiceError::InvalidRequest(_)),
+            "expected InvalidRequest, got {collision_err:?}"
+        );
+        let b_uuid = account_b.as_uuid();
+        let b_payments = db::query!(
+            admin,
+            "SELECT count(*) FROM billing_payments WHERE account_id = {b_uuid}"
+        )
+        .scalar::<i64>()
+        .await
+        .expect("count account b payments")
+        .unwrap_or(-1);
+        assert_eq!(b_payments, 0);
+        assert_eq!(count_entitlements_for_account(account_b).await, 0);
+
+        // 5. Existing real provider_customer_id and non-empty billing_email are preserved.
+        service
+            .upsert_customer(UpsertCustomerInput {
+                account_id: account_c,
+                provider: BillingProviderId::Polar,
+                environment: BillingEnvironment::Sandbox,
+                provider_customer_id: "cus_real_123".to_owned(),
+                payer: basic_payer("real@example.test"),
+                billing_address: None,
+                provider_metadata: json!({}),
+            })
+            .await
+            .expect("seed real customer");
+        let mut req_c = checkout_request(
+            account_c,
+            "pwyw_zero_plan",
+            BillingInterval::OneTime,
+            0,
+            PaymentMethodKind::Other,
+            None,
+        );
+        req_c.provider_price_id = "price_pwyw_polar_zero".to_owned();
+        service
+            .create_checkout(BillingProviderId::Polar, BillingEnvironment::Sandbox, req_c)
+            .await
+            .expect("$0 pwyw checkout for existing customer");
+        let c_uuid = account_c.as_uuid();
+        let cust_row = db::query!(
+            admin,
+            "SELECT provider_customer_id, billing_email
+             FROM billing_customers
+             WHERE account_id = {c_uuid} AND provider = 'polar' AND environment = 'sandbox'
+             LIMIT 1"
+        )
+        .select_one_as::<CustRow>()
+        .await
+        .expect("query customer c")
+        .expect("customer c row");
+        assert_eq!(cust_row.provider_customer_id, "cus_real_123");
+        assert_eq!(cust_row.billing_email, "real@example.test");
+    })
+    .await;
+
+    mock.stop().await;
+}
+
+#[tokio::test]
+async fn pwyw_paid_checkout_forwards_amount_and_metadata_and_enforces_bounds_and_floors() {
+    let _guard = PG_LOCK.lock().await;
+    let app = test_app();
+    ensure_ready(&app).await;
+    let mock = MockApi::start(0).await;
+    let service = build_service(
+        &app,
+        &mock,
+        STRIPE_WEBHOOK_SECRET,
+        ABACATE_WEBHOOK_SECRET,
+        ABACATE_WEBHOOK_PUBLIC_KEY,
+    )
+    .await;
+    let account = AccountId::new();
+    let checker = PostgresEntitlementChecker::new();
+
+    app.scope(async || {
+        let plan_id = service
+            .upsert_plan(plan_input("pwyw_paid_plan", &["pwyw_paid_feature"], false))
+            .await
+            .expect("upsert pwyw paid plan");
+
+        service
+            .upsert_plan_price(UpsertPlanPriceInput {
+                billing_plan_id: plan_id,
+                provider: BillingProviderId::Stripe,
+                environment: BillingEnvironment::Sandbox,
+                provider_product_id: "prod_pwyw_stripe".to_owned(),
+                provider_price_id: "price_pwyw_brl".to_owned(),
+                interval: BillingInterval::OneTime,
+                amount: Money::new(4900, CurrencyCode::BRL),
+                pricing_mode: PricingMode::PayWhatYouWant,
+                min_amount_minor: 0,
+                max_amount_minor: Some(50000),
+                preset_amounts_minor: vec![0, 2500, 4900],
+                active: true,
+                metadata: json!({}),
+            })
+            .await
+            .expect("upsert stripe brl pwyw price");
+
+        service
+            .upsert_plan_price(UpsertPlanPriceInput {
+                billing_plan_id: plan_id,
+                provider: BillingProviderId::Stripe,
+                environment: BillingEnvironment::Sandbox,
+                provider_product_id: "prod_pwyw_stripe_min".to_owned(),
+                provider_price_id: "price_pwyw_brl_min".to_owned(),
+                interval: BillingInterval::OneTime,
+                amount: Money::new(4900, CurrencyCode::BRL),
+                pricing_mode: PricingMode::PayWhatYouWant,
+                min_amount_minor: 1000,
+                max_amount_minor: Some(50000),
+                preset_amounts_minor: vec![1000, 4900],
+                active: true,
+                metadata: json!({}),
+            })
+            .await
+            .expect("upsert stripe brl min pwyw price");
+
+        service
+            .upsert_plan_price(UpsertPlanPriceInput {
+                billing_plan_id: plan_id,
+                provider: BillingProviderId::Stripe,
+                environment: BillingEnvironment::Sandbox,
+                provider_product_id: "prod_pwyw_usd".to_owned(),
+                provider_price_id: "price_pwyw_usd".to_owned(),
+                interval: BillingInterval::OneTime,
+                amount: Money::new(1000, CurrencyCode::USD),
+                pricing_mode: PricingMode::PayWhatYouWant,
+                min_amount_minor: 0,
+                max_amount_minor: Some(50000),
+                preset_amounts_minor: vec![0, 1000],
+                active: true,
+                metadata: json!({}),
+            })
+            .await
+            .expect("upsert stripe usd pwyw price");
+
+        service
+            .upsert_plan_price(UpsertPlanPriceInput {
+                billing_plan_id: plan_id,
+                provider: BillingProviderId::AbacatePay,
+                environment: BillingEnvironment::Sandbox,
+                provider_product_id: "prod_pwyw_ab".to_owned(),
+                provider_price_id: "price_pwyw_ab_brl".to_owned(),
+                interval: BillingInterval::OneTime,
+                amount: Money::new(4900, CurrencyCode::BRL),
+                pricing_mode: PricingMode::PayWhatYouWant,
+                min_amount_minor: 0,
+                max_amount_minor: Some(50000),
+                preset_amounts_minor: vec![0, 4900],
+                active: true,
+                metadata: json!({}),
+            })
+            .await
+            .expect("upsert abacate pwyw price");
+
+        // Reject < min, > max, < 100 BRL floor, < 50 USD floor, missing tax_id on AbacatePay Pix.
+        let mut below_min = checkout_request(
+            account,
+            "pwyw_paid_plan",
+            BillingInterval::OneTime,
+            500,
+            PaymentMethodKind::Card,
+            None,
+        );
+        below_min.provider_price_id = "price_pwyw_brl_min".to_owned();
+
+        let mut above_max = checkout_request(
+            account,
+            "pwyw_paid_plan",
+            BillingInterval::OneTime,
+            60000,
+            PaymentMethodKind::Card,
+            None,
+        );
+        above_max.provider_price_id = "price_pwyw_brl".to_owned();
+
+        let mut below_brl_floor = checkout_request(
+            account,
+            "pwyw_paid_plan",
+            BillingInterval::OneTime,
+            50,
+            PaymentMethodKind::Card,
+            None,
+        );
+        below_brl_floor.provider_price_id = "price_pwyw_brl".to_owned();
+
+        let mut below_usd_floor = checkout_request(
+            account,
+            "pwyw_paid_plan",
+            BillingInterval::OneTime,
+            25,
+            PaymentMethodKind::Card,
+            None,
+        );
+        below_usd_floor.provider_price_id = "price_pwyw_usd".to_owned();
+        below_usd_floor.amount = Money::new(25, CurrencyCode::USD);
+
+        let mut abacate_no_tax = checkout_request(
+            account,
+            "pwyw_paid_plan",
+            BillingInterval::OneTime,
+            2500,
+            PaymentMethodKind::PixManual,
+            Some(basic_payer("notax@example.test")),
+        );
+        abacate_no_tax.provider_price_id = "price_pwyw_ab_brl".to_owned();
+
+        for (label, provider, req) in [
+            ("below min", BillingProviderId::Stripe, below_min),
+            ("above max", BillingProviderId::Stripe, above_max),
+            ("below BRL floor", BillingProviderId::Stripe, below_brl_floor),
+            ("below USD floor", BillingProviderId::Stripe, below_usd_floor),
+            (
+                "missing tax_id on AbacatePay Pix",
+                BillingProviderId::AbacatePay,
+                abacate_no_tax,
+            ),
+        ] {
+            let err = service
+                .create_checkout(provider, BillingEnvironment::Sandbox, req)
+                .await
+                .expect_err(label);
+            assert!(
+                matches!(err, BillingServiceError::InvalidRequest(_)),
+                "{label}: expected InvalidRequest, got {err:?}"
+            );
+        }
+        assert!(
+            mock.request_paths().is_empty(),
+            "rejected PWYW checkouts must not call PSP"
+        );
+
+        // Paid PWYW checkout (2500 BRL on suggested 4900).
+        let session_id = "cs_pwyw_paid_2500";
+        mock.set(
+            "POST",
+            "/v1/checkout/sessions",
+            json!({
+                "id": session_id,
+                "url": "https://stripe.test/cs_pwyw_paid_2500",
+                "amount_total": 2500,
+                "currency": "BRL",
+                "status": "open",
+                "expires_at": now_sec() + 3600,
+            }),
+        );
+        let mut paid_req = checkout_request(
+            account,
+            "pwyw_paid_plan",
+            BillingInterval::OneTime,
+            2500,
+            PaymentMethodKind::Card,
+            Some(basic_payer("payer@example.test")),
+        );
+        paid_req.provider_price_id = "price_pwyw_brl".to_owned();
+        let session = service
+            .create_checkout(
+                BillingProviderId::Stripe,
+                BillingEnvironment::Sandbox,
+                paid_req,
+            )
+            .await
+            .expect("paid pwyw checkout");
+        assert_eq!(session.external_id, session_id);
+
+        // Verify mock Stripe received exact custom amount and PWYW metadata.
+        let recorded = mock.recorded_requests();
+        assert_eq!(recorded.len(), 1);
+        let body = &recorded[0].body;
+        assert!(body.contains("2500"), "expected custom amount in body: {body}");
+        assert!(
+            body.contains("pay_what_you_want"),
+            "expected pricing_mode=pay_what_you_want in body: {body}"
+        );
+        assert!(
+            body.contains("suggested_amount_minor") && body.contains("4900"),
+            "expected suggested_amount_minor=4900 in body: {body}"
+        );
+
+        // Verify pending payment row with amount_minor = 2500 and ZERO entitlements before webhook.
+        #[derive(Debug, db::FromRow)]
+        struct PaidPayRow {
+            status: String,
+            amount_minor: i64,
+        }
+        let admin = db::connection("admin").expect("admin connection");
+        let acc_uuid = account.as_uuid();
+        let paid_row = db::query!(
+            admin,
+            "SELECT status, amount_minor
+             FROM billing_payments
+             WHERE account_id = {acc_uuid}
+               AND provider = 'stripe'
+               AND provider_payment_id = {session_id}
+             LIMIT 1"
+        )
+        .select_one_as::<PaidPayRow>()
+        .await
+        .expect("query paid pwyw payment")
+        .expect("paid pwyw payment row");
+        assert_eq!(paid_row.status, "pending");
+        assert_eq!(paid_row.amount_minor, 2500);
+        assert_eq!(count_entitlements_for_account(account).await, 0);
+        assert!(
+            !checker
+                .has_entitlement(account, "pwyw_paid_feature")
+                .await
+                .expect("no entitlement before webhook")
+        );
+
+        // Reconcile verified Stripe webhook -> grants entitlement.
+        let ts = now_sec();
+        let paid_payload = stripe_checkout_paid_payload(
+            session_id,
+            &format!("pending_customer:{}:stripe:sandbox", account.as_uuid()),
+            account,
+            2500,
+            0,
+            ts,
+        );
+        mock.set(
+            "GET",
+            &format!("/v1/checkout/sessions/{session_id}"),
+            paid_payload.clone(),
+        );
+        let body = stripe_event(
+            "evt_pwyw_paid_2500",
+            "checkout.session.completed",
+            false,
+            ts,
+            paid_payload,
+        );
+        let headers = stripe_headers(STRIPE_WEBHOOK_SECRET, ts, &body);
+        service
+            .ingest_and_reconcile_webhook(
+                BillingProviderId::Stripe,
+                BillingEnvironment::Sandbox,
+                &headers,
+                &body,
+            )
+            .await
+            .expect("reconcile paid pwyw webhook");
+
+        let state_after = payment_state(account, BillingProviderId::Stripe, session_id)
+            .await
+            .expect("payment state after webhook");
+        assert_eq!(state_after.status, "succeeded");
+        assert!(
+            checker
+                .has_entitlement(account, "pwyw_paid_feature")
+                .await
+                .expect("entitlement granted after webhook")
+        );
+    })
+    .await;
+
+    mock.stop().await;
+}
+
+#[tokio::test]
+async fn pwyw_fixed_plan_regression_rejects_zero_and_wrong_amount() {
+    let _guard = PG_LOCK.lock().await;
+    let app = test_app();
+    ensure_ready(&app).await;
+    let mock = MockApi::start(0).await;
+    let service = build_service(
+        &app,
+        &mock,
+        STRIPE_WEBHOOK_SECRET,
+        ABACATE_WEBHOOK_SECRET,
+        ABACATE_WEBHOOK_PUBLIC_KEY,
+    )
+    .await;
+    let account = AccountId::new();
+
+    app.scope(async || {
+        service
+            .upsert_plan(plan_input("fixed_reg_plan", &["fixed_feature"], false))
+            .await
+            .expect("upsert fixed plan");
+        seed_catalog_price(
+            &service,
+            "fixed_reg_plan",
+            BillingProviderId::Stripe,
+            BillingInterval::OneTime,
+            4900,
+        )
+        .await;
+
+        let zero_err = service
+            .create_checkout(
+                BillingProviderId::Stripe,
+                BillingEnvironment::Sandbox,
+                checkout_request(
+                    account,
+                    "fixed_reg_plan",
+                    BillingInterval::OneTime,
+                    0,
+                    PaymentMethodKind::Card,
+                    None,
+                ),
+            )
+            .await
+            .expect_err("fixed paid plan must reject $0");
+        assert!(matches!(zero_err, BillingServiceError::InvalidRequest(_)));
+
+        let wrong_err = service
+            .create_checkout(
+                BillingProviderId::Stripe,
+                BillingEnvironment::Sandbox,
+                checkout_request(
+                    account,
+                    "fixed_reg_plan",
+                    BillingInterval::OneTime,
+                    2500,
+                    PaymentMethodKind::Card,
+                    None,
+                ),
+            )
+            .await
+            .expect_err("fixed paid plan must reject wrong amount");
+        assert!(matches!(wrong_err, BillingServiceError::InvalidRequest(_)));
+
+        assert_eq!(count_entitlements_for_account(account).await, 0);
+        assert!(mock.request_paths().is_empty());
+
+        // Fixed-plan checkout strips spoofed PWYW metadata keys before dispatching to Stripe.
+        mock.set(
+            "POST",
+            "/v1/checkout/sessions",
+            json!({
+                "id": "cs_fixed_no_spoof",
+                "url": "https://stripe.test/cs_fixed_no_spoof",
+                "amount_total": 4900,
+                "currency": "BRL",
+                "status": "open",
+                "expires_at": now_sec() + 3600,
+            }),
+        );
+        let mut spoofed_req = checkout_request(
+            account,
+            "fixed_reg_plan",
+            BillingInterval::OneTime,
+            4900,
+            PaymentMethodKind::Card,
+            None,
+        );
+        spoofed_req.provider_price_id = "price_fixed_reg_plan_stripe_one_time_4900".to_owned();
+        spoofed_req
+            .metadata
+            .insert("pricing_mode".to_owned(), "pay_what_you_want".to_owned());
+        spoofed_req
+            .metadata
+            .insert("suggested_amount_minor".to_owned(), "1".to_owned());
+        let session = service
+            .create_checkout(
+                BillingProviderId::Stripe,
+                BillingEnvironment::Sandbox,
+                spoofed_req,
+            )
+            .await
+            .expect("fixed checkout strips spoofed PWYW metadata");
+        assert_eq!(session.external_id, "cs_fixed_no_spoof");
+        let recorded = mock.recorded_requests();
+        assert_eq!(recorded.len(), 1);
+        let body = &recorded[0].body;
+        assert!(
+            body.contains("line_items%5B0%5D%5Bprice%5D=")
+                || body.contains("line_items[0][price]="),
+            "fixed checkout must keep catalog price_id: {body}"
+        );
+        assert!(
+            !body.contains("price_data"),
+            "fixed checkout must not use inline price_data: {body}"
+        );
+        assert!(
+            !body.contains("pay_what_you_want"),
+            "fixed checkout must strip spoofed pricing_mode: {body}"
+        );
+        assert!(
+            !body.contains("suggested_amount_minor"),
+            "fixed checkout must strip spoofed suggested_amount_minor: {body}"
+        );
+        assert_eq!(count_entitlements_for_account(account).await, 0);
+    })
+    .await;
+
+    mock.stop().await;
 }

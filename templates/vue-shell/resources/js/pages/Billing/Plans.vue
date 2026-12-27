@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, reactive, ref, type Component } from 'vue';
+import { computed, reactive, ref, watch, type Component } from 'vue';
 import { Head, Link, router } from '@inertiajs/vue3';
 import {
   Building2,
@@ -15,9 +15,11 @@ import {
   Repeat,
   ShieldCheck,
   Undo2,
+  X,
 } from 'lucide-vue-next';
 import Alert from '@/components/ui/Alert.vue';
 import AlertDescription from '@/components/ui/AlertDescription.vue';
+import AlertTitle from '@/components/ui/AlertTitle.vue';
 import Badge from '@/components/ui/Badge.vue';
 import Button from '@/components/ui/Button.vue';
 import Card from '@/components/ui/Card.vue';
@@ -33,6 +35,8 @@ import Select from '@/components/ui/Select.vue';
 import AppLayout from '@/layouts/AppLayout.vue';
 import { useI18n } from '@/composables/useI18n';
 import { useShell } from '@/composables/useShell';
+import { minorUnitExponent } from '@/lib/i18n';
+import { usePwywI18n } from '@/lib/i18n-pwyw';
 import { csrfHeaders, extractErrorMessage } from '@/lib/webauthn';
 import type { SelectOption } from '@/components/ui';
 import type {
@@ -101,8 +105,9 @@ const ACTIVE_SUBSCRIPTION_STATUSES = new Set([
 ]);
 
 const props = defineProps<BillingOverviewPageProps>();
-const { t, formatMoney } = useI18n();
-const { activeFlags, activeExperiments } = useShell();
+const { t, formatMoney, locale } = useI18n();
+const { tPwyw } = usePwywI18n();
+const { activeFlags, activeExperiments, user } = useShell();
 
 const taxIdTypeOptions = computed<SelectOption[]>(() => [
   { value: 'cpf', label: t('billing.taxIdType.cpf') },
@@ -253,6 +258,201 @@ function isCurrentPlan(plan: PlanDto): boolean {
   return currentSubscription.value !== null && currentSubscription.value.planKey === plan.planKey;
 }
 
+function isUnlockedPlan(plan: PlanDto): boolean {
+  if (plan.features.length === 0) {
+    return false;
+  }
+  const now = Date.now();
+  return plan.features.every((feature) =>
+    props.entitlements.some(
+      (entry) =>
+        entry.featureKey === feature &&
+        entry.active &&
+        !entry.revokedAt &&
+        (entry.expiresAt === null || Date.parse(entry.expiresAt) > now),
+    ),
+  );
+}
+
+function isUnlockedOneTimePlan(card: PlanCard): boolean {
+  const isOneTime = card.price
+    ? card.price.interval === 'one_time'
+    : card.plan.prices.some((p) => p.interval === 'one_time');
+  return isOneTime && isUnlockedPlan(card.plan);
+}
+
+function isPwywPrice(price: PlanPriceDto | null): price is PlanPriceDto {
+  return price !== null && price.pricingMode === 'pay_what_you_want';
+}
+
+function isZeroEligiblePwyw(price: PlanPriceDto | null): boolean {
+  return isPwywPrice(price) && price.minAmountMinor === 0;
+}
+
+function canOpenCard(card: PlanCard): boolean {
+  if (!card.price || card.plan.isFree) {
+    return false;
+  }
+  if (canCheckout.value) {
+    return true;
+  }
+  return isZeroEligiblePwyw(card.price);
+}
+
+function decimalSeparatorForLocale(localeTag: string): string {
+  try {
+    const parts = new Intl.NumberFormat(localeTag).formatToParts(1.1);
+    const decimal = parts.find((part) => part.type === 'decimal')?.value;
+    if (decimal === ',' || decimal === '.') {
+      return decimal;
+    }
+  } catch {
+    // Fall back to primary subtag below.
+  }
+  return localeTag.trim().toLowerCase().startsWith('pt') ? ',' : '.';
+}
+
+function formatMinorToInput(minorUnits: number, currency: string, localeTag: string): string {
+  const exponent = minorUnitExponent(currency);
+  const safeMinor = Math.max(0, Math.trunc(minorUnits));
+  if (exponent === 0) {
+    return String(safeMinor);
+  }
+  const digits = String(safeMinor).padStart(exponent + 1, '0');
+  const whole = digits.slice(0, digits.length - exponent);
+  const frac = digits.slice(digits.length - exponent);
+  return `${whole}${decimalSeparatorForLocale(localeTag)}${frac}`;
+}
+
+function currencyPrefix(currency: string): string {
+  const code = currency.trim().toUpperCase();
+  try {
+    const parts = new Intl.NumberFormat(locale.value.locale, {
+      style: 'currency',
+      currency: code,
+    }).formatToParts(0);
+    const symbol = parts.find((part) => part.type === 'currency')?.value;
+    if (symbol) {
+      return symbol;
+    }
+  } catch {
+    // Fall back to ISO currency code below.
+  }
+  return code;
+}
+
+function isValidThousandsGrouping(wholeRaw: string, thouSep: string): boolean {
+  const groups = wholeRaw.split(thouSep);
+  if (groups.length < 2) {
+    return false;
+  }
+  if (!/^\d{1,3}$/.test(groups[0] ?? '')) {
+    return false;
+  }
+  for (let index = 1; index < groups.length; index += 1) {
+    if (!/^\d{3}$/.test(groups[index] ?? '')) {
+      return false;
+    }
+  }
+  return true;
+}
+
+/**
+ * Parse a localized decimal amount into exact integer minor units using pure
+ * string/BigInt arithmetic (no floating-point rounding drift).
+ */
+function parseDecimalToMinor(raw: string, currency: string): number | null {
+  const code = currency.trim().toUpperCase();
+  const escapedCode = code.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const cleaned = raw
+    .trim()
+    .replace(/^R\$\s*/i, '')
+    .replace(/^US\$\s*/i, '')
+    .replace(/^[$€£¥]\s*/, '')
+    .replace(escapedCode ? new RegExp(`^${escapedCode}\\s*`, 'i') : /$^/, '')
+    .trim();
+
+  if (cleaned === '' || !/^[0-9.,]+$/.test(cleaned) || !/\d/.test(cleaned)) {
+    return null;
+  }
+
+  const exponent = minorUnitExponent(code);
+  const dotCount = (cleaned.match(/\./g) ?? []).length;
+  const commaCount = (cleaned.match(/,/g) ?? []).length;
+
+  let wholeDigits = '';
+  let fracRaw = '';
+
+  if (dotCount > 0 && commaCount > 0) {
+    const lastDot = cleaned.lastIndexOf('.');
+    const lastComma = cleaned.lastIndexOf(',');
+    const decSep = lastDot > lastComma ? '.' : ',';
+    const thouSep = decSep === '.' ? ',' : '.';
+    const decCount = decSep === '.' ? dotCount : commaCount;
+    if (decCount !== 1) {
+      return null;
+    }
+    const splitIndex = cleaned.lastIndexOf(decSep);
+    const wholeRaw = cleaned.slice(0, splitIndex);
+    fracRaw = cleaned.slice(splitIndex + 1);
+    if (fracRaw === '' || !/^\d+$/.test(fracRaw)) {
+      return null;
+    }
+    if (wholeRaw !== '' && !/^\d+$/.test(wholeRaw)) {
+      if (!isValidThousandsGrouping(wholeRaw, thouSep)) {
+        return null;
+      }
+      wholeDigits = wholeRaw.split(thouSep).join('');
+    } else {
+      wholeDigits = wholeRaw;
+    }
+  } else if (dotCount > 0 || commaCount > 0) {
+    const sep = dotCount > 0 ? '.' : ',';
+    const sepCount = dotCount > 0 ? dotCount : commaCount;
+    if (sepCount > 1) {
+      if (!isValidThousandsGrouping(cleaned, sep)) {
+        return null;
+      }
+      wholeDigits = cleaned.split(sep).join('');
+      fracRaw = '';
+    } else {
+      const splitIndex = cleaned.indexOf(sep);
+      const wholeRaw = cleaned.slice(0, splitIndex);
+      fracRaw = cleaned.slice(splitIndex + 1);
+      if (fracRaw === '' || !/^\d+$/.test(fracRaw)) {
+        return null;
+      }
+      if (wholeRaw !== '' && !/^\d+$/.test(wholeRaw)) {
+        return null;
+      }
+      wholeDigits = wholeRaw;
+    }
+  } else {
+    wholeDigits = cleaned;
+    fracRaw = '';
+  }
+
+  if (fracRaw.length > exponent) {
+    return null;
+  }
+
+  const normalizedWhole = wholeDigits.replace(/^0+/, '') || '0';
+  const paddedFrac = fracRaw.padEnd(exponent, '0');
+  const combined = normalizedWhole + paddedFrac;
+
+  let minorBig: bigint;
+  try {
+    minorBig = BigInt(combined === '' ? '0' : combined);
+  } catch {
+    return null;
+  }
+
+  if (minorBig < 0n || minorBig > BigInt(Number.MAX_SAFE_INTEGER)) {
+    return null;
+  }
+  return Number(minorBig);
+}
+
 /** Pro plan (or the first paid plan) that carries the A/B tested CTA copy. */
 const experimentPlanKey = computed<string | null>(() => {
   const paid = activePlans.value.filter((plan) => !plan.isFree);
@@ -262,14 +462,17 @@ const experimentPlanKey = computed<string | null>(() => {
 
 const checkoutEnabled = computed(() => props.providers.length > 0);
 
-function checkoutButtonLabel(plan: PlanDto): string {
-  if (isCurrentPlan(plan)) {
+function checkoutButtonLabel(card: PlanCard): string {
+  if (isPwywPrice(card.price) && canOpenCard(card)) {
+    return tPwyw('billing.pwyw.chooseAmountCta');
+  }
+  if (isCurrentPlan(card.plan)) {
     return t('billing.common.currentPlan');
   }
   if (!checkoutEnabled.value) {
     return t('billing.plans.checkoutDisabledNoProvider');
   }
-  return ctaLabel(plan);
+  return ctaLabel(card.plan);
 }
 
 function ctaLabel(plan: PlanDto): string {
@@ -303,10 +506,14 @@ const checkoutOpen = ref(false);
 const checkoutProcessing = ref(false);
 const checkoutError = ref<string | null>(null);
 const selectedPlan = ref<PlanDto | null>(null);
+const pwywAmountInput = ref('');
+const pwywSuccessBanner = ref<{ planName: string; formattedAmount: string } | null>(null);
 
 const selectedPrice = computed<PlanPriceDto | null>(() =>
   selectedPlan.value ? priceFor(selectedPlan.value) : null,
 );
+
+const isSelectedPwyw = computed(() => isPwywPrice(selectedPrice.value));
 
 const checkoutForm = reactive({
   planKey: '',
@@ -328,6 +535,134 @@ const checkoutForm = reactive({
     country: '' as string | null,
   },
 });
+
+const pwywCurrency = computed(
+  () => selectedPrice.value?.amount.currency ?? checkoutForm.amount.currency,
+);
+
+const pwywMinPayableFloor = computed(() =>
+  pwywCurrency.value.trim().toUpperCase() === 'BRL' ? 100 : 50,
+);
+
+const parsedPwywMinor = computed<number | null>(() => {
+  if (!isSelectedPwyw.value) {
+    return null;
+  }
+  return parseDecimalToMinor(pwywAmountInput.value, pwywCurrency.value);
+});
+
+watch(parsedPwywMinor, (value) => {
+  if (value !== null && isSelectedPwyw.value) {
+    checkoutForm.amount.minorUnits = value;
+  }
+});
+
+const pwywValidationError = computed<string | null>(() => {
+  const price = selectedPrice.value;
+  if (!isPwywPrice(price)) {
+    return null;
+  }
+  const parsed = parsedPwywMinor.value;
+  if (parsed === null) {
+    return tPwyw('billing.pwyw.validation.invalid');
+  }
+  const currency = price.amount.currency;
+  if (parsed < price.minAmountMinor) {
+    return tPwyw('billing.pwyw.validation.belowMin', {
+      min: formatMoney({ minorUnits: price.minAmountMinor, currency }),
+    });
+  }
+  if (price.maxAmountMinor !== null && parsed > price.maxAmountMinor) {
+    return tPwyw('billing.pwyw.validation.aboveMax', {
+      max: formatMoney({ minorUnits: price.maxAmountMinor, currency }),
+    });
+  }
+  const floor = pwywMinPayableFloor.value;
+  if (parsed >= 1 && parsed < floor) {
+    return tPwyw('billing.pwyw.validation.belowFloor', {
+      floor: formatMoney({ minorUnits: floor, currency }),
+    });
+  }
+  return null;
+});
+
+const isZeroPwywSelected = computed<boolean>(() => {
+  const price = selectedPrice.value;
+  return isPwywPrice(price) && price.minAmountMinor === 0 && parsedPwywMinor.value === 0;
+});
+
+const pwywPresets = computed<number[]>(() => {
+  const price = selectedPrice.value;
+  if (!isPwywPrice(price)) {
+    return [];
+  }
+  const suggested = price.amount.minorUnits;
+  const floor = pwywMinPayableFloor.value;
+  const raw =
+    price.presetAmountsMinor.length > 0
+      ? price.presetAmountsMinor
+      : [0, Math.round(suggested / 2), suggested, suggested * 2];
+  const seen = new Set<number>();
+  const filtered: number[] = [];
+  for (const candidate of raw) {
+    if (!Number.isSafeInteger(candidate) || candidate < price.minAmountMinor) {
+      continue;
+    }
+    if (price.maxAmountMinor !== null && candidate > price.maxAmountMinor) {
+      continue;
+    }
+    if (candidate >= 1 && candidate < floor) {
+      continue;
+    }
+    if (seen.has(candidate)) {
+      continue;
+    }
+    seen.add(candidate);
+    filtered.push(candidate);
+  }
+  return filtered.sort((left, right) => left - right);
+});
+
+const canSubmitCheckout = computed<boolean>(() => {
+  if (checkoutProcessing.value) {
+    return false;
+  }
+  if (isSelectedPwyw.value) {
+    if (pwywValidationError.value !== null || parsedPwywMinor.value === null) {
+      return false;
+    }
+    if (isZeroPwywSelected.value) {
+      return true;
+    }
+    return canCheckout.value && checkoutForm.paymentMethod !== '';
+  }
+  return canCheckout.value && checkoutForm.paymentMethod !== '';
+});
+
+const submitButtonLabel = computed<string>(() => {
+  if (isZeroPwywSelected.value) {
+    return tPwyw('billing.pwyw.submitFree');
+  }
+  if (isSelectedPwyw.value && parsedPwywMinor.value !== null && pwywValidationError.value === null) {
+    return tPwyw('billing.pwyw.submitPaid', {
+      amount: formatMoney({ minorUnits: parsedPwywMinor.value, currency: pwywCurrency.value }),
+    });
+  }
+  return t('billing.plans.continueToPayment');
+});
+
+function selectPwywPreset(minorUnits: number): void {
+  if (!selectedPrice.value) {
+    return;
+  }
+  pwywAmountInput.value = formatMinorToInput(
+    minorUnits,
+    selectedPrice.value.amount.currency,
+    locale.value.locale,
+  );
+  checkoutForm.amount.minorUnits = minorUnits;
+  checkoutError.value = null;
+}
 
 function safeRedirectUrl(raw: string): string | null {
   const trimmed = raw.trim();
@@ -355,7 +690,7 @@ function setTaxIdType(value: string | undefined): void {
 function openCheckout(plan: PlanDto): void {
   const provider = selectedProvider.value;
   const price = priceFor(plan);
-  if (!provider || !price) {
+  if (!price || (!provider && !isZeroEligiblePwyw(price))) {
     return;
   }
   /** Only the experiment plan may be attributed to `pricing_cta_copy`. */
@@ -367,8 +702,8 @@ function openCheckout(plan: PlanDto): void {
   selectedPlan.value = plan;
   checkoutError.value = null;
   checkoutForm.planKey = plan.planKey;
-  checkoutForm.provider = provider.provider;
-  checkoutForm.environment = provider.environment;
+  checkoutForm.provider = provider?.provider ?? price.provider;
+  checkoutForm.environment = provider?.environment ?? price.environment;
   checkoutForm.providerPriceId = price.providerPriceId;
   checkoutForm.interval = price.interval;
   checkoutForm.amount = {
@@ -379,7 +714,7 @@ function openCheckout(plan: PlanDto): void {
   checkoutForm.successUrl = `${baseUrl}/billing/subscription`;
   checkoutForm.cancelUrl = `${baseUrl}/billing/plans`;
   checkoutForm.payer = {
-    email: '',
+    email: user.value?.email ?? '',
     name: '',
     taxId: '',
     taxIdType: collectsPayerTaxFields.value ? 'cpf' : null,
@@ -387,6 +722,9 @@ function openCheckout(plan: PlanDto): void {
     zipCode: null,
     country: props.merchantCountry,
   };
+  pwywAmountInput.value = isPwywPrice(price)
+    ? formatMinorToInput(price.amount.minorUnits, price.amount.currency, locale.value.locale)
+    : '';
   checkoutOpen.value = true;
 }
 
@@ -394,6 +732,14 @@ async function submitCheckout(): Promise<void> {
   if (checkoutProcessing.value) {
     return;
   }
+  if (isSelectedPwyw.value && (pwywValidationError.value !== null || parsedPwywMinor.value === null)) {
+    return;
+  }
+  const zeroPwyw = isZeroPwywSelected.value;
+  const amountMinorUnits =
+    isSelectedPwyw.value && parsedPwywMinor.value !== null
+      ? parsedPwywMinor.value
+      : checkoutForm.amount.minorUnits;
   checkoutError.value = null;
   checkoutProcessing.value = true;
   try {
@@ -408,18 +754,18 @@ async function submitCheckout(): Promise<void> {
         providerPriceId: checkoutForm.providerPriceId,
         interval: checkoutForm.interval,
         amount: {
-          minorUnits: checkoutForm.amount.minorUnits,
+          minorUnits: amountMinorUnits,
           currency: checkoutForm.amount.currency,
         },
-        paymentMethod: checkoutForm.paymentMethod,
+        paymentMethod: zeroPwyw ? 'other' : checkoutForm.paymentMethod,
         successUrl: checkoutForm.successUrl,
         cancelUrl: checkoutForm.cancelUrl,
         payer: {
           email: checkoutForm.payer.email,
           name: checkoutForm.payer.name,
-          taxId: checkoutForm.payer.taxId,
-          taxIdType: checkoutForm.payer.taxIdType,
-          phone: checkoutForm.payer.phone,
+          taxId: zeroPwyw ? null : checkoutForm.payer.taxId,
+          taxIdType: zeroPwyw ? null : checkoutForm.payer.taxIdType,
+          phone: zeroPwyw ? null : checkoutForm.payer.phone,
           zipCode: checkoutForm.payer.zipCode,
           country: checkoutForm.payer.country,
         },
@@ -428,6 +774,23 @@ async function submitCheckout(): Promise<void> {
     const payload: unknown = await response.json().catch(() => null);
     if (!response.ok) {
       checkoutError.value = extractErrorMessage(payload, t('billing.plans.checkoutError'));
+      return;
+    }
+    // Check `pwyw_zero` BEFORE `url` because zero-amount responses echo `success_url`.
+    const rawStatus =
+      typeof payload === 'object' && payload !== null
+        ? ((payload as { raw_status?: unknown; rawStatus?: unknown }).raw_status ??
+          (payload as { rawStatus?: unknown }).rawStatus)
+        : undefined;
+    if (rawStatus === 'pwyw_zero') {
+      const planName = selectedPlan.value?.name ?? '';
+      const formattedAmount = formatMoney({
+        minorUnits: 0,
+        currency: checkoutForm.amount.currency,
+      });
+      checkoutOpen.value = false;
+      pwywSuccessBanner.value = { planName, formattedAmount };
+      router.reload();
       return;
     }
     const rawUrl =
@@ -475,6 +838,48 @@ async function submitCheckout(): Promise<void> {
           {{ t('nav.subscription') }}
         </Link>
       </header>
+
+      <Alert v-if="pwywSuccessBanner" variant="success" role="status" class="items-start">
+        <CheckCircle2 class="mt-0.5 size-5 shrink-0 text-success" aria-hidden="true" />
+        <div class="grid flex-1 gap-2">
+          <AlertTitle>{{ tPwyw('billing.pwyw.successBannerTitle') }}</AlertTitle>
+          <AlertDescription class="text-foreground/90">
+            {{
+              pwywSuccessBanner.planName
+                ? tPwyw('billing.pwyw.successBannerDescription', {
+                    plan: pwywSuccessBanner.planName,
+                    amount: pwywSuccessBanner.formattedAmount,
+                  })
+                : tPwyw('billing.pwyw.successBannerDescriptionNoPlan', {
+                    amount: pwywSuccessBanner.formattedAmount,
+                  })
+            }}
+          </AlertDescription>
+          <div class="flex flex-wrap gap-2 pt-1">
+            <Link
+              href="/billing/payments"
+              class="inline-flex min-h-10 items-center justify-center rounded-md border border-input bg-background px-3 text-sm font-medium text-foreground transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
+            >
+              {{ tPwyw('billing.pwyw.successBannerPaymentsLink') }}
+            </Link>
+            <Link
+              href="/billing/overview"
+              class="inline-flex min-h-10 items-center justify-center rounded-md border border-input bg-background px-3 text-sm font-medium text-foreground transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
+            >
+              {{ tPwyw('billing.pwyw.successBannerOverviewLink') }}
+            </Link>
+          </div>
+        </div>
+        <Button
+          variant="ghost"
+          size="icon"
+          class="shrink-0"
+          :aria-label="tPwyw('billing.pwyw.successBannerDismiss')"
+          @click="pwywSuccessBanner = null"
+        >
+          <X class="size-4" aria-hidden="true" />
+        </Button>
+      </Alert>
 
       <Alert v-if="props.providers.length === 0" variant="warning" role="status">
         <CircleAlert class="mt-0.5 size-5 shrink-0 text-warning" aria-hidden="true" />
@@ -577,20 +982,42 @@ async function submitCheckout(): Promise<void> {
                   <CheckCircle2 class="size-3.5 shrink-0" aria-hidden="true" />
                   {{ t('billing.common.currentPlan') }}
                 </Badge>
+                <Badge v-if="isUnlockedOneTimePlan(card)" variant="success">
+                  <CheckCircle2 class="size-3.5 shrink-0" aria-hidden="true" />
+                  {{ tPwyw('billing.pwyw.unlockedBadge') }}
+                </Badge>
+                <Badge v-if="isPwywPrice(card.price)" variant="info">
+                  {{ tPwyw('billing.pwyw.badge') }}
+                </Badge>
               </div>
               <CardDescription>{{ card.plan.description ?? '' }}</CardDescription>
             </CardHeader>
 
             <CardContent class="grid gap-4">
               <div class="grid gap-1">
-                <p v-if="card.price" class="flex flex-wrap items-baseline gap-2">
-                  <span class="text-2xl font-semibold tabular-nums">
-                    {{ formatMoney(card.price.amount) }}
-                  </span>
-                  <span class="text-sm text-muted-foreground">
-                    {{ intervalLabel(card.price.interval) }}
-                  </span>
-                </p>
+                <template v-if="card.price">
+                  <p class="flex flex-wrap items-baseline gap-2">
+                    <span class="text-2xl font-semibold tabular-nums">
+                      {{ formatMoney(card.price.amount) }}
+                    </span>
+                    <span class="text-sm text-muted-foreground">
+                      {{ intervalLabel(card.price.interval) }}
+                    </span>
+                  </p>
+                  <p
+                    v-if="isPwywPrice(card.price)"
+                    class="text-xs text-muted-foreground tabular-nums"
+                  >
+                    {{
+                      tPwyw('billing.pwyw.suggestedFrom', {
+                        min: formatMoney({
+                          minorUnits: card.price.minAmountMinor,
+                          currency: card.price.amount.currency,
+                        }),
+                      })
+                    }}
+                  </p>
+                </template>
                 <p v-else-if="card.plan.isFree" class="text-2xl font-semibold tabular-nums">
                   {{ t('billing.common.free') }}
                 </p>
@@ -614,10 +1041,10 @@ async function submitCheckout(): Promise<void> {
             <CardFooter class="flex-col items-stretch gap-2">
               <Button
                 v-if="card.price && !card.plan.isFree"
-                :disabled="!canCheckout || isCurrentPlan(card.plan)"
+                :disabled="!canOpenCard(card) || (!isPwywPrice(card.price) && isCurrentPlan(card.plan))"
                 @click="openCheckout(card.plan)"
               >
-                {{ checkoutButtonLabel(card.plan) }}
+                {{ checkoutButtonLabel(card) }}
                 <span class="sr-only">{{ card.plan.name }}</span>
               </Button>
               <Button v-else-if="card.plan.isFree" variant="outline" disabled>
@@ -627,7 +1054,7 @@ async function submitCheckout(): Promise<void> {
                 {{ t('billing.common.unavailable') }}
               </Button>
               <p
-                v-if="!card.plan.isFree && !canCheckout"
+                v-if="!card.plan.isFree && !canCheckout && !isZeroEligiblePwyw(card.price)"
                 class="text-xs text-muted-foreground"
               >
                 {{ t('billing.plans.noProviderCheckoutHint') }}
@@ -653,13 +1080,131 @@ async function submitCheckout(): Promise<void> {
               <span v-if="selectedProvider" class="tabular-nums">
                 {{ providerLabel(selectedProvider.provider) }}
               </span>
+              <span v-else-if="selectedPrice" class="tabular-nums">
+                {{ providerLabel(selectedPrice.provider) }}
+              </span>
               <span v-if="selectedPrice" class="ms-2 tabular-nums">
-                {{ formatMoney(selectedPrice.amount) }} · {{ intervalLabel(selectedPrice.interval) }}
+                {{
+                  formatMoney(
+                    isSelectedPwyw && parsedPwywMinor !== null && pwywValidationError === null
+                      ? { minorUnits: parsedPwywMinor, currency: selectedPrice.amount.currency }
+                      : selectedPrice.amount,
+                  )
+                }}
+                · {{ intervalLabel(selectedPrice.interval) }}
               </span>
             </p>
           </div>
 
-          <div class="grid gap-2">
+          <div v-if="isSelectedPwyw && selectedPrice" class="grid gap-3">
+            <div
+              v-if="pwywPresets.length > 0"
+              role="group"
+              :aria-label="tPwyw('billing.pwyw.presetGroupLabel')"
+              class="flex flex-wrap gap-2"
+            >
+              <button
+                v-for="preset in pwywPresets"
+                :key="preset"
+                type="button"
+                :aria-pressed="parsedPwywMinor === preset"
+                :disabled="checkoutProcessing"
+                class="inline-flex min-h-10 items-center gap-1.5 rounded-md border px-3 text-sm font-medium tabular-nums transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background disabled:pointer-events-none disabled:opacity-50"
+                :class="
+                  parsedPwywMinor === preset
+                    ? 'border-primary bg-primary text-primary-foreground'
+                    : 'border-input bg-background text-foreground hover:bg-accent hover:text-accent-foreground'
+                "
+                @click="selectPwywPreset(preset)"
+              >
+                <span>
+                  {{
+                    preset === 0
+                      ? tPwyw('billing.pwyw.presetFree')
+                      : formatMoney({ minorUnits: preset, currency: selectedPrice.amount.currency })
+                  }}
+                </span>
+                <span
+                  v-if="preset === selectedPrice.amount.minorUnits && preset !== 0"
+                  class="text-xs font-normal opacity-80"
+                >
+                  · {{ tPwyw('billing.pwyw.presetSuggested') }}
+                </span>
+              </button>
+            </div>
+
+            <div class="grid gap-2">
+              <Label for="checkout-pwyw-amount">{{ tPwyw('billing.pwyw.amountLabel') }}</Label>
+              <div
+                class="flex min-h-10 items-center rounded-md border border-input bg-background shadow-sm focus-within:ring-2 focus-within:ring-ring focus-within:ring-offset-2 focus-within:ring-offset-background has-[[aria-invalid=true]]:border-destructive"
+              >
+                <span
+                  aria-hidden="true"
+                  class="select-none border-e border-input px-3 text-sm font-medium text-muted-foreground"
+                >
+                  {{ currencyPrefix(selectedPrice.amount.currency) }}
+                </span>
+                <Input
+                  id="checkout-pwyw-amount"
+                  v-model="pwywAmountInput"
+                  type="text"
+                  name="pwyw_amount"
+                  inputmode="decimal"
+                  autocomplete="off"
+                  spellcheck="false"
+                  class="border-0 bg-transparent shadow-none tabular-nums focus-visible:ring-0 focus-visible:ring-offset-0"
+                  :aria-invalid="pwywValidationError !== null ? 'true' : undefined"
+                  :aria-describedby="
+                    pwywValidationError !== null
+                      ? 'checkout-pwyw-range checkout-pwyw-error'
+                      : 'checkout-pwyw-range'
+                  "
+                  :disabled="checkoutProcessing"
+                />
+              </div>
+              <p id="checkout-pwyw-range" class="text-xs text-muted-foreground tabular-nums">
+                {{
+                  selectedPrice.maxAmountMinor !== null
+                    ? tPwyw('billing.pwyw.amountRangeWithMax', {
+                        min: formatMoney({
+                          minorUnits: selectedPrice.minAmountMinor,
+                          currency: selectedPrice.amount.currency,
+                        }),
+                        max: formatMoney({
+                          minorUnits: selectedPrice.maxAmountMinor,
+                          currency: selectedPrice.amount.currency,
+                        }),
+                      })
+                    : tPwyw('billing.pwyw.amountRangeNoMax', {
+                        min: formatMoney({
+                          minorUnits: selectedPrice.minAmountMinor,
+                          currency: selectedPrice.amount.currency,
+                        }),
+                      })
+                }}
+              </p>
+              <p
+                v-if="pwywValidationError"
+                id="checkout-pwyw-error"
+                class="text-sm font-medium text-destructive"
+                role="alert"
+              >
+                {{ pwywValidationError }}
+              </p>
+            </div>
+          </div>
+
+          <Alert v-if="isZeroPwywSelected" variant="success" role="status">
+            <CheckCircle2 class="mt-0.5 size-4 shrink-0 text-success" aria-hidden="true" />
+            <div class="grid gap-1">
+              <AlertTitle>{{ tPwyw('billing.pwyw.freeCalloutTitle') }}</AlertTitle>
+              <AlertDescription class="text-foreground/90">
+                {{ tPwyw('billing.pwyw.freeCalloutBody') }}
+              </AlertDescription>
+            </div>
+          </Alert>
+
+          <div v-if="!isZeroPwywSelected" class="grid gap-2">
             <Label for="checkout-payment-method">{{ t('billing.plans.paymentMethodLabel') }}</Label>
             <Select
               id="checkout-payment-method"
@@ -682,12 +1227,20 @@ async function submitCheckout(): Promise<void> {
               autocomplete="email"
               autocapitalize="none"
               spellcheck="false"
-              required
+              :required="!isZeroPwywSelected"
+              :aria-describedby="isZeroPwywSelected ? 'checkout-email-optional-hint' : undefined"
             />
+            <p
+              v-if="isZeroPwywSelected"
+              id="checkout-email-optional-hint"
+              class="text-xs text-muted-foreground"
+            >
+              {{ tPwyw('billing.pwyw.emailOptionalHint') }}
+            </p>
           </div>
 
           <div class="grid gap-2">
-            <Label for="checkout-name">{{ t('billing.plans.nameOptional') }}</Label>
+            <Label for="checkout-name">{{ isZeroPwywSelected ? tPwyw('billing.pwyw.nameOptional') : t('billing.plans.nameOptional') }}</Label>
             <Input
               id="checkout-name"
               :model-value="checkoutForm.payer.name ?? ''"
@@ -701,7 +1254,10 @@ async function submitCheckout(): Promise<void> {
             />
           </div>
 
-          <fieldset v-if="collectsPayerTaxFields" class="grid gap-4 rounded-lg border border-border p-4">
+          <fieldset
+            v-if="collectsPayerTaxFields && !isZeroPwywSelected"
+            class="grid gap-4 rounded-lg border border-border p-4"
+          >
             <legend class="px-1 text-sm font-medium">
               {{ t('billing.plans.taxDetailsLegend') }}
               <span v-if="requiresPayerTaxFields" class="text-destructive">*</span>
@@ -796,9 +1352,9 @@ async function submitCheckout(): Promise<void> {
             <Button variant="outline" @click="checkoutOpen = false">{{ t('common.cancel') }}</Button>
             <Button
               type="submit"
-              :disabled="checkoutProcessing || !canCheckout || checkoutForm.paymentMethod === ''"
+              :disabled="!canSubmitCheckout"
             >
-              {{ t('billing.plans.continueToPayment') }}
+              {{ submitButtonLabel }}
             </Button>
           </div>
         </form>

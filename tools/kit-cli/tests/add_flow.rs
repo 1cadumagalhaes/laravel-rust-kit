@@ -1475,6 +1475,7 @@ fn billing_dependency_chain_and_sorted_providers_and_policies() {
             "resources/js/types/generated/PaymentStatusDto.ts",
             "resources/js/types/generated/PlanDto.ts",
             "resources/js/types/generated/PlanPriceDto.ts",
+            "resources/js/types/generated/PricingModeDto.ts",
             "resources/js/types/generated/ProviderCapabilityDto.ts",
             "resources/js/types/generated/SubscriptionDto.ts",
             "resources/js/types/generated/SubscriptionStatusDto.ts",
@@ -2038,7 +2039,7 @@ fn export_types_cli_writes_all_11_crates_deterministically() {
     let report1 = stdout_json(&out1);
     assert_eq!(report1["ok"], true);
     let files1 = report1["files"].as_array().unwrap();
-    assert_eq!(files1.len(), 124);
+    assert_eq!(files1.len(), 125);
     let mut sorted: Vec<&str> = files1.iter().map(|v| v.as_str().unwrap()).collect();
     let listed = sorted.clone();
     sorted.sort_unstable();
@@ -2086,7 +2087,7 @@ fn export_types_cli_writes_all_11_crates_deterministically() {
         );
         exported_contents.push((path.file_name().unwrap().to_owned(), content));
     }
-    assert_eq!(exported_contents.len(), 124);
+    assert_eq!(exported_contents.len(), 125);
 
     let out2 = run_cli(&["export-types", "--out", &app_arg(dir2.path()), "--json"]);
     assert!(out2.status.success());
@@ -2509,6 +2510,105 @@ fn new_with_templates_react_and_svelte_filtering_and_markers() {
 }
 
 #[test]
+fn new_with_templates_emits_frontend_constant_in_kit_config() {
+    for frontend in ["vue", "react", "svelte"] {
+        let templates =
+            ops::embedded_templates_for_frontend(frontend).expect("embedded frontend templates");
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join(format!("{frontend}-app"));
+        let opts = NewOptions {
+            name: Some("Frontend Check".to_owned()),
+            account_mode: "both".to_owned(),
+            modules: vec!["auth".to_owned()],
+            billing_providers: vec![],
+            mail_driver: "log".to_owned(),
+            frontend: frontend.to_owned(),
+            landing: false,
+            kit_path: None,
+            dry_run: false,
+        };
+        ops::new_with_templates(&target, &opts, &templates)
+            .unwrap_or_else(|err| panic!("{frontend}: {err}"));
+        let kit_config = fs::read_to_string(target.join("src/config/kit.rs")).unwrap();
+        let expected = format!("pub const FRONTEND: &str = \"{frontend}\";");
+        assert!(
+            kit_config.contains(&expected),
+            "{frontend}: expected `{expected}` in src/config/kit.rs:\n{kit_config}"
+        );
+    }
+}
+
+#[test]
+fn new_with_templates_wires_chat_for_every_frontend() {
+    for (frontend, ext) in [("vue", "vue"), ("react", "tsx"), ("svelte", "svelte")] {
+        let templates =
+            ops::embedded_templates_for_frontend(frontend).expect("embedded frontend templates");
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join(format!("{frontend}-chat-app"));
+        let opts = NewOptions {
+            name: Some("Chat Check".to_owned()),
+            account_mode: "both".to_owned(),
+            modules: vec!["auth".to_owned()],
+            billing_providers: vec![],
+            mail_driver: "log".to_owned(),
+            frontend: frontend.to_owned(),
+            landing: false,
+            kit_path: None,
+            dry_run: false,
+        };
+        ops::new_with_templates(&target, &opts, &templates)
+            .unwrap_or_else(|err| panic!("{frontend}: {err}"));
+
+        // Chat is core, so the page ships with every frontend shell.
+        let page = target.join(format!("resources/js/pages/Chat/Index.{ext}"));
+        assert!(page.is_file(), "{frontend}: missing {}", page.display());
+
+        // The shared Rust shell wires chat unconditionally: no vue-only gate.
+        for (rel, needle) in [
+            (
+                "src/modules/product.rs",
+                "providers.add(crate::modules::chat::ChatServiceProvider);",
+            ),
+            (
+                "src/routes/web.rs",
+                "crate::modules::chat::register_web_routes(route);",
+            ),
+        ] {
+            let source = fs::read_to_string(target.join(rel)).unwrap();
+            assert!(
+                source.contains(needle),
+                "{frontend}: {rel} must contain `{needle}`:\n{source}"
+            );
+            assert!(
+                !source.contains("FRONTEND == \"vue\""),
+                "{frontend}: {rel} must not gate chat on `FRONTEND == \"vue\"`:\n{source}"
+            );
+        }
+
+        let chat = fs::read_to_string(target.join("src/modules/chat.rs")).unwrap();
+        assert!(
+            chat.contains("pub const COMPONENT_INDEX: &str = \"Chat/Index\";"),
+            "{frontend}: chat module must render the Chat/Index page"
+        );
+        assert!(
+            chat.contains("pub const ROUTE_PREFIX: &str = \"/chat\";"),
+            "{frontend}: chat module must serve the /chat route prefix"
+        );
+
+        let package_json: Value =
+            serde_json::from_str(&fs::read_to_string(target.join("package.json")).unwrap())
+                .expect("parse package.json");
+        let echarts = package_json["dependencies"]["echarts"]
+            .as_str()
+            .unwrap_or_else(|| panic!("{frontend}: package.json must depend on echarts"));
+        assert!(
+            echarts.starts_with("^6."),
+            "{frontend}: echarts must pin ^6.x, got `{echarts}`"
+        );
+    }
+}
+
+#[test]
 fn manifest_parse_rejects_invalid_frontend() {
     let invalid = auth_manifest().replace("\"frontend\": \"vue\"", "\"frontend\": \"angular\"");
     let err = kit_cli::manifest::Manifest::parse(&invalid).unwrap_err();
@@ -2644,7 +2744,7 @@ fn add_scaffolds_frontend_pages_without_vue_leaks() {
 fn export_types_matches_all_three_frontend_templates_byte_for_byte() {
     let tmp = tempfile::tempdir().unwrap();
     let report = ops::export_types(tmp.path()).expect("export types");
-    assert_eq!(report.files.len(), 124);
+    assert_eq!(report.files.len(), 125);
 
     let mut exported: BTreeMap<String, (Vec<u8>, String)> = BTreeMap::new();
     for entry in fs::read_dir(tmp.path()).unwrap() {
@@ -2661,7 +2761,7 @@ fn export_types_matches_all_three_frontend_templates_byte_for_byte() {
         let sha = sha256_hex(&bytes);
         exported.insert(name, (bytes, sha));
     }
-    assert_eq!(exported.len(), 124);
+    assert_eq!(exported.len(), 125);
     let mut report_files = report.files;
     report_files.sort();
     assert_eq!(
@@ -2697,8 +2797,8 @@ fn export_types_matches_all_three_frontend_templates_byte_for_byte() {
         }
         assert_eq!(
             template_files.len(),
-            124,
-            "{frontend}: expected 124 generated .ts template files"
+            125,
+            "{frontend}: expected 125 generated .ts template files"
         );
         let template_names: Vec<String> = template_files.keys().cloned().collect();
         let exported_names: Vec<String> = exported.keys().cloned().collect();

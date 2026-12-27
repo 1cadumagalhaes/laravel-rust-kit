@@ -550,6 +550,7 @@ async fn checkout_card_one_time_posts_expected_json_and_headers() {
     assert_eq!(body["metadata"]["plan_key"], "pro");
     assert_eq!(body["metadata"]["campaign"], "spring");
     assert_eq!(body["metadata"]["correlation_id"], "corr-123");
+    assert!(body.get("amount").is_none());
     assert!(body.get("trial_interval").is_none());
     assert!(body.get("trial_interval_count").is_none());
 
@@ -572,6 +573,60 @@ async fn checkout_card_one_time_posts_expected_json_and_headers() {
             .as_timestamp()
             .as_second()
     );
+}
+
+#[tokio::test]
+async fn checkout_rejects_zero_amount_before_any_http_request() {
+    let mock = MockPolar::start(|_| panic!("Polar must not be called")).await;
+    let provider = provider(&mock.base_url);
+    let request = checkout_request(
+        PaymentMethodKind::Card,
+        BillingInterval::OneTime,
+        Money::new(0, CurrencyCode::USD),
+    );
+
+    let err = provider
+        .create_checkout(request)
+        .await
+        .expect_err("zero checkout amount must be rejected");
+    assert!(
+        matches!(err, BillingError::InvalidRequest(ref msg) if msg == "checkout amount must be greater than zero"),
+        "unexpected error: {err:?}"
+    );
+    assert!(mock.requests().is_empty());
+}
+
+#[tokio::test]
+async fn checkout_pwyw_includes_amount_in_request_body() {
+    let mock = MockPolar::start(|_| {
+        (
+            200,
+            checkout_json("chk_pwyw", 3_500, "usd", "open").to_string(),
+        )
+    })
+    .await;
+    let provider = provider(&mock.base_url);
+    let mut request = checkout_request(
+        PaymentMethodKind::Card,
+        BillingInterval::OneTime,
+        Money::new(3_500, CurrencyCode::USD),
+    );
+    request
+        .metadata
+        .insert("pricing_mode".to_owned(), "pay_what_you_want".to_owned());
+
+    let session = provider
+        .create_checkout(request)
+        .await
+        .expect("PWYW checkout succeeds");
+
+    let recorded = mock.last_request();
+    assert_eq!(recorded.method, "POST");
+    assert_eq!(recorded.path, "/v1/checkouts/");
+    let body = recorded.json();
+    assert_eq!(body["amount"], 3_500);
+    assert_eq!(body["metadata"]["pricing_mode"], "pay_what_you_want");
+    assert_eq!(session.amount, Money::new(3_500, CurrencyCode::USD));
 }
 
 #[tokio::test]

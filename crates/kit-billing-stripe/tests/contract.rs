@@ -410,6 +410,76 @@ async fn checkout_price_data_fallback_when_price_id_is_blank() {
 }
 
 #[tokio::test]
+async fn checkout_rejects_zero_amount_before_any_http_request() {
+    let mock = MockStripe::start(|_| panic!("Stripe must not be called")).await;
+    let provider = provider(&mock.base_url);
+    let request = checkout_request(
+        PaymentMethodKind::Card,
+        BillingInterval::OneTime,
+        Money::new(0, CurrencyCode::USD),
+    );
+
+    let err = provider
+        .create_checkout(request)
+        .await
+        .expect_err("zero checkout amount must be rejected");
+    assert!(
+        matches!(err, BillingError::InvalidRequest(ref msg) if msg == "checkout amount must be greater than zero"),
+        "unexpected error: {err:?}"
+    );
+    assert!(mock.requests().is_empty());
+}
+
+#[tokio::test]
+async fn checkout_pwyw_uses_inline_price_data_even_with_provider_price_id() {
+    let mock = MockStripe::start(|_| {
+        (
+            200,
+            checkout_session_json("cs_pwyw_1", 2_750, "usd").to_string(),
+        )
+    })
+    .await;
+    let provider = provider(&mock.base_url);
+    let mut request = checkout_request(
+        PaymentMethodKind::Card,
+        BillingInterval::OneTime,
+        Money::new(2_750, CurrencyCode::USD),
+    );
+    request.provider_price_id = "price_pwyw_1".to_owned();
+    request
+        .metadata
+        .insert("pricing_mode".to_owned(), "pay_what_you_want".to_owned());
+
+    let session = provider
+        .create_checkout(request)
+        .await
+        .expect("PWYW checkout succeeds");
+
+    let form = mock.last_request().form();
+    assert!(!form.contains_key("line_items[0][price]"));
+    assert_eq!(
+        form.get("line_items[0][price_data][currency]")
+            .map(String::as_str),
+        Some("USD")
+    );
+    assert_eq!(
+        form.get("line_items[0][price_data][product_data][name]")
+            .map(String::as_str),
+        Some("pro")
+    );
+    assert_eq!(
+        form.get("line_items[0][price_data][unit_amount]")
+            .map(String::as_str),
+        Some("2750")
+    );
+    assert_eq!(
+        form.get("metadata[pricing_mode]").map(String::as_str),
+        Some("pay_what_you_want")
+    );
+    assert_eq!(session.amount, Money::new(2_750, CurrencyCode::USD));
+}
+
+#[tokio::test]
 async fn checkout_subscription_copies_metadata_and_positive_trial_only() {
     let mock = MockStripe::start(|_| {
         (

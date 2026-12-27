@@ -353,8 +353,8 @@ async fn test_01_unified_migrations_and_rls() {
             "expected 5 billing->accounts FKs, got {fk_rows:?}"
         );
 
-        // 3. Verify ENABLE + FORCE RLS on all 11 tenant tables (6 tenancy/RBAC + 4 billing
-        //    + 1 sample `projects`).
+        // 3. Verify ENABLE + FORCE RLS on all 13 tenant tables (6 tenancy/RBAC + 4 billing
+        //    + 1 sample `projects` + 2 chat).
         let rls_tables = admin
             .query(
                 "SELECT c.relname, c.relrowsecurity, c.relforcerowsecurity \
@@ -380,8 +380,8 @@ async fn test_01_unified_migrations_and_rls() {
         }
         assert_eq!(
             rls_names.len(),
-            11,
-            "expected exactly 11 ENABLE+FORCE RLS tables (6 tenancy/RBAC + 4 billing + 1 projects), got {rls_names:?}"
+            13,
+            "expected exactly 13 ENABLE+FORCE RLS tables (6 tenancy/RBAC + 4 billing + 1 projects + 2 chat), got {rls_names:?}"
         );
 
         // 4. Verify app_user is NOBYPASSRLS, NOINHERIT, DML-only on RLS tables, and 42501 on migrations ledger.
@@ -413,7 +413,7 @@ async fn test_01_unified_migrations_and_rls() {
             "app_user must get 42501 on migrations ledger, got {mig_err:?}"
         );
 
-        // 5. Unscoped app_user reads 0 rows across all 11 RLS tables.
+        // 5. Unscoped app_user reads 0 rows across all 13 RLS tables.
         let app_conn = db::connection("app")?;
         for table in &rls_names {
             let count = app_conn
@@ -1377,7 +1377,7 @@ async fn test_03_full_saas_e2e() {
         "refund webhook must revoke entitlement"
     );
 
-    // 7. Cross-tenant RLS isolation across ALL 11 RLS tables under app_user.
+    // 7. Cross-tenant RLS isolation across ALL 13 RLS tables under app_user.
     type RlsTableList = Vec<(String, String)>;
     let tenant_a_uuid = Uuid::parse_str(&tenant_a).expect("tenant A uuid");
     let tenant_b_uuid = Uuid::parse_str(&tenant_b).expect("tenant B uuid");
@@ -1433,7 +1433,7 @@ async fn test_03_full_saas_e2e() {
         })
         .await
         .expect("list RLS tables");
-    assert_eq!(rls_tables.len(), 11, "expected 11 RLS tables: {rls_tables:?}");
+    assert_eq!(rls_tables.len(), 13, "expected 13 RLS tables: {rls_tables:?}");
 
     let app_user_db = db_app_as_app_user(db_name);
     let rls_table_count = app_user_db

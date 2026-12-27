@@ -25,6 +25,12 @@ tracing = "0.1"
 uuid = { version = "1", features = ["v7", "serde"] }
 {{EXTRA_DEPS}}
 
+# Opt-in AI chat responder. `ai` pulls `laravel-rust/ai`, so default builds stay
+# provider-free; enable with `cargo build --features ai` plus `AI_CHAT_ENABLED`.
+[features]
+default = []
+ai = ["laravel-rust/ai"]
+
 # Line tables keep panic and backtrace locations while making builds faster and binaries smaller.
 [profile.dev]
 debug = "line-tables-only"

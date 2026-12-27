@@ -466,7 +466,7 @@ back to a default.
 | `STORAGE_S3_SSE` | none | Server-side encryption for uploads: `AES256`, `aws:kms` or `aws:kms:dsse` (case-insensitive); any other value fails boot. Sent as the SigV4-signed `x-amz-server-side-encryption` header on `PUT` only. |
 | `STORAGE_S3_KMS_KEY_ID` | none | KMS key id or ARN, signed as `x-amz-server-side-encryption-aws-kms-key-id` on `PUT`. **Requires** `STORAGE_S3_SSE=aws:kms` (or `aws:kms:dsse`); a key id without it fails boot, and so does a blank value supplied in code. |
 | `STORAGE_S3_BUCKET_KEY` | `false` | `true` adds the signed `x-amz-server-side-encryption-bucket-key-enabled: true` header on `PUT`; **requires** `STORAGE_S3_SSE=aws:kms` (or `aws:kms:dsse`) or boot fails. |
-| `STORAGE_S3_STORAGE_CLASS` | none | e.g. `STANDARD_IA`, `INTELLIGENT_TIERING`, signed as `x-amz-storage-class` on `PUT`; a blank value fails boot. |
+| `STORAGE_S3_STORAGE_CLASS` | none | e.g. `STANDARD_IA`, `INTELLIGENT_TIERING`, signed as `x-amz-storage-class` on `PUT`; a blank value supplied in code (`S3Config`) fails `validate()`, while a blank env var is ignored (treated as unset). |
 | `STORAGE_GCS_BUCKET` | — | required |
 | `STORAGE_GCS_ENDPOINT` | `https://storage.googleapis.com` | |
 | `STORAGE_GCS_URL_STYLE` | `path_style` | `path_style`, `virtual_hosted_style`, `custom_endpoint` |

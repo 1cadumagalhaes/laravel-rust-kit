@@ -12,7 +12,6 @@ import {
   CreditCard,
   Flag,
   FolderKanban,
-  HardDrive,
   Info,
   ShieldCheck,
   Sparkles,
@@ -20,11 +19,19 @@ import {
   TriangleAlert,
   UserRound,
   Users,
+  Wallet,
   X,
 } from 'lucide-vue-next';
 import AppLayout from '@/layouts/AppLayout.vue';
-import AreaLineChart from '@/components/charts/AreaLineChart.vue';
-import BarBreakdownChart from '@/components/charts/BarBreakdownChart.vue';
+import {
+  BulletChart,
+  RankedBarChart,
+  SparklineChart,
+  TimeSeriesChart,
+  computeDeltaBadge,
+  formatCompactCount,
+  formatCompactMoney,
+} from '@/components/charts';
 import Alert from '@/components/ui/Alert.vue';
 import AlertDescription from '@/components/ui/AlertDescription.vue';
 import AlertTitle from '@/components/ui/AlertTitle.vue';
@@ -38,16 +45,27 @@ import CardTitle from '@/components/ui/CardTitle.vue';
 import { useI18n } from '@/composables/useI18n';
 import { useShell } from '@/composables/useShell';
 import { hasStoredPreset, hasStoredTheme } from '@/composables/useTheme';
-import type { AccountRole, FlashLevel } from '@/types/generated';
+import { useChartI18n } from '@/lib/i18n-charts';
+import { minorUnitExponent } from '@/lib/i18n';
 import type {
-  DashboardAnnouncementDto,
-  DashboardPageProps,
-} from '@/types/pages';
+  BulletItem,
+  ChartEntityTone,
+  DashboardMetricsV12Dto,
+  DashboardPageV12Props,
+  DeltaBadgeModel,
+  DeltaDirection,
+  RankedBarItem,
+  TimeSeriesPoint,
+} from '@/types/charts';
+import type { AccountRole, FlashLevel } from '@/types/generated';
+import type { DashboardAnnouncementDto } from '@/types/pages';
 
 const ONBOARDING_DISMISSED_KEY = 'vue-shell:dashboard-onboarding-dismissed';
 const ONBOARDING_COMPLETED_KEY = 'vue-shell:onboarding-completed';
 
 const RANGE_OPTIONS = ['7d', '30d', '90d'] as const;
+
+type KpiId = 'mrr' | 'periodRevenue' | 'activeProjects' | 'unreadNotifications';
 
 interface AnnouncementAppearance {
   variant: 'info' | 'success' | 'warning' | 'destructive';
@@ -74,7 +92,36 @@ interface PrimaryAction {
   icon: Component;
 }
 
-const props = defineProps<DashboardPageProps>();
+interface KpiTileModel {
+  id: KpiId;
+  label: string;
+  icon: Component;
+  tone: ChartEntityTone;
+  polarity: DeltaDirection;
+  formattedValue: string;
+  tooltip: string;
+  delta: DeltaBadgeModel;
+  sparkline: number[] | null;
+}
+
+interface MainTrendModel {
+  title: string;
+  headlineValue: string;
+  seriesTag: string | null;
+  tone: ChartEntityTone;
+  polarity: DeltaDirection;
+  deltaMinBase: number;
+  seriesLabel: string;
+  data: TimeSeriesPoint[];
+  previousData: TimeSeriesPoint[] | undefined;
+  yMinCeiling: number;
+  formatValue: (value: number) => string;
+  formatAxisTick: (value: number) => string;
+  secondaryValues: number[] | undefined;
+  secondaryLabel: string | undefined;
+}
+
+const props = defineProps<DashboardPageV12Props>();
 
 const {
   shell,
@@ -87,7 +134,8 @@ const {
   unreadNotificationsCount,
   activeFlags,
 } = useShell();
-const { t, formatDate, formatMoney, formatNumber } = useI18n();
+const { locale, t, formatDate, formatMoney, formatNumber } = useI18n();
+const { tc } = useChartI18n();
 
 function readLocalFlag(key: string): boolean {
   if (typeof window === 'undefined' || typeof window.localStorage === 'undefined') {
@@ -117,6 +165,7 @@ function writeLocalFlag(key: string, value: boolean): void {
 
 const onboardingDismissed = ref(readLocalFlag(ONBOARDING_DISMISSED_KEY));
 const onboardingCompleted = ref(readLocalFlag(ONBOARDING_COMPLETED_KEY));
+const selectedKpi = ref<KpiId>('periodRevenue');
 
 function dismissOnboarding(): void {
   onboardingDismissed.value = true;
@@ -206,6 +255,13 @@ function providerLabel(provider: string): string {
   }
 }
 
+const currency = computed(() => props.metrics?.currency ?? 'BRL');
+const moneyMinBase = computed(() => 5 * 10 ** minorUnitExponent(currency.value));
+
+function formatMoneyValue(minorUnits: number): string {
+  return formatMoney({ minorUnits, currency: currency.value });
+}
+
 const activeRange = computed<string>(() => {
   const range = props.metrics?.range;
   return range && RANGE_OPTIONS.includes(range as (typeof RANGE_OPTIONS)[number])
@@ -216,6 +272,368 @@ const activeRange = computed<string>(() => {
 function changeRange(range: string): void {
   router.get('/dashboard', { range }, { preserveState: true, preserveScroll: true });
 }
+
+function handleProviderSelect(item: RankedBarItem): void {
+  router.get('/analytics', { provider: item.id, range: activeRange.value });
+}
+
+const freshnessText = computed(() => {
+  const asOf = props.metrics?.dataAsOf;
+  if (asOf) {
+    const formattedTime = formatDate(asOf, { hour: '2-digit', minute: '2-digit' });
+    if (formattedTime !== '') {
+      return tc('charts.freshness.updatedAt', { time: formattedTime });
+    }
+  }
+  return tc('charts.freshness.updatedNow');
+});
+
+const freshnessTooltip = computed<string | undefined>(() => {
+  const asOf = props.metrics?.dataAsOf;
+  if (!asOf) {
+    return undefined;
+  }
+  const formattedTime = formatDate(asOf);
+  if (formattedTime === '') {
+    return undefined;
+  }
+  return tc('charts.freshness.dataAsOfTooltip', { time: formattedTime });
+});
+
+function buildDelta(input: {
+  current: number;
+  previous: number | null | undefined;
+  polarity: DeltaDirection;
+  minBase: number;
+  formatPrevious: (prev: number) => string;
+}): DeltaBadgeModel {
+  return computeDeltaBadge({
+    ...input,
+    wasLabel: (formattedPrev) => tc('charts.delta.was', { value: formattedPrev }),
+    flatLabel: tc('charts.delta.flat'),
+    over999Label: tc('charts.delta.over999'),
+  });
+}
+
+function deltaBadgeClasses(tone: DeltaBadgeModel['tone']): string {
+  switch (tone) {
+    case 'positive':
+      return 'bg-success/10 text-success';
+    case 'negative':
+      return 'bg-destructive/10 text-destructive';
+    case 'neutral':
+    default:
+      return 'bg-muted text-muted-foreground';
+  }
+}
+
+function kpiTileClasses(tile: KpiTileModel): string {
+  const isSelected = selectedKpi.value === tile.id;
+  if (!isSelected) {
+    return 'bg-transparent hover:bg-muted/60';
+  }
+  if (tile.tone === 'money') {
+    return 'bg-success/[0.07] ring-1 ring-inset ring-success/25';
+  }
+  return 'bg-primary/[0.06] ring-1 ring-inset ring-primary/20';
+}
+
+function computeWeightedRefundRatePct(
+  breakdown: readonly DashboardMetricsV12Dto['providerBreakdown'][number][],
+): number | null {
+  let weightedSum = 0;
+  let totalWeight = 0;
+  for (const entry of breakdown) {
+    const maybeRate = (entry as { refundRatePct?: unknown }).refundRatePct;
+    if (typeof maybeRate !== 'number' || !Number.isFinite(maybeRate)) {
+      continue;
+    }
+    const weight =
+      Number.isFinite(entry.paymentsCount) && entry.paymentsCount > 0
+        ? entry.paymentsCount
+        : Number.isFinite(entry.revenueMinor) && entry.revenueMinor > 0
+          ? entry.revenueMinor
+          : 0;
+    if (weight <= 0) {
+      continue;
+    }
+    weightedSum += maybeRate * weight;
+    totalWeight += weight;
+  }
+  return totalWeight > 0 ? weightedSum / totalWeight : null;
+}
+
+const revenueSeries = computed(() => props.metrics?.revenueSeries ?? []);
+
+const periodRevenueMinor = computed(() => {
+  const metrics = props.metrics;
+  if (!metrics) {
+    return 0;
+  }
+  if (
+    typeof metrics.periodRevenueMinor === 'number' &&
+    Number.isFinite(metrics.periodRevenueMinor)
+  ) {
+    return metrics.periodRevenueMinor;
+  }
+  return revenueSeries.value.reduce(
+    (sum, point) => sum + (Number.isFinite(point.revenueMinor) ? point.revenueMinor : 0),
+    0,
+  );
+});
+
+const kpiTiles = computed<KpiTileModel[]>(() => {
+  const metrics = props.metrics;
+  if (!metrics) {
+    return [];
+  }
+
+  const revenueSpark = revenueSeries.value.map((point) => point.revenueMinor);
+  const unreadValue = unreadNotificationsCount.value;
+
+  return [
+    {
+      id: 'mrr',
+      label: t('dashboard.kpi.mrr'),
+      icon: TrendingUp,
+      tone: 'money',
+      polarity: 'higher-is-better',
+      formattedValue: formatMoneyValue(metrics.mrrMinor),
+      tooltip: tc('charts.dashboard.kpi.mrrTooltip'),
+      delta: buildDelta({
+        current: metrics.mrrMinor,
+        previous: metrics.previousMrrMinor,
+        polarity: 'higher-is-better',
+        minBase: moneyMinBase.value,
+        formatPrevious: formatMoneyValue,
+      }),
+      sparkline: null,
+    },
+    {
+      id: 'periodRevenue',
+      label: tc('charts.dashboard.kpi.periodRevenue'),
+      icon: Wallet,
+      tone: 'money',
+      polarity: 'higher-is-better',
+      formattedValue: formatMoneyValue(periodRevenueMinor.value),
+      tooltip: tc('charts.dashboard.kpi.periodRevenueTooltip'),
+      delta: buildDelta({
+        current: periodRevenueMinor.value,
+        previous: metrics.previousPeriodRevenueMinor,
+        polarity: 'higher-is-better',
+        minBase: moneyMinBase.value,
+        formatPrevious: formatMoneyValue,
+      }),
+      sparkline: revenueSpark,
+    },
+    {
+      id: 'activeProjects',
+      label: t('dashboard.kpi.activeProjects'),
+      icon: FolderKanban,
+      tone: 'accent',
+      polarity: 'higher-is-better',
+      formattedValue: formatNumber(metrics.activeProjects),
+      tooltip: tc('charts.dashboard.kpi.activeProjectsTooltip', {
+        total: metrics.totalProjects,
+      }),
+      delta: buildDelta({
+        current: metrics.activeProjects,
+        previous: metrics.previousActiveProjects,
+        polarity: 'higher-is-better',
+        minBase: 5,
+        formatPrevious: formatNumber,
+      }),
+      sparkline: null,
+    },
+    {
+      id: 'unreadNotifications',
+      label: t('dashboard.kpi.unreadNotifications'),
+      icon: Bell,
+      tone: 'accent',
+      polarity: 'lower-is-better',
+      formattedValue: formatNumber(unreadValue),
+      tooltip: `${tc('charts.dashboard.kpi.unreadTooltip', { keys: metrics.apiKeysCount })} · ${tc('charts.delta.lowerIsBetter')}`,
+      delta: buildDelta({
+        current: unreadValue,
+        previous: metrics.previousUnreadNotifications,
+        polarity: 'lower-is-better',
+        minBase: 5,
+        formatPrevious: formatNumber,
+      }),
+      sparkline: null,
+    },
+  ];
+});
+
+const selectedKpiMeta = computed<KpiTileModel | undefined>(
+  () => kpiTiles.value.find((tile) => tile.id === selectedKpi.value) ?? kpiTiles.value[0],
+);
+
+const mainTrend = computed<MainTrendModel | null>(() => {
+  const metrics = props.metrics;
+  const active = selectedKpiMeta.value;
+  if (!metrics || !active) {
+    return null;
+  }
+
+  const prevSeries = metrics.previousRevenueSeries;
+  const hasPrevSeries = Array.isArray(prevSeries) && prevSeries.length > 0;
+  const revenueLabel = t('dashboard.charts.revenueSeriesLabel');
+  const eventsLabel = t('dashboard.charts.eventsSeriesLabel');
+  const activeLocale = locale.value.locale;
+  const activeCurrency = currency.value;
+
+  if (active.id === 'mrr' || active.id === 'periodRevenue') {
+    return {
+      title: tc('charts.dashboard.metricTrendTitle', { metric: revenueLabel }),
+      headlineValue: formatMoneyValue(periodRevenueMinor.value),
+      seriesTag: null,
+      tone: 'money',
+      polarity: 'higher-is-better',
+      deltaMinBase: moneyMinBase.value,
+      seriesLabel: revenueLabel,
+      data: revenueSeries.value.map((point) => ({
+        label: point.label,
+        value: point.revenueMinor,
+      })),
+      previousData: hasPrevSeries
+        ? prevSeries.map((point) => ({ label: point.label, value: point.revenueMinor }))
+        : undefined,
+      yMinCeiling: 400,
+      formatValue: formatMoneyValue,
+      formatAxisTick: (value: number) =>
+        formatCompactMoney(value, activeCurrency, activeLocale),
+      secondaryValues: revenueSeries.value.map((point) => point.events),
+      secondaryLabel: eventsLabel,
+    };
+  }
+
+  if (active.id === 'activeProjects') {
+    const totalEvents = revenueSeries.value.reduce(
+      (sum, point) => sum + (Number.isFinite(point.events) ? point.events : 0),
+      0,
+    );
+    return {
+      title: tc('charts.dashboard.metricTrendTitle', { metric: eventsLabel }),
+      headlineValue: formatNumber(totalEvents),
+      seriesTag: null,
+      tone: 'accent',
+      polarity: 'higher-is-better',
+      deltaMinBase: 5,
+      seriesLabel: eventsLabel,
+      data: revenueSeries.value.map((point) => ({
+        label: point.label,
+        value: point.events,
+      })),
+      previousData: hasPrevSeries
+        ? prevSeries.map((point) => ({ label: point.label, value: point.events }))
+        : undefined,
+      yMinCeiling: 4,
+      formatValue: (value: number) => formatNumber(value),
+      formatAxisTick: (value: number) => formatCompactCount(value, activeLocale),
+      secondaryValues: undefined,
+      secondaryLabel: undefined,
+    };
+  }
+
+  return {
+    title: tc('charts.dashboard.metricTrendTitle', { metric: active.label }),
+    headlineValue: active.formattedValue,
+    seriesTag: null,
+    tone: 'accent',
+    polarity: 'lower-is-better',
+    deltaMinBase: 5,
+    seriesLabel: t('dashboard.kpi.unreadNotifications'),
+    data: [],
+    previousData: undefined,
+    yMinCeiling: 4,
+    formatValue: (value: number) => formatNumber(value),
+    formatAxisTick: (value: number) => formatCompactCount(value, activeLocale),
+    secondaryValues: undefined,
+    secondaryLabel: undefined,
+  };
+});
+
+const providerBarItems = computed<RankedBarItem[]>(() =>
+  (props.metrics?.providerBreakdown ?? []).map((entry) => ({
+    id: entry.provider,
+    label: providerLabel(entry.provider),
+    value: entry.revenueMinor,
+    sharePct: entry.sharePct,
+    count: entry.paymentsCount,
+    meta: Number.isFinite(entry.paymentsCount)
+      ? `${t('billing.payments.title')}: ${formatNumber(entry.paymentsCount)}`
+      : undefined,
+  })),
+);
+
+const targetBulletItems = computed<BulletItem[]>(() => {
+  const metrics = props.metrics;
+  const targets = metrics?.targets;
+  if (!metrics || !targets) {
+    return [];
+  }
+
+  const items: BulletItem[] = [];
+
+  if (
+    typeof targets.periodRevenueTargetMinor === 'number' &&
+    Number.isFinite(targets.periodRevenueTargetMinor) &&
+    targets.periodRevenueTargetMinor > 0
+  ) {
+    items.push({
+      id: 'periodRevenue',
+      label: tc('charts.dashboard.targets.periodRevenue'),
+      value: periodRevenueMinor.value,
+      target: targets.periodRevenueTargetMinor,
+      polarity: 'higher-is-better',
+      formattedValue: formatMoneyValue(periodRevenueMinor.value),
+      formattedTarget: formatMoneyValue(targets.periodRevenueTargetMinor),
+    });
+  }
+
+  if (
+    hasNewMetricsFlag.value &&
+    typeof targets.conversionTargetPct === 'number' &&
+    Number.isFinite(targets.conversionTargetPct) &&
+    targets.conversionTargetPct > 0
+  ) {
+    const conversionValue = Number.isFinite(metrics.featureFlagStats?.conversionRatePct)
+      ? metrics.featureFlagStats.conversionRatePct
+      : 0;
+    items.push({
+      id: 'conversion',
+      label: tc('charts.dashboard.targets.conversion'),
+      value: conversionValue,
+      target: targets.conversionTargetPct,
+      max: 100,
+      polarity: 'higher-is-better',
+      formattedValue: `${conversionValue.toFixed(1)}%`,
+      formattedTarget: `${targets.conversionTargetPct.toFixed(1)}%`,
+    });
+  }
+
+  const refundValue = computeWeightedRefundRatePct(metrics.providerBreakdown);
+  if (
+    refundValue !== null &&
+    typeof targets.refundCeilingPct === 'number' &&
+    Number.isFinite(targets.refundCeilingPct) &&
+    targets.refundCeilingPct > 0
+  ) {
+    items.push({
+      id: 'refundRate',
+      label: tc('charts.dashboard.targets.refundRate'),
+      value: refundValue,
+      target: targets.refundCeilingPct,
+      polarity: 'lower-is-better',
+      directionCue: tc('charts.delta.lowerIsBetter'),
+      formattedValue: `${refundValue.toFixed(1)}%`,
+      formattedTarget: `${targets.refundCeilingPct.toFixed(1)}%`,
+    });
+  }
+
+  return items;
+});
 
 const onboardingSteps = computed(() => [
   {
@@ -361,44 +779,33 @@ const destinations = computed<DestinationCard[]>(() => {
   return cards;
 });
 
-const revenueChartData = computed(() =>
-  (props.metrics?.revenueSeries ?? []).map((point) => ({
-    label: point.label,
-    value: point.revenueMinor,
-    secondary: point.events,
-  })),
-);
-
-const providerChartData = computed(() =>
-  (props.metrics?.providerBreakdown ?? []).map((entry) => ({
-    label: providerLabel(entry.provider),
-    value: entry.revenueMinor,
-    meta: `${entry.sharePct.toFixed(1)}% · ${entry.paymentsCount}`,
-  })),
-);
-
 const hasNewMetricsFlag = computed(() => Boolean(activeFlags.value['dashboard.new_metrics']));
-
-function formatMoneyValue(minorUnits: number): string {
-  return formatMoney({ minorUnits, currency: props.metrics?.currency ?? 'BRL' });
-}
 </script>
 
 <template>
   <AppLayout>
     <Head :title="t('nav.dashboard')" />
-    <div class="grid gap-6">
-      <header class="flex flex-wrap items-start justify-between gap-4">
-        <div class="grid gap-1">
+    <div class="grid min-w-0 gap-6">
+      <header class="flex min-w-0 flex-wrap items-start justify-between gap-4">
+        <div class="grid min-w-0 gap-1">
           <h1 class="text-2xl font-semibold tracking-tight text-foreground">
             {{ user ? t('dashboard.welcome', { name: user.name }) : t('nav.dashboard') }}
           </h1>
-          <p v-if="activeAccount" class="text-sm text-muted-foreground">
+          <p v-if="activeAccount" class="truncate text-sm text-muted-foreground">
             {{ activeAccount.name }}<span aria-hidden="true"> · </span>{{ roleLabel(activeAccount.role) }}
           </p>
         </div>
 
-        <div class="flex flex-wrap items-center gap-2">
+        <div class="flex min-w-0 flex-wrap items-center gap-2">
+          <span
+            v-if="props.metrics"
+            class="inline-flex min-h-10 items-center gap-2 rounded-full border border-border bg-card px-3 text-xs font-medium text-muted-foreground tabular-nums"
+            :title="freshnessTooltip"
+          >
+            <span class="size-2 shrink-0 rounded-full bg-success" aria-hidden="true" />
+            <span>{{ freshnessText }}</span>
+          </span>
+
           <button
             v-if="onboardingDismissed"
             type="button"
@@ -413,7 +820,7 @@ function formatMoneyValue(minorUnits: number): string {
             v-if="props.metrics"
             role="group"
             :aria-label="t('dashboard.range.label')"
-            class="inline-flex rounded-lg border border-border bg-muted p-0.5"
+            class="inline-flex min-w-0 flex-wrap rounded-lg border border-border bg-muted p-0.5"
           >
             <button
               v-for="range in RANGE_OPTIONS"
@@ -442,9 +849,9 @@ function formatMoneyValue(minorUnits: number): string {
         </div>
       </header>
 
-      <Card v-if="!onboardingDismissed" class="border-primary/25 bg-primary/5">
+      <Card v-if="!onboardingDismissed" class="min-w-0 border-primary/25 bg-primary/5">
         <CardHeader class="flex flex-row items-start justify-between gap-4 pb-3">
-          <div class="grid gap-1">
+          <div class="grid min-w-0 gap-1">
             <div class="flex flex-wrap items-center gap-2">
               <CardTitle as="h2" class="text-base">{{ t('dashboard.onboarding.title') }}</CardTitle>
               <Badge variant="secondary" class="tabular-nums">
@@ -469,7 +876,7 @@ function formatMoneyValue(minorUnits: number): string {
           </button>
         </CardHeader>
 
-        <CardContent class="grid gap-4">
+        <CardContent class="grid min-w-0 gap-4">
           <div class="h-2 w-full overflow-hidden rounded-full bg-background/80" aria-hidden="true">
             <div
               class="h-full rounded-full bg-primary transition-[width] duration-300 ease-out"
@@ -477,11 +884,11 @@ function formatMoneyValue(minorUnits: number): string {
             />
           </div>
 
-          <ul class="grid gap-2 sm:grid-cols-2 lg:grid-cols-4">
+          <ul class="grid min-w-0 gap-2 sm:grid-cols-2 lg:grid-cols-4">
             <li
               v-for="step in onboardingSteps"
               :key="step.id"
-              class="flex items-center gap-2 rounded-lg border border-border/80 bg-card px-3 py-2 text-xs"
+              class="flex min-w-0 items-center gap-2 rounded-lg border border-border/80 bg-card px-3 py-2 text-xs"
             >
               <CheckCircle2
                 v-if="step.done"
@@ -489,7 +896,12 @@ function formatMoneyValue(minorUnits: number): string {
                 aria-hidden="true"
               />
               <Circle v-else class="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
-              <span :class="step.done ? 'font-medium text-foreground' : 'text-muted-foreground'">
+              <span
+                :class="[
+                  'min-w-0 truncate',
+                  step.done ? 'font-medium text-foreground' : 'text-muted-foreground',
+                ]"
+              >
                 {{ step.label }}
               </span>
             </li>
@@ -513,7 +925,7 @@ function formatMoneyValue(minorUnits: number): string {
       <section
         v-if="announcementViews.length > 0"
         aria-labelledby="dashboard-announcements-heading"
-        class="grid gap-3"
+        class="grid min-w-0 gap-3"
       >
         <h2
           id="dashboard-announcements-heading"
@@ -525,13 +937,14 @@ function formatMoneyValue(minorUnits: number): string {
           v-for="announcement in announcementViews"
           :key="announcement.id"
           :variant="announcement.appearance.variant"
+          class="min-w-0"
         >
           <component
             :is="announcement.appearance.icon"
             :class="['mt-0.5 size-5 shrink-0', announcement.appearance.iconClass]"
             aria-hidden="true"
           />
-          <div class="grid flex-1 gap-1.5">
+          <div class="grid min-w-0 flex-1 gap-1.5">
             <div class="flex flex-wrap items-center gap-2">
               <AlertTitle>{{ announcement.title }}</AlertTitle>
               <span class="text-xs font-medium text-muted-foreground">
@@ -559,127 +972,181 @@ function formatMoneyValue(minorUnits: number): string {
       </section>
 
       <template v-if="props.metrics">
-        <section class="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-          <Card>
-            <CardContent class="grid gap-1.5 p-5">
-              <div class="flex items-center justify-between gap-2 text-xs font-medium text-muted-foreground">
-                <span>{{ t('dashboard.kpi.mrr') }}</span>
-                <TrendingUp class="size-4 shrink-0" aria-hidden="true" />
-              </div>
-              <p class="text-2xl font-semibold tracking-tight text-foreground tabular-nums">
-                {{ formatMoneyValue(props.metrics.mrrMinor) }}
-              </p>
-              <p class="text-xs text-muted-foreground tabular-nums">
-                {{ t(`dashboard.range.${activeRange}`) }}
-              </p>
-            </CardContent>
-          </Card>
+        <Card class="min-w-0 overflow-hidden">
+          <div
+            role="group"
+            :aria-label="tc('charts.dashboard.kpiStripLabel')"
+            class="grid min-w-0 grid-cols-1 sm:grid-cols-2 lg:grid-cols-4"
+          >
+            <div
+              v-for="tile in kpiTiles"
+              :key="tile.id"
+              class="min-w-0 border-b border-border p-2 last:border-b-0 sm:[&:nth-child(-n+2)]:border-b sm:[&:nth-child(n+3)]:border-b-0 sm:[&:nth-child(odd)]:border-r lg:border-b-0 lg:border-r lg:last:border-r-0 lg:[&:nth-child(-n+2)]:border-b-0"
+            >
+              <button
+                type="button"
+                :aria-pressed="selectedKpi === tile.id"
+                :title="tile.tooltip"
+                :class="[
+                  'flex h-full w-full min-w-0 flex-col gap-2 rounded-xl p-3 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+                  kpiTileClasses(tile),
+                ]"
+                @click="selectedKpi = tile.id"
+              >
+                <div class="flex min-w-0 items-center justify-between gap-2">
+                  <span
+                    :class="[
+                      'min-w-0 truncate text-xs',
+                      selectedKpi === tile.id
+                        ? 'font-semibold text-foreground'
+                        : 'font-medium text-muted-foreground',
+                    ]"
+                  >
+                    {{ tile.label }}
+                  </span>
+                  <span
+                    class="flex size-6 shrink-0 items-center justify-center rounded-md bg-muted/80 text-muted-foreground"
+                    aria-hidden="true"
+                  >
+                    <component :is="tile.icon" class="size-3.5" />
+                  </span>
+                </div>
 
-          <Card>
-            <CardContent class="grid gap-1.5 p-5">
-              <div class="flex items-center justify-between gap-2 text-xs font-medium text-muted-foreground">
-                <span>{{ t('dashboard.kpi.activeProjects') }}</span>
-                <FolderKanban class="size-4 shrink-0" aria-hidden="true" />
-              </div>
-              <p class="text-2xl font-semibold tracking-tight text-foreground tabular-nums">
-                {{ formatNumber(props.metrics.activeProjects) }}
-              </p>
-              <p class="text-xs text-muted-foreground tabular-nums">
-                {{ t('dashboard.kpi.projectsOfTotal', { total: props.metrics.totalProjects }) }}
-              </p>
-            </CardContent>
-          </Card>
+                <span
+                  :class="[
+                    'text-2xl font-semibold tracking-[-0.03em] tabular-nums',
+                    selectedKpi === tile.id ? 'text-foreground' : 'text-foreground/85',
+                  ]"
+                >
+                  {{ tile.formattedValue }}
+                </span>
 
-          <Card v-if="!isPersonalAccount">
-            <CardContent class="grid gap-1.5 p-5">
-              <div class="flex items-center justify-between gap-2 text-xs font-medium text-muted-foreground">
-                <span>{{ t('dashboard.kpi.members') }}</span>
-                <Users class="size-4 shrink-0" aria-hidden="true" />
-              </div>
-              <p class="text-2xl font-semibold tracking-tight text-foreground tabular-nums">
-                {{ formatNumber(props.metrics.membersCount) }}
-              </p>
-              <p class="text-xs text-muted-foreground tabular-nums">
-                {{ t('dashboard.kpi.storage', { size: formatBytes(props.metrics.storageBytes) }) }}
-              </p>
-            </CardContent>
-          </Card>
+                <div class="flex min-h-5 min-w-0 flex-wrap items-center gap-1.5">
+                  <template v-if="tile.delta.kind !== 'none'">
+                    <span
+                      :class="[
+                        'inline-flex items-center rounded-md px-1.5 py-0.5 text-xs font-medium tabular-nums',
+                        deltaBadgeClasses(tile.delta.tone),
+                      ]"
+                    >
+                      {{ tile.delta.label }}
+                    </span>
+                    <span class="text-xs text-muted-foreground">
+                      {{ tc('charts.baseline.vsPrevPeriod') }}
+                    </span>
+                    <span
+                      v-if="tile.polarity === 'lower-is-better' && tile.delta.kind === 'delta'"
+                      class="text-[11px] text-muted-foreground"
+                    >
+                      · {{ tc('charts.delta.lowerIsBetter') }}
+                    </span>
+                  </template>
+                </div>
 
-          <Card v-else>
-            <CardContent class="grid gap-1.5 p-5">
-              <div class="flex items-center justify-between gap-2 text-xs font-medium text-muted-foreground">
-                <span>{{ t('nav.storage') }}</span>
-                <HardDrive class="size-4 shrink-0" aria-hidden="true" />
-              </div>
-              <p class="text-2xl font-semibold tracking-tight text-foreground tabular-nums">
-                {{ formatBytes(props.metrics.storageBytes) }}
-              </p>
-              <p class="text-xs text-muted-foreground tabular-nums">
-                {{ t('dashboard.kpi.storageObjects', { count: props.metrics.storageObjectsCount }) }}
-              </p>
-            </CardContent>
-          </Card>
+                <div v-if="tile.sparkline" class="mt-auto min-w-0 pt-1">
+                  <SparklineChart
+                    :data="tile.sparkline"
+                    :ariaLabel="tc('charts.a11y.sparkline', { label: tile.label })"
+                    :selected="selectedKpi === tile.id"
+                    :tone="tile.tone"
+                    height="32px"
+                  />
+                </div>
+              </button>
+            </div>
+          </div>
+        </Card>
 
-          <Card>
-            <CardContent class="grid gap-1.5 p-5">
-              <div class="flex items-center justify-between gap-2 text-xs font-medium text-muted-foreground">
-                <span>{{ t('dashboard.kpi.unreadNotifications') }}</span>
-                <Bell class="size-4 shrink-0" aria-hidden="true" />
+        <section class="grid min-w-0 gap-4 lg:grid-cols-12">
+          <Card v-if="mainTrend" class="min-w-0 lg:col-span-7">
+            <CardHeader class="pb-2">
+              <div class="flex min-w-0 flex-wrap items-baseline justify-between gap-2">
+                <div class="grid min-w-0 gap-0.5">
+                  <span class="text-xs font-medium text-muted-foreground">
+                    {{ mainTrend.title }}
+                  </span>
+                  <div class="flex min-w-0 flex-wrap items-baseline gap-2">
+                    <span class="text-2xl font-semibold tracking-tight text-foreground tabular-nums">
+                      {{ mainTrend.headlineValue }}
+                    </span>
+                    <Badge v-if="mainTrend.seriesTag" variant="outline" class="font-normal">
+                      {{ mainTrend.seriesTag }}
+                    </Badge>
+                  </div>
+                </div>
+                <span class="text-xs text-muted-foreground tabular-nums">
+                  {{ t(`dashboard.range.${activeRange}`) }}
+                </span>
               </div>
-              <p class="text-2xl font-semibold tracking-tight text-foreground tabular-nums">
-                {{ formatNumber(unreadNotificationsCount) }}
-              </p>
-              <p class="text-xs text-muted-foreground tabular-nums">
-                {{ t('dashboard.kpi.apiKeys') }}: {{ formatNumber(props.metrics.apiKeysCount) }}
-              </p>
-            </CardContent>
-          </Card>
-        </section>
-
-        <section class="grid gap-4 lg:grid-cols-2">
-          <Card>
-            <CardHeader>
-              <CardTitle as="h2" class="text-base">{{ t('dashboard.charts.revenueTitle') }}</CardTitle>
-              <CardDescription>{{ t('dashboard.charts.revenueDescription') }}</CardDescription>
             </CardHeader>
-            <CardContent>
-              <AreaLineChart
-                :data="revenueChartData"
-                :ariaLabel="t('dashboard.charts.revenueTitle')"
-                :format-value="formatMoneyValue"
+            <CardContent class="min-w-0">
+              <TimeSeriesChart
+                :data="mainTrend.data"
+                :previous-data="mainTrend.previousData"
+                :ariaLabel="mainTrend.title"
+                :series-label="mainTrend.seriesLabel"
+                :tone="mainTrend.tone"
+                :polarity="mainTrend.polarity"
+                :delta-min-base="mainTrend.deltaMinBase"
+                :y-min-ceiling="mainTrend.yMinCeiling"
+                :format-value="mainTrend.formatValue"
+                :format-axis-tick="mainTrend.formatAxisTick"
+                :secondary-values="mainTrend.secondaryValues"
+                :secondary-label="mainTrend.secondaryLabel"
                 :empty-label="t('dashboard.charts.empty')"
-                :value-label="t('dashboard.charts.revenueSeriesLabel')"
-                :secondary-label="t('dashboard.charts.eventsSeriesLabel')"
               />
             </CardContent>
           </Card>
 
-          <Card>
-            <CardHeader>
-              <CardTitle as="h2" class="text-base">{{ t('dashboard.charts.providerTitle') }}</CardTitle>
-              <CardDescription>{{ t('dashboard.charts.providerDescription') }}</CardDescription>
+          <Card class="min-w-0 lg:col-span-5">
+            <CardHeader class="pb-2">
+              <CardTitle
+                as="h2"
+                class="text-base"
+                :title="tc('charts.dashboard.providerClickHint')"
+              >
+                {{ t('dashboard.charts.providerTitle') }}
+              </CardTitle>
             </CardHeader>
-            <CardContent>
-              <BarBreakdownChart
-                :data="providerChartData"
+            <CardContent class="min-w-0">
+              <RankedBarChart
+                tone="money"
+                :items="providerBarItems"
+                :format-value="formatMoneyValue"
+                :clickable="true"
+                :empty-label="t('dashboard.charts.empty')"
                 :ariaLabel="t('dashboard.charts.providerTitle')"
-                :format-value="formatMoneyValue"
-                :empty-label="t('dashboard.charts.empty')"
+                @select="handleProviderSelect"
               />
             </CardContent>
           </Card>
         </section>
+
+        <Card v-if="targetBulletItems.length > 0" class="min-w-0">
+          <CardHeader class="pb-2">
+            <CardTitle as="h2" class="text-base">
+              {{ tc('charts.dashboard.targets.title') }}
+            </CardTitle>
+          </CardHeader>
+          <CardContent class="min-w-0">
+            <BulletChart
+              :items="targetBulletItems"
+              :ariaLabel="tc('charts.dashboard.targets.title')"
+              :empty-label="t('dashboard.charts.empty')"
+            />
+          </CardContent>
+        </Card>
       </template>
 
       <Card
         :class="
           hasNewMetricsFlag
-            ? 'border-primary/40 bg-primary/5'
-            : 'border-dashed border-border bg-muted/30'
+            ? 'min-w-0 border-primary/40 bg-primary/5'
+            : 'min-w-0 border-dashed border-border bg-muted/30'
         "
       >
         <CardHeader class="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
-          <div class="grid gap-1">
+          <div class="grid min-w-0 gap-1">
             <div class="flex flex-wrap items-center gap-2">
               <Flag class="size-4 shrink-0 text-primary" aria-hidden="true" />
               <CardTitle as="h2" class="text-base">
@@ -706,7 +1173,7 @@ function formatMoneyValue(minorUnits: number): string {
             </CardDescription>
           </div>
 
-          <div class="flex flex-wrap items-center gap-2">
+          <div class="flex min-w-0 flex-wrap items-center gap-2">
             <Link
               v-if="hasNewMetricsFlag"
               href="/analytics"
@@ -724,9 +1191,9 @@ function formatMoneyValue(minorUnits: number): string {
           </div>
         </CardHeader>
 
-        <CardContent v-if="hasNewMetricsFlag && props.metrics?.featureFlagStats">
-          <dl class="grid gap-3 sm:grid-cols-3">
-            <div class="grid gap-1 rounded-lg border border-border bg-card p-3.5">
+        <CardContent v-if="hasNewMetricsFlag && props.metrics?.featureFlagStats" class="min-w-0">
+          <dl class="grid min-w-0 gap-3 sm:grid-cols-3">
+            <div class="grid min-w-0 gap-1 rounded-lg border border-border bg-card p-3.5">
               <dt class="text-xs font-medium text-muted-foreground">
                 {{ t('dashboard.flags.retentionLabel') }}
               </dt>
@@ -734,7 +1201,7 @@ function formatMoneyValue(minorUnits: number): string {
                 {{ props.metrics.featureFlagStats.cohortRetentionPct.toFixed(1) }}%
               </dd>
             </div>
-            <div class="grid gap-1 rounded-lg border border-border bg-card p-3.5">
+            <div class="grid min-w-0 gap-1 rounded-lg border border-border bg-card p-3.5">
               <dt class="text-xs font-medium text-muted-foreground">
                 {{ t('dashboard.flags.conversionLabel') }}
               </dt>
@@ -742,7 +1209,7 @@ function formatMoneyValue(minorUnits: number): string {
                 {{ props.metrics.featureFlagStats.conversionRatePct.toFixed(1) }}%
               </dd>
             </div>
-            <div class="grid gap-1 rounded-lg border border-border bg-card p-3.5">
+            <div class="grid min-w-0 gap-1 rounded-lg border border-border bg-card p-3.5">
               <dt class="text-xs font-medium text-muted-foreground">
                 {{ t('dashboard.flags.experimentsLabel') }}
               </dt>
@@ -754,10 +1221,10 @@ function formatMoneyValue(minorUnits: number): string {
         </CardContent>
       </Card>
 
-      <div class="grid gap-4 lg:grid-cols-2">
-        <Card v-if="props.metrics">
+      <div class="grid min-w-0 gap-4 lg:grid-cols-2">
+        <Card v-if="props.metrics" class="min-w-0">
           <CardHeader class="flex flex-row items-start justify-between gap-3">
-            <div class="grid gap-1">
+            <div class="grid min-w-0 gap-1">
               <CardTitle as="h2" class="text-base">{{ t('dashboard.recentProjects.title') }}</CardTitle>
               <CardDescription>{{ t('dashboard.recentProjects.description') }}</CardDescription>
             </div>
@@ -769,21 +1236,22 @@ function formatMoneyValue(minorUnits: number): string {
               <ArrowRight class="size-3.5" aria-hidden="true" />
             </Link>
           </CardHeader>
-          <CardContent>
+          <CardContent class="min-w-0">
             <p
               v-if="props.metrics.recentProjects.length === 0"
               class="rounded-lg border border-dashed border-border px-4 py-8 text-center text-sm text-muted-foreground"
             >
               {{ t('dashboard.recentProjects.empty') }}
             </p>
-            <ul v-else class="grid gap-2">
+            <ul v-else class="grid min-w-0 gap-2">
               <li
                 v-for="project in props.metrics.recentProjects"
                 :key="project.id"
+                class="min-w-0"
               >
                 <Link
                   href="/projects"
-                  class="flex items-center justify-between gap-3 rounded-lg border border-border bg-background px-3.5 py-2.5 transition-colors hover:bg-accent/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                  class="flex min-w-0 items-center justify-between gap-3 rounded-lg border border-border bg-background px-3.5 py-2.5 transition-colors hover:bg-accent/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                 >
                   <div class="grid min-w-0 gap-0.5">
                     <span class="truncate text-sm font-medium text-foreground">
@@ -793,7 +1261,10 @@ function formatMoneyValue(minorUnits: number): string {
                       {{ formatDate(project.updatedAt) }}
                     </span>
                   </div>
-                  <Badge :variant="project.status === 'active' ? 'success' : 'secondary'">
+                  <Badge
+                    class="shrink-0"
+                    :variant="project.status === 'active' ? 'success' : 'secondary'"
+                  >
                     {{
                       project.status === 'active'
                         ? t('dashboard.recentProjects.statusActive')
@@ -809,7 +1280,7 @@ function formatMoneyValue(minorUnits: number): string {
         <section
           v-if="destinations.length > 0"
           aria-labelledby="dashboard-next-steps-heading"
-          :class="['grid content-start gap-3', !props.metrics ? 'lg:col-span-2' : '']"
+          :class="['grid min-w-0 content-start gap-3', !props.metrics ? 'lg:col-span-2' : '']"
         >
           <h2
             id="dashboard-next-steps-heading"
@@ -817,11 +1288,11 @@ function formatMoneyValue(minorUnits: number): string {
           >
             {{ t('dashboard.nextSteps') }}
           </h2>
-          <ul :class="['grid gap-3', !props.metrics ? 'sm:grid-cols-2' : '']">
-            <li v-for="card in destinations" :key="card.href">
+          <ul :class="['grid min-w-0 gap-3', !props.metrics ? 'sm:grid-cols-2' : '']">
+            <li v-for="card in destinations" :key="card.href" class="min-w-0">
               <Link
                 :href="card.href"
-                class="group flex h-full min-h-20 items-start gap-3 rounded-xl border border-border bg-card p-4 transition-colors hover:bg-accent/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
+                class="group flex h-full min-h-20 min-w-0 items-start gap-3 rounded-xl border border-border bg-card p-4 transition-colors hover:bg-accent/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
               >
                 <span
                   class="flex size-9 shrink-0 items-center justify-center rounded-lg bg-primary/10 text-primary"
@@ -846,26 +1317,40 @@ function formatMoneyValue(minorUnits: number): string {
       </div>
 
       <dl
-        v-if="activeAccount || shell.installedModules.length > 0"
-        class="flex flex-wrap gap-x-6 gap-y-2 border-t border-border/60 pt-4 text-xs text-muted-foreground"
+        v-if="activeAccount || props.metrics || shell.installedModules.length > 0"
+        class="flex min-w-0 flex-wrap gap-x-6 gap-y-2 border-t border-border/60 pt-4 text-xs text-muted-foreground"
       >
-        <div v-if="activeAccount" class="flex items-center gap-1.5">
+        <div v-if="activeAccount" class="flex min-w-0 items-center gap-1.5">
           <dt>{{ t('dashboard.meta.slug') }}</dt>
-          <dd class="font-medium text-foreground">
+          <dd class="min-w-0 truncate font-medium text-foreground">
             <code class="tabular-nums">{{ activeAccount.slug }}</code>
           </dd>
         </div>
-        <div v-if="activeAccount" class="flex items-center gap-1.5">
+        <div v-if="activeAccount" class="flex min-w-0 items-center gap-1.5">
           <dt>{{ t('dashboard.meta.kind') }}</dt>
           <dd class="font-medium text-foreground">{{ accountKindLabel }}</dd>
         </div>
-        <div v-if="activeAccount" class="flex items-center gap-1.5">
+        <div v-if="activeAccount" class="flex min-w-0 items-center gap-1.5">
           <dt>{{ t('dashboard.meta.role') }}</dt>
           <dd class="font-medium text-foreground">{{ roleLabel(activeAccount.role) }}</dd>
         </div>
-        <div v-if="shell.installedModules.length > 0" class="flex items-center gap-1.5">
+        <div v-if="props.metrics && !isPersonalAccount" class="flex min-w-0 items-center gap-1.5">
+          <dt>{{ t('dashboard.kpi.members') }}</dt>
+          <dd class="font-medium text-foreground tabular-nums">
+            {{ formatNumber(props.metrics.membersCount) }}
+          </dd>
+        </div>
+        <div v-if="props.metrics" class="flex min-w-0 items-center gap-1.5">
+          <dt>{{ t('nav.storage') }}</dt>
+          <dd class="font-medium text-foreground tabular-nums">
+            {{ formatBytes(props.metrics.storageBytes) }}
+          </dd>
+        </div>
+        <div v-if="shell.installedModules.length > 0" class="flex min-w-0 items-center gap-1.5">
           <dt>{{ t('dashboard.meta.modules') }}</dt>
-          <dd class="font-medium text-foreground">{{ shell.installedModules.join(', ') }}</dd>
+          <dd class="min-w-0 truncate font-medium text-foreground">
+            {{ shell.installedModules.join(', ') }}
+          </dd>
         </div>
       </dl>
     </div>
