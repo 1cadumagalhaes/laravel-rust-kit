@@ -11,7 +11,7 @@ use sha2::{Digest, Sha256};
 use toml_edit::{DocumentMut, InlineTable, Item, Table, TableLike, Value};
 
 use crate::errors::KitError;
-use crate::landing::stage_landing_integration;
+use crate::landing::{stage_landing_integration_with_mode, validate_landing_mode};
 
 pub use crate::errors::ManagedFileConflict;
 use crate::manifest::{MANIFEST_SCHEMA_VERSION, Manifest, validate_app_slug, validate_relative_path};
@@ -1383,6 +1383,16 @@ pub fn render_modules_registered(
     }
     out.push_str("}\n");
 
+    out.push_str("\npub fn registration_enabled() -> bool {\n");
+    if has_auth {
+        out.push_str("    laravel::config()\n");
+        out.push_str("        .get::<kit_auth::AuthConfig>()\n");
+        out.push_str("        .is_none_or(|config| config.registration_enabled)\n");
+    } else {
+        out.push_str("    true\n");
+    }
+    out.push_str("}\n");
+
     let web_has_routes = has_tenancy
         || has_billing
         || has_storage
@@ -1403,6 +1413,7 @@ pub fn render_modules_registered(
     }
     if has_billing {
         out.push_str("    kit_billing::http::register_web_routes(route);\n");
+        out.push_str("    kit_billing::register_public_billing_routes(route);\n");
     }
     if has_storage {
         out.push_str("    kit_storage::http::register_web_routes(route);\n");
@@ -1830,6 +1841,7 @@ pub struct NewOptions {
     pub mail_driver: String,
     pub frontend: String,
     pub landing: bool,
+    pub landing_mode: Option<String>,
     pub kit_path: Option<PathBuf>,
     pub dry_run: bool,
 }
@@ -2246,6 +2258,17 @@ pub fn new_with_templates(
     let frontend = parse_frontend(&opts.frontend)?;
     let account_mode = parse_account_mode(&opts.account_mode)?;
     let mail_driver = parse_mail_driver(&opts.mail_driver)?;
+    let validated_landing_mode = match opts.landing_mode {
+        Some(ref raw) => {
+            if !opts.landing {
+                return Err(KitError::InvalidOption {
+                    message: "--landing-mode requires --landing to be enabled".to_owned(),
+                });
+            }
+            Some(validate_landing_mode(raw)?)
+        }
+        None => None,
+    };
 
     let mut modules_set = BTreeSet::new();
     for module_id in &opts.modules {
@@ -2494,7 +2517,7 @@ pub fn new_with_templates(
     }
 
     if opts.landing {
-        stage_landing_integration(&mut staged)?;
+        stage_landing_integration_with_mode(&mut staged, validated_landing_mode)?;
     }
 
     let manifest = Manifest {

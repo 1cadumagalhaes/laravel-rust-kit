@@ -1640,9 +1640,9 @@ fn smoke_8_matrix_full_saas_all_three_frontends() {
                 generated_ts += 1;
             }
         }
-        // Every shell ships the same generated TS surface; 125 mirrors
+        // Every shell ships the same generated TS surface; 136 mirrors
         // `templates/*/resources/js/types/generated/*.ts`.
-        assert_eq!(generated_ts, 125, "{frontend}: generated DTO count");
+        assert_eq!(generated_ts, 136, "{frontend}: generated DTO count");
         for required in [
             "index.ts",
             "admin.ts",
@@ -1962,5 +1962,82 @@ fn landing_opt_in_all_three_frontends() {
         "generated landing unit tests failed\nstdout:\n{}\nstderr:\n{}",
         String::from_utf8_lossy(&test_out.stdout),
         String::from_utf8_lossy(&test_out.stderr)
+    );
+}
+
+#[test]
+fn new_help_lists_postmark_and_landing_modes() {
+    let out = run_cli(&["new", "--help"]);
+    assert!(
+        out.status.success(),
+        "kit-cli new --help failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let help = String::from_utf8_lossy(&out.stdout);
+    assert!(help.contains("postmark"), "missing postmark in help:\n{help}");
+    assert!(
+        help.contains("--landing-mode"),
+        "missing --landing-mode in help:\n{help}"
+    );
+    for mode in ["waitlist", "lead", "sale", "pwyw"] {
+        assert!(help.contains(mode), "missing mode `{mode}` in help:\n{help}");
+    }
+}
+
+#[test]
+fn new_with_landing_mode_pwyw_sets_script_flag_and_requires_landing() {
+    let root = workspace_root();
+    let dir = tempfile::tempdir().expect("tempdir");
+
+    let rejected = run_cli(&[
+        "new",
+        dir.path().join("no-landing").to_str().unwrap(),
+        "--landing-mode",
+        "pwyw",
+        "--kit-path",
+        root.to_str().unwrap(),
+        "--json",
+    ]);
+    assert!(
+        !rejected.status.success(),
+        "--landing-mode without --landing must fail"
+    );
+    let err_json: Value =
+        serde_json::from_slice(&rejected.stderr).expect("parse error json");
+    assert_eq!(err_json["error"]["code"], "InvalidOption");
+    assert!(
+        err_json["error"]["message"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("--landing-mode requires --landing"),
+        "{err_json}"
+    );
+
+    let app_dir = dir.path().join("pwyw-landing");
+    let json = stdout_json(&run_cli(&[
+        "new",
+        app_dir.to_str().unwrap(),
+        "--frontend",
+        "vue",
+        "--landing",
+        "--landing-mode",
+        "pwyw",
+        "--kit-path",
+        root.to_str().unwrap(),
+        "--json",
+    ]));
+    assert_eq!(json["ok"], true, "{json}");
+    let pkg: Value =
+        serde_json::from_str(&fs::read_to_string(app_dir.join("package.json")).unwrap())
+            .expect("parse package.json");
+    assert_eq!(
+        pkg["scripts"]["build:landing"],
+        "node landing/build.mjs public/landing --asset-base /landing/ --mode pwyw"
+    );
+    let registered = fs::read_to_string(app_dir.join(MODULES_REGISTERED_RS))
+        .expect("read registered.rs");
+    assert!(
+        !registered.contains("register_public_billing_routes"),
+        "lean app without billing must omit register_public_billing_routes:\n{registered}"
     );
 }

@@ -43,6 +43,10 @@ pub fn admin_navigation(
     Vec::new()
 }
 
+pub fn registration_enabled() -> bool {
+    true
+}
+
 pub fn register_web_routes(
     _route: &mut laravel::routing::Router,
 ) {

@@ -441,6 +441,10 @@ impl inertia::Middleware for HandleInertiaRequests {
             crate::modules::registered::unread_notifications_count(&actor).await;
         let (active_flags, active_experiments) =
             crate::modules::registered::evaluated_flags_and_experiments(&actor).await;
+        let registration_enabled = crate::modules::registered::registration_enabled();
+        let telemetry = crate::config::telemetry::TelemetryConfig::from_env().to_public_dto(
+            crate::config::telemetry::has_telemetry_consent_cookie(request.header("cookie")),
+        );
 
         let mut props = ShellProps {
             app_name: laravel::config().app.name.clone(),
@@ -465,6 +469,8 @@ impl inertia::Middleware for HandleInertiaRequests {
         props.insert("activeFlags", active_flags);
         props.insert("activeExperiments", active_experiments);
         props.insert("canSimulateNotifications", can_simulate_notifications);
+        props.insert("registrationEnabled", registration_enabled);
+        props.insert("telemetry", telemetry);
         Ok(props)
     }
 
@@ -532,6 +538,23 @@ Default conversion forms run in safe `demo: true` mode. When switching `demo: fa
 /// [`KitError::InvalidOption`] if expected template files are missing or
 /// malformed.
 pub fn stage_landing_integration(staged: &mut BTreeMap<String, Vec<u8>>) -> Result<(), KitError> {
+    stage_landing_integration_with_mode(staged, None)
+}
+
+/// Stage the embedded standalone `templates/landing` module with an optional
+/// conversion mode (`waitlist`, `lead`, `sale`, or `pwyw`) passed to
+/// `landing/build.mjs` via `--mode`.
+///
+/// # Errors
+///
+/// Returns [`KitError::InvalidOption`] if `landing_mode` is unsupported or
+/// expected template files are missing/malformed, or
+/// [`KitError::MissingTemplate`] if `LANDING_FILES` is empty.
+pub fn stage_landing_integration_with_mode(
+    staged: &mut BTreeMap<String, Vec<u8>>,
+    landing_mode: Option<&str>,
+) -> Result<(), KitError> {
+    let validated_mode = landing_mode.map(validate_landing_mode).transpose()?;
     if LANDING_FILES.is_empty() {
         return Err(KitError::MissingTemplate {
             module: "landing".to_owned(),
@@ -546,7 +569,7 @@ pub fn stage_landing_integration(staged: &mut BTreeMap<String, Vec<u8>>) -> Resu
         staged.insert(format!("landing/{rel}"), bytes.to_vec());
     }
 
-    patch_package_json(staged)?;
+    patch_package_json(staged, validated_mode)?;
     patch_dockerfile(staged)?;
     patch_ignore_file(staged, ".gitignore", "/public/build/", "/public/landing/")?;
     patch_ignore_file(staged, ".dockerignore", "public/build/", "public/landing/")?;
@@ -583,7 +606,10 @@ fn read_staged_utf8(staged: &BTreeMap<String, Vec<u8>>, path: &str) -> Result<St
         })
 }
 
-fn patch_package_json(staged: &mut BTreeMap<String, Vec<u8>>) -> Result<(), KitError> {
+fn patch_package_json(
+    staged: &mut BTreeMap<String, Vec<u8>>,
+    landing_mode: Option<&str>,
+) -> Result<(), KitError> {
     let raw = read_staged_utf8(staged, "package.json")?;
     let mut pkg: Value = serde_json::from_str(&raw).map_err(|err| KitError::InvalidOption {
         message: format!("cannot parse template `package.json`: {err}"),
@@ -594,9 +620,13 @@ fn patch_package_json(staged: &mut BTreeMap<String, Vec<u8>>) -> Result<(), KitE
         .ok_or_else(|| KitError::InvalidOption {
             message: "template `package.json` is missing a `scripts` object".to_owned(),
         })?;
+    let build_landing_script = match landing_mode {
+        Some(mode) => format!("{BUILD_LANDING_SCRIPT} --mode {mode}"),
+        None => BUILD_LANDING_SCRIPT.to_owned(),
+    };
     scripts.insert(
         "build:landing".to_owned(),
-        Value::String(BUILD_LANDING_SCRIPT.to_owned()),
+        Value::String(build_landing_script),
     );
     scripts.insert(
         "build:landing:showcase".to_owned(),
@@ -798,8 +828,9 @@ mod tests {
     use std::collections::BTreeMap;
 
     use super::{
-        GENERATED_LANDING_DOC, LANDING_CONFIG_RS, VALID_LANDING_MODES, patch_welcome_handler,
-        validate_landing_mode,
+        BUILD_LANDING_SCRIPT, GENERATED_LANDING_DOC, HANDLE_INERTIA_REQUESTS_RS,
+        LANDING_CONFIG_RS, VALID_LANDING_MODES, patch_welcome_handler,
+        stage_landing_integration_with_mode, validate_landing_mode,
     };
     use crate::errors::KitError;
 
@@ -911,5 +942,73 @@ mod tests {
         // unit test must keep parsing documents emitted with `mode: pwyw`.
         assert!(LANDING_CONFIG_RS.contains("data-lp-mode=\"pwyw\""));
         assert!(LANDING_CONFIG_RS.contains("fn parses_pwyw_mode_attrs()"));
+    }
+
+    fn minimal_landing_staged() -> BTreeMap<String, Vec<u8>> {
+        let mut staged = BTreeMap::new();
+        staged.insert(
+            "package.json".to_owned(),
+            br#"{"name":"demo","scripts":{"build":"vite build"}}"#.to_vec(),
+        );
+        staged.insert(
+            "Dockerfile".to_owned(),
+            b"RUN npm run build\nCOPY --from=frontend /app/public/build /app/public/build\n"
+                .to_vec(),
+        );
+        staged.insert(".gitignore".to_owned(), b"/public/build/\n".to_vec());
+        staged.insert(".dockerignore".to_owned(), b"public/build/\n".to_vec());
+        staged.insert(
+            "resources/views/app.html".to_owned(),
+            b"<html lang=\"en\"><head>\n        {{ vite }}\n</head></html>".to_vec(),
+        );
+        staged.insert(
+            "src/config/mod.rs".to_owned(),
+            b"pub mod kit;\n".to_vec(),
+        );
+        staged.insert(
+            "src/http/handlers/welcome.rs".to_owned(),
+            VUE_WELCOME_RS.as_bytes().to_vec(),
+        );
+        staged
+    }
+
+    #[test]
+    fn stage_landing_integration_with_mode_sets_mode_flag_and_normalizes() {
+        for (input, expected_suffix) in [
+            (None, ""),
+            (Some("pwyw"), " --mode pwyw"),
+            (Some(" PWYW "), " --mode pwyw"),
+        ] {
+            let mut staged = minimal_landing_staged();
+            stage_landing_integration_with_mode(&mut staged, input).expect("stage landing");
+            let pkg: serde_json::Value =
+                serde_json::from_slice(&staged["package.json"]).expect("parse package.json");
+            let expected = format!("{BUILD_LANDING_SCRIPT}{expected_suffix}");
+            assert_eq!(pkg["scripts"]["build:landing"], expected);
+        }
+    }
+
+    #[test]
+    fn stage_landing_integration_with_mode_rejects_invalid_mode() {
+        let mut staged = minimal_landing_staged();
+        let err = stage_landing_integration_with_mode(&mut staged, Some("pricing"))
+            .expect_err("invalid mode must fail");
+        assert!(matches!(err, KitError::InvalidOption { .. }));
+    }
+
+    #[test]
+    fn handle_inertia_requests_template_shares_registration_and_telemetry() {
+        assert!(HANDLE_INERTIA_REQUESTS_RS.contains(
+            "let registration_enabled = crate::modules::registered::registration_enabled();"
+        ));
+        assert!(HANDLE_INERTIA_REQUESTS_RS.contains(
+            "crate::config::telemetry::TelemetryConfig::from_env().to_public_dto("
+        ));
+        assert!(HANDLE_INERTIA_REQUESTS_RS.contains(
+            "props.insert(\"registrationEnabled\", registration_enabled);"
+        ));
+        assert!(HANDLE_INERTIA_REQUESTS_RS.contains("props.insert(\"telemetry\", telemetry);"));
+        assert!(HANDLE_INERTIA_REQUESTS_RS.contains("fn root_view("));
+        assert!(HANDLE_INERTIA_REQUESTS_RS.contains("use crate::config::{kit, landing};"));
     }
 }
