@@ -26,6 +26,7 @@ import {
   CardHeader,
   CardTitle,
 } from '@/components/ui';
+import { BillingSubNav } from '@/components/billing/BillingSubNav';
 import AppLayout from '@/layouts/AppLayout';
 import { useI18n } from '@/hooks/useI18n';
 import type {
@@ -121,6 +122,8 @@ export function BillingOverview(props: BillingOverviewPageProps) {
             <Badge variant="secondary">{props.defaultEnvironment}</Badge>
           </div>
         </header>
+
+        <BillingSubNav />
 
         {props.providers.length === 0 ? (
           <Alert variant="warning" role="status">

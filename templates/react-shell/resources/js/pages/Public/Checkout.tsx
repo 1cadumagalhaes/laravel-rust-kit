@@ -1,34 +1,32 @@
-import { useMemo, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import { Head, Link, router } from '@inertiajs/react';
 import {
-  AlertCircle,
-  ArrowLeft,
-  ArrowRight,
   Check,
   CheckCircle2,
-  Clock,
-  Gift,
-  Home,
+  CircleAlert,
   Loader2,
-  Sparkles,
-  XCircle,
+  Lock,
+  ShieldCheck,
+  UserPlus,
 } from 'lucide-react';
+import { CheckoutAmountControl } from '@/components/checkout/CheckoutAmountControl';
+import {
+  CheckoutReceipt,
+  type GrantStatusMeta,
+  type PixReceiptOutcome,
+} from '@/components/checkout/CheckoutReceipt';
+import { CheckoutVitrine } from '@/components/checkout/CheckoutVitrine';
 import {
   Alert,
   AlertDescription,
   AlertTitle,
   Badge,
   Button,
-  Card,
-  CardContent,
-  CardDescription,
-  CardFooter,
-  CardHeader,
-  CardTitle,
   Input,
   Label,
+  Select,
   Separator,
-  type BadgeProps,
+  type SelectOption,
 } from '@/components/ui';
 import { useI18n } from '@/hooks/useI18n';
 import { useShell } from '@/hooks/useShell';
@@ -39,19 +37,22 @@ import { isValidEmail } from '@/lib/validation';
 import { csrfHeaders, extractErrorMessage } from '@/lib/webauthn';
 import type {
   BillingProviderId,
+  PaymentMethodKindDto,
   PlanPriceDto,
-  PricingModeDto,
+  ProviderCapabilities,
   ProviderCapabilityDto,
   PublicCheckoutPageProps,
   PublicCheckoutPlanDto,
-  PublicLeadGrantDto,
 } from '@/types/billing';
 
 const MAX_GUEST_NAME_LENGTH = 120;
 const BRL_MIN_PAID_MINOR = 100;
 const DEFAULT_MIN_PAID_MINOR = 50;
 
-const KNOWN_STATUS_KEYS: ReadonlySet<string> = new Set(['granted', 'paid', 'pending', 'failed']);
+const primaryLinkClass =
+  'inline-flex min-h-11 items-center justify-center gap-2 rounded-lg bg-primary px-4 py-2 text-sm font-medium text-primary-foreground transition-colors hover:bg-primary/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background sm:min-h-10';
+const outlineLinkClass =
+  'inline-flex min-h-11 items-center justify-center gap-2 rounded-lg border border-input bg-background px-4 py-2 text-sm font-medium text-foreground transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background sm:min-h-10';
 
 function hasControlChars(value: string): boolean {
   for (let i = 0; i < value.length; i += 1) {
@@ -63,65 +64,41 @@ function hasControlChars(value: string): boolean {
   return false;
 }
 
-function safeExternalCheckoutUrl(raw: string): string | null {
+function isSafeLocalPath(raw: unknown): raw is string {
+  if (typeof raw !== 'string') {
+    return false;
+  }
   const trimmed = raw.trim();
-  if (
-    trimmed === '' ||
-    hasControlChars(trimmed) ||
-    trimmed.includes('\\') ||
-    trimmed.startsWith('//')
-  ) {
-    return null;
+  return (
+    trimmed !== '' &&
+    trimmed.startsWith('/') &&
+    !trimmed.startsWith('//') &&
+    !trimmed.includes('\\') &&
+    !hasControlChars(trimmed)
+  );
+}
+
+function isSafeExternalOrLocalUrl(raw: unknown): raw is string {
+  if (typeof raw !== 'string') {
+    return false;
+  }
+  const trimmed = raw.trim();
+  if (trimmed === '' || trimmed.includes('\\') || hasControlChars(trimmed)) {
+    return false;
+  }
+  if (trimmed.startsWith('/')) {
+    return isSafeLocalPath(trimmed);
   }
   try {
     const parsed = new URL(trimmed);
-    if (
+    return (
       (parsed.protocol === 'https:' || parsed.protocol === 'http:') &&
       parsed.username === '' &&
       parsed.password === ''
-    ) {
-      return parsed.toString();
-    }
+    );
   } catch {
-    return null;
+    return false;
   }
-  return null;
-}
-
-function safeThanksPath(raw: string): string | null {
-  const trimmed = raw.trim();
-  if (
-    trimmed === '' ||
-    hasControlChars(trimmed) ||
-    trimmed.includes('\\') ||
-    trimmed.startsWith('//') ||
-    !trimmed.startsWith('/checkout/public')
-  ) {
-    return null;
-  }
-  try {
-    const origin = typeof window !== 'undefined' ? window.location.origin : 'http://localhost';
-    const parsed = new URL(trimmed, origin);
-    if (parsed.origin === origin && parsed.pathname.startsWith('/checkout/public')) {
-      return `${parsed.pathname}${parsed.search}${parsed.hash}`;
-    }
-  } catch {
-    return null;
-  }
-  return null;
-}
-
-function readOutcomeUrls(payload: unknown): { checkoutUrl: string; thanksUrl: string } {
-  if (typeof payload !== 'object' || payload === null) {
-    return { checkoutUrl: '', thanksUrl: '' };
-  }
-  const record = payload as Record<string, unknown>;
-  const rawCheckout = record.checkoutUrl ?? record.checkout_url;
-  const rawThanks = record.thanksUrl ?? record.thanks_url;
-  return {
-    checkoutUrl: typeof rawCheckout === 'string' ? rawCheckout : '',
-    thanksUrl: typeof rawThanks === 'string' ? rawThanks : '',
-  };
 }
 
 function decimalSeparatorForLocale(localeTag: string): string {
@@ -171,13 +148,11 @@ function isValidThousandsGrouping(wholeRaw: string, thouSep: string): boolean {
   if (groups.length < 2) {
     return false;
   }
-  const firstGroup = groups[0];
-  if (!firstGroup || !/^\d{1,3}$/.test(firstGroup)) {
+  if (!/^\d{1,3}$/.test(groups[0] ?? '')) {
     return false;
   }
   for (let index = 1; index < groups.length; index += 1) {
-    const group = groups[index];
-    if (!group || !/^\d{3}$/.test(group)) {
+    if (!/^\d{3}$/.test(groups[index] ?? '')) {
       return false;
     }
   }
@@ -280,242 +255,117 @@ function parseDecimalToMinor(raw: string, currency: string): number | null {
   return Number(minorBig);
 }
 
-function activePricesForPlan(plan: PublicCheckoutPlanDto): PlanPriceDto[] {
+function hasActivePrice(plan: PublicCheckoutPlanDto): boolean {
+  return plan.prices.some((price) => price.active);
+}
+
+function activePricesFor(plan: PublicCheckoutPlanDto): PlanPriceDto[] {
   const active = plan.prices.filter((price) => price.active);
   return active.length > 0 ? active : plan.prices;
 }
 
-function paidFloorForCurrency(currency: string): number {
-  return currency.trim().toUpperCase() === 'BRL' ? BRL_MIN_PAID_MINOR : DEFAULT_MIN_PAID_MINOR;
+function primaryPriceFor(plan: PublicCheckoutPlanDto): PlanPriceDto | null {
+  return activePricesFor(plan)[0] ?? null;
 }
 
-function buildPresetAmounts(price: PlanPriceDto): number[] {
-  const values = new Set<number>();
-  if (price.minAmountMinor === 0) {
-    values.add(0);
-  }
-  for (const preset of price.presetAmountsMinor) {
-    if (Number.isInteger(preset) && preset >= 0) {
-      values.add(preset);
-    }
-  }
-  return Array.from(values).sort((a, b) => a - b);
-}
-
-function findProviderCapability(
-  providers: readonly ProviderCapabilityDto[],
-  price: PlanPriceDto,
-): ProviderCapabilityDto | null {
-  const exact = providers.find(
-    (entry) => entry.provider === price.provider && entry.environment === price.environment,
-  );
-  if (exact) {
-    return exact;
-  }
-  return providers.find((entry) => entry.provider === price.provider) ?? null;
+function providerKey(entry: ProviderCapabilityDto): string {
+  return `${entry.provider}:${entry.environment}`;
 }
 
 function isPixProvider(provider: BillingProviderId): boolean {
   return provider === 'abacate_pay' || provider === 'woovi';
 }
 
-function grantBadgeVariant(status: string): BadgeProps['variant'] {
-  if (status === 'granted' || status === 'paid') {
-    return 'success';
+function supportedMethods(capabilities: ProviderCapabilities): PaymentMethodKindDto[] {
+  const methods: PaymentMethodKindDto[] = [];
+  if (
+    capabilities.recurringCard ||
+    (capabilities.oneTimeCheckout && !capabilities.pixOneTime && !capabilities.pixAutomatico)
+  ) {
+    methods.push('card');
   }
-  if (status === 'pending') {
-    return 'warning';
+  if (capabilities.pixAutomatico) {
+    methods.push('pix_automatico');
   }
-  if (status === 'failed') {
-    return 'destructive';
+  if (capabilities.pixOneTime || capabilities.pixManualRebilling) {
+    methods.push('pix_manual');
   }
-  return 'secondary';
-}
-
-function GrantStatusIcon({ status }: { status: string }) {
-  if (status === 'granted' || status === 'paid') {
-    return <CheckCircle2 className="size-3.5 shrink-0" aria-hidden="true" />;
-  }
-  if (status === 'pending') {
-    return <Clock className="size-3.5 shrink-0" aria-hidden="true" />;
-  }
-  if (status === 'failed') {
-    return <XCircle className="size-3.5 shrink-0" aria-hidden="true" />;
-  }
-  return null;
-}
-
-function providerDisplayName(
-  provider: BillingProviderId,
-  t: (key: string, params?: Record<string, string | number>) => string,
-): string {
-  const key = `billing.provider.${provider}`;
-  const label = t(key);
-  return label === key ? provider : label;
-}
-
-function pricingModeLabel(
-  mode: PricingModeDto,
-  t: (key: string, params?: Record<string, string | number>) => string,
-): string {
-  return mode === 'pay_what_you_want'
-    ? t('public.checkout.pricePwyw')
-    : t('public.checkout.priceFixed');
-}
-
-interface ThanksViewProps {
-  grant: PublicLeadGrantDto;
-  plans: readonly PublicCheckoutPlanDto[];
-  appName: string;
-}
-
-function ThanksView({ grant, plans, appName }: ThanksViewProps) {
-  const { t, formatDate, formatMoney } = useI18n();
-
-  const planName = plans.find((plan) => plan.planCode === grant.planCode)?.name ?? grant.planCode;
-  const statusLabel = KNOWN_STATUS_KEYS.has(grant.status)
-    ? t(`public.checkout.thanks.badge.${grant.status}`)
-    : grant.status;
-  const formattedAmount =
-    grant.amountMinor === 0
-      ? t('public.checkout.thanks.free')
-      : formatMoney({ minorUnits: grant.amountMinor, currency: grant.currency });
-
-  return (
-    <section className="mx-auto max-w-2xl space-y-6" aria-labelledby="checkout-thanks-heading">
-      <div className="space-y-2 text-center sm:text-left">
-        <div className="flex flex-wrap items-center justify-center gap-3 sm:justify-start">
-          <h1
-            id="checkout-thanks-heading"
-            className="text-2xl font-semibold tracking-tight sm:text-3xl"
-          >
-            {t('public.checkout.thanks.title')}
-          </h1>
-          <Badge variant={grantBadgeVariant(grant.status)}>
-            <GrantStatusIcon status={grant.status} />
-            <span>{statusLabel}</span>
-          </Badge>
-        </div>
-        <p className="text-sm text-muted-foreground sm:text-base">
-          {t('public.checkout.thanks.description', { app: appName })}
-        </p>
-      </div>
-
-      <Card>
-        <CardContent className="p-6">
-          <dl className="divide-y divide-border text-sm">
-            <div className="flex flex-col gap-1 py-3 first:pt-0 sm:flex-row sm:items-center sm:justify-between">
-              <dt className="text-muted-foreground">{t('public.checkout.thanks.leadId')}</dt>
-              <dd className="break-all font-mono text-xs text-foreground sm:text-sm">
-                {grant.leadId}
-              </dd>
-            </div>
-
-            <div className="flex flex-col gap-1 py-3 sm:flex-row sm:items-center sm:justify-between">
-              <dt className="text-muted-foreground">{t('public.checkout.thanks.plan')}</dt>
-              <dd className="font-medium text-foreground">{planName}</dd>
-            </div>
-
-            <div className="flex flex-col gap-1 py-3 sm:flex-row sm:items-center sm:justify-between">
-              <dt className="text-muted-foreground">{t('public.checkout.thanks.email')}</dt>
-              <dd className="break-all text-foreground">{grant.email}</dd>
-            </div>
-
-            {grant.name ? (
-              <div className="flex flex-col gap-1 py-3 sm:flex-row sm:items-center sm:justify-between">
-                <dt className="text-muted-foreground">{t('public.checkout.thanks.name')}</dt>
-                <dd className="text-foreground">{grant.name}</dd>
-              </div>
-            ) : null}
-
-            <div className="flex flex-col gap-1 py-3 sm:flex-row sm:items-center sm:justify-between">
-              <dt className="text-muted-foreground">{t('public.checkout.thanks.amount')}</dt>
-              <dd className="font-semibold tabular-nums text-foreground">{formattedAmount}</dd>
-            </div>
-
-            <div className="flex flex-col gap-1 py-3 sm:flex-row sm:items-center sm:justify-between">
-              <dt className="text-muted-foreground">{t('public.checkout.thanks.pricingMode')}</dt>
-              <dd className="text-foreground">{pricingModeLabel(grant.pricingMode, t)}</dd>
-            </div>
-
-            {grant.provider ? (
-              <div className="flex flex-col gap-1 py-3 sm:flex-row sm:items-center sm:justify-between">
-                <dt className="text-muted-foreground">{t('public.checkout.thanks.provider')}</dt>
-                <dd className="text-foreground">{providerDisplayName(grant.provider, t)}</dd>
-              </div>
-            ) : null}
-
-            <div className="flex flex-col gap-1 py-3 sm:flex-row sm:items-center sm:justify-between">
-              <dt className="text-muted-foreground">
-                {t('public.checkout.thanks.marketingConsent')}
-              </dt>
-              <dd className="text-foreground">
-                {grant.marketingConsent
-                  ? t('public.checkout.thanks.marketingYes')
-                  : t('public.checkout.thanks.marketingNo')}
-              </dd>
-            </div>
-
-            <div className="flex flex-col gap-1 py-3 last:pb-0 sm:flex-row sm:items-center sm:justify-between">
-              <dt className="text-muted-foreground">{t('public.checkout.thanks.createdAt')}</dt>
-              <dd className="tabular-nums text-foreground">{formatDate(grant.createdAt)}</dd>
-            </div>
-          </dl>
-        </CardContent>
-
-        <CardFooter className="flex flex-wrap gap-3 border-t border-border/60 pt-5">
-          <Button asChild variant="outline">
-            <Link href="/checkout/public">
-              <ArrowLeft className="size-4" aria-hidden="true" />
-              <span>{t('public.checkout.thanks.backToCheckout')}</span>
-            </Link>
-          </Button>
-          <Button asChild>
-            <Link href="/">
-              <Home className="size-4" aria-hidden="true" />
-              <span>{t('public.checkout.thanks.backHome')}</span>
-            </Link>
-          </Button>
-        </CardFooter>
-      </Card>
-    </section>
-  );
-}
-
-interface FieldErrors {
-  email?: string;
-  name?: string;
-  amount?: string;
-  price?: string;
-  taxId?: string;
+  return methods;
 }
 
 export function Checkout(props: PublicCheckoutPageProps) {
   const { shell } = useShell();
   const { locale, t, formatMoney } = useI18n();
 
-  const initialPlan = props.plans[0] ?? null;
-  const initialPrice = initialPlan ? (activePricesForPlan(initialPlan)[0] ?? null) : null;
+  const displayAppName = shell.appName?.trim() || 'App';
+
+  function providerLabel(id: BillingProviderId): string {
+    const key = `billing.provider.${id}`;
+    const label = t(key);
+    return label === key ? id : label;
+  }
+
+  function paymentMethodLabel(kind: PaymentMethodKindDto): string {
+    switch (kind) {
+      case 'card':
+        return t('billing.common.card');
+      case 'pix_automatico':
+        return t('billing.common.pixAutomatico');
+      case 'pix_manual':
+        return t('billing.common.pixManual');
+      case 'boleto':
+        return t('billing.common.boleto');
+      default:
+        return t('billing.common.other');
+    }
+  }
+
+  const initialPlan = props.plans.find((plan) => hasActivePrice(plan)) ?? props.plans[0] ?? null;
+  const initialPrice = initialPlan ? primaryPriceFor(initialPlan) : null;
 
   const [selectedPlanId, setSelectedPlanId] = useState<string>(() => initialPlan?.id ?? '');
   const [selectedPriceId, setSelectedPriceId] = useState<string>(() => initialPrice?.id ?? '');
-  const [amountInput, setAmountInput] = useState<string>(() => {
+  const [selectedProviderValue, setSelectedProviderValue] = useState<string>(() => {
+    if (props.providers.length === 0) {
+      return '';
+    }
+    const exact = initialPrice
+      ? props.providers.find(
+          (entry) =>
+            entry.provider === initialPrice.provider &&
+            entry.environment === initialPrice.environment,
+        )
+      : undefined;
+    const match = initialPrice
+      ? props.providers.find((entry) => entry.provider === initialPrice.provider)
+      : undefined;
+    const chosen = exact ?? match ?? props.providers[0];
+    return chosen ? providerKey(chosen) : '';
+  });
+  const [selectedPaymentMethod, setSelectedPaymentMethod] = useState<string>('');
+  const [pwywAmountInput, setPwywAmountInput] = useState<string>(() => {
     if (!initialPrice || initialPrice.pricingMode !== 'pay_what_you_want') {
       return '';
     }
-    return formatMinorToInput(initialPrice.amount.minorUnits, initialPrice.amount.currency, locale.locale);
+    return formatMinorToInput(
+      initialPrice.amount.minorUnits,
+      initialPrice.amount.currency,
+      locale.locale,
+    );
   });
-  const [amountTouched, setAmountTouched] = useState(false);
-
   const [email, setEmail] = useState('');
   const [name, setName] = useState('');
   const [taxId, setTaxId] = useState('');
   const [phone, setPhone] = useState('');
   const [marketingConsent, setMarketingConsent] = useState(false);
 
-  const [fieldErrors, setFieldErrors] = useState<FieldErrors>({});
-  const [submitError, setSubmitError] = useState<string | null>(null);
+  const [emailDirty, setEmailDirty] = useState(false);
+  const [amountDirty, setAmountDirty] = useState(false);
+  const [submitAttempted, setSubmitAttempted] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const [submitError, setSubmitError] = useState<string | null>(null);
+  const [pixOutcome, setPixOutcome] = useState<PixReceiptOutcome | null>(null);
+  const [optionalNameExpanded, setOptionalNameExpanded] = useState(false);
 
   const selectedPlan = useMemo<PublicCheckoutPlanDto | null>(
     () => props.plans.find((plan) => plan.id === selectedPlanId) ?? props.plans[0] ?? null,
@@ -523,7 +373,7 @@ export function Checkout(props: PublicCheckoutPageProps) {
   );
 
   const availablePrices = useMemo<PlanPriceDto[]>(
-    () => (selectedPlan ? activePricesForPlan(selectedPlan) : []),
+    () => (selectedPlan ? activePricesFor(selectedPlan) : []),
     [selectedPlan],
   );
 
@@ -532,175 +382,405 @@ export function Checkout(props: PublicCheckoutPageProps) {
     [availablePrices, selectedPriceId],
   );
 
-  const evaluateAmount = useMemo(() => {
-    if (!selectedPrice) {
-      return { amountMinor: null as number | null, error: null as string | null };
-    }
-    if (selectedPrice.pricingMode === 'fixed') {
-      return { amountMinor: selectedPrice.amount.minorUnits, error: null as string | null };
-    }
-    const currency = selectedPrice.amount.currency;
-    const parsed = parseDecimalToMinor(amountInput, currency);
-    if (parsed === null) {
-      return {
-        amountMinor: null,
-        error: t('public.checkout.validation.amountInvalid'),
-      };
-    }
-    if (parsed < selectedPrice.minAmountMinor) {
-      return {
-        amountMinor: parsed,
-        error: t('public.checkout.validation.amountBelowMin', {
-          min: formatMoney({ minorUnits: selectedPrice.minAmountMinor, currency }),
-        }),
-      };
-    }
-    if (selectedPrice.maxAmountMinor !== null && parsed > selectedPrice.maxAmountMinor) {
-      return {
-        amountMinor: parsed,
-        error: t('public.checkout.validation.amountAboveMax', {
-          max: formatMoney({ minorUnits: selectedPrice.maxAmountMinor, currency }),
-        }),
-      };
-    }
-    const floor = paidFloorForCurrency(currency);
-    if (parsed > 0 && parsed < floor) {
-      return {
-        amountMinor: parsed,
-        error: t('public.checkout.validation.amountBelowFloor', {
-          floor: formatMoney({ minorUnits: floor, currency }),
-        }),
-      };
-    }
-    return { amountMinor: parsed, error: null as string | null };
-  }, [amountInput, formatMoney, selectedPrice, t]);
+  const isPwyw = selectedPrice?.pricingMode === 'pay_what_you_want';
+  const activeCurrency = selectedPrice?.amount.currency ?? props.defaultCurrency ?? 'USD';
+  const pricingModeLabel = isPwyw
+    ? t('public.checkout.pricePwyw')
+    : t('public.checkout.priceFixed');
+  const formattedZero = formatMoney({ minorUnits: 0, currency: activeCurrency });
+  const minPayableFloor =
+    activeCurrency.trim().toUpperCase() === 'BRL' ? BRL_MIN_PAID_MINOR : DEFAULT_MIN_PAID_MINOR;
 
-  const presetAmounts = useMemo(
-    () => (selectedPrice && selectedPrice.pricingMode === 'pay_what_you_want' ? buildPresetAmounts(selectedPrice) : []),
-    [selectedPrice],
-  );
+  const parsedPwywMinor = useMemo<number | null>(() => {
+    if (!isPwyw) {
+      return null;
+    }
+    return parseDecimalToMinor(pwywAmountInput, activeCurrency);
+  }, [isPwyw, pwywAmountInput, activeCurrency]);
 
-  const matchingCapability = useMemo(
-    () => (selectedPrice ? findProviderCapability(props.providers, selectedPrice) : null),
-    [props.providers, selectedPrice],
-  );
+  const effectiveAmountMinor: number | null = !selectedPrice
+    ? null
+    : isPwyw
+      ? parsedPwywMinor
+      : selectedPrice.amount.minorUnits;
 
-  const resolvedAmountMinor = evaluateAmount.amountMinor;
-  const showFreeCallout =
+  const formattedTotal =
+    effectiveAmountMinor === null
+      ? ''
+      : formatMoney({ minorUnits: effectiveAmountMinor, currency: activeCurrency });
+
+  const isFreeAccess =
+    isPwyw &&
     selectedPrice !== null &&
-    selectedPrice.pricingMode === 'pay_what_you_want' &&
     selectedPrice.minAmountMinor === 0 &&
-    evaluateAmount.error === null &&
-    resolvedAmountMinor === 0;
+    parsedPwywMinor === 0;
+
+  const showOptionalName = !isFreeAccess || optionalNameExpanded || name.trim() !== '';
+  const canSwitchToFree =
+    isPwyw && selectedPrice !== null && selectedPrice.minAmountMinor === 0;
+  const isPaid = effectiveAmountMinor !== null && effectiveAmountMinor > 0;
+
+  useEffect(() => {
+    if (!isFreeAccess) {
+      setOptionalNameExpanded(true);
+    }
+  }, [isFreeAccess]);
+
+  // Sync provider when selected price changes.
+  useEffect(() => {
+    if (props.providers.length === 0) {
+      setSelectedProviderValue('');
+      return;
+    }
+    const exact = selectedPrice
+      ? props.providers.find(
+          (entry) =>
+            entry.provider === selectedPrice.provider &&
+            entry.environment === selectedPrice.environment,
+        )
+      : undefined;
+    const match = selectedPrice
+      ? props.providers.find((entry) => entry.provider === selectedPrice.provider)
+      : undefined;
+    const chosen = exact ?? match ?? props.providers[0];
+    setSelectedProviderValue(chosen ? providerKey(chosen) : '');
+  }, [selectedPrice, props.providers]);
+
+  const selectedProvider = useMemo<ProviderCapabilityDto | null>(
+    () => props.providers.find((entry) => providerKey(entry) === selectedProviderValue) ?? null,
+    [props.providers, selectedProviderValue],
+  );
+
+  const paymentMethodOptions = useMemo<SelectOption[]>(() => {
+    if (!selectedProvider) {
+      return [];
+    }
+    return supportedMethods(selectedProvider.capabilities).map((kind) => ({
+      value: kind,
+      label: paymentMethodLabel(kind),
+    }));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedProvider, locale.locale]);
+
+  useEffect(() => {
+    if (paymentMethodOptions.length === 0) {
+      setSelectedPaymentMethod('');
+      return;
+    }
+    if (!paymentMethodOptions.some((option) => option.value === selectedPaymentMethod)) {
+      setSelectedPaymentMethod(paymentMethodOptions[0]?.value ?? '');
+    }
+  }, [paymentMethodOptions, selectedPaymentMethod]);
+
+  // Keep input formatted to current locale when locale changes.
+  useEffect(() => {
+    if (isPwyw && selectedPrice && parsedPwywMinor !== null) {
+      setPwywAmountInput(formatMinorToInput(parsedPwywMinor, activeCurrency, locale.locale));
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [locale.locale]);
+
+  const pwywPresets = useMemo<number[]>(() => {
+    const price = selectedPrice;
+    if (!price || price.pricingMode !== 'pay_what_you_want') {
+      return [];
+    }
+    const suggested = price.amount.minorUnits;
+    const raw =
+      price.presetAmountsMinor.length > 0
+        ? price.presetAmountsMinor
+        : [0, Math.round(suggested / 2), suggested, suggested * 2];
+    const seen = new Set<number>();
+    const filtered: number[] = [];
+    for (const candidate of raw) {
+      if (!Number.isSafeInteger(candidate) || candidate < price.minAmountMinor) {
+        continue;
+      }
+      if (price.maxAmountMinor !== null && candidate > price.maxAmountMinor) {
+        continue;
+      }
+      if (candidate >= 1 && candidate < minPayableFloor) {
+        continue;
+      }
+      if (seen.has(candidate)) {
+        continue;
+      }
+      seen.add(candidate);
+      filtered.push(candidate);
+    }
+    return filtered.sort((left, right) => left - right);
+  }, [selectedPrice, minPayableFloor]);
+
+  const priceOptions = useMemo<SelectOption[]>(
+    () =>
+      availablePrices.map((price) => ({
+        value: price.id,
+        label: `${price.amount.currency} · ${formatMoney(price.amount)} · ${providerLabel(price.provider)} (${price.environment})`,
+      })),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [availablePrices, formatMoney, locale.locale],
+  );
+
+  const providerOptions = useMemo<SelectOption[]>(
+    () =>
+      props.providers.map((entry) => ({
+        value: providerKey(entry),
+        label: `${providerLabel(entry.provider)} · ${entry.environment}`,
+      })),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [props.providers, locale.locale],
+  );
+
+  const amountHint = (() => {
+    if (!selectedPrice || !isPwyw) {
+      return '';
+    }
+    const minFormatted = formatMoney({
+      minorUnits: selectedPrice.minAmountMinor,
+      currency: activeCurrency,
+    });
+    if (selectedPrice.maxAmountMinor !== null) {
+      const maxFormatted = formatMoney({
+        minorUnits: selectedPrice.maxAmountMinor,
+        currency: activeCurrency,
+      });
+      return t('public.checkout.amountRangeWithMax', {
+        min: minFormatted,
+        max: maxFormatted,
+      });
+    }
+    return t('public.checkout.amountRangeNoMax', { min: minFormatted });
+  })();
+
+  const rawAmountError: string | null = (() => {
+    if (!selectedPrice || !isPwyw) {
+      return null;
+    }
+    if (parsedPwywMinor === null) {
+      return t('public.checkout.validation.amountInvalid');
+    }
+    if (parsedPwywMinor < selectedPrice.minAmountMinor) {
+      return t('public.checkout.validation.amountBelowMin', {
+        min: formatMoney({ minorUnits: selectedPrice.minAmountMinor, currency: activeCurrency }),
+      });
+    }
+    if (selectedPrice.maxAmountMinor !== null && parsedPwywMinor > selectedPrice.maxAmountMinor) {
+      return t('public.checkout.validation.amountAboveMax', {
+        max: formatMoney({ minorUnits: selectedPrice.maxAmountMinor, currency: activeCurrency }),
+      });
+    }
+    if (parsedPwywMinor >= 1 && parsedPwywMinor < minPayableFloor) {
+      return t('public.checkout.validation.amountBelowFloor', {
+        floor: formatMoney({ minorUnits: minPayableFloor, currency: activeCurrency }),
+      });
+    }
+    return null;
+  })();
+
+  const amountError = amountDirty || submitAttempted ? rawAmountError : null;
+
+  const rawEmailError: string | null = (() => {
+    const trimmed = email.trim();
+    if (trimmed === '') {
+      return t('public.checkout.validation.emailRequired');
+    }
+    if (!isValidEmail(trimmed)) {
+      return t('public.checkout.validation.emailInvalid');
+    }
+    return null;
+  })();
+
+  const emailError = emailDirty || submitAttempted ? rawEmailError : null;
+
+  const rawNameError: string | null =
+    name.trim().length > MAX_GUEST_NAME_LENGTH
+      ? t('public.checkout.validation.nameTooLong', { max: MAX_GUEST_NAME_LENGTH })
+      : null;
 
   const showPayerSection =
-    selectedPrice !== null &&
-    resolvedAmountMinor !== null &&
-    resolvedAmountMinor > 0 &&
-    isPixProvider(selectedPrice.provider) &&
-    matchingCapability !== null &&
-    matchingCapability.pixTaxIdPolicy !== 'prohibited';
+    isPaid &&
+    selectedProvider !== null &&
+    isPixProvider(selectedProvider.provider) &&
+    selectedProvider.capabilities !== undefined &&
+    selectedProvider.pixTaxIdPolicy !== 'prohibited';
 
   const taxIdRequired =
-    showPayerSection &&
-    matchingCapability !== null &&
-    matchingCapability.pixTaxIdPolicy === 'required';
+    showPayerSection && selectedProvider?.pixTaxIdPolicy === 'required';
 
-  const visibleAmountError =
-    fieldErrors.amount ?? (amountTouched ? evaluateAmount.error : null);
+  const rawTaxIdError: string | null =
+    taxIdRequired && taxId.trim() === '' ? t('billing.taxIdPolicy.required') : null;
+  const taxIdError = submitAttempted ? rawTaxIdError : null;
 
-  function selectPlan(plan: PublicCheckoutPlanDto): void {
-    setSelectedPlanId(plan.id);
-    const nextPrices = activePricesForPlan(plan);
-    const nextPrice = nextPrices[0] ?? null;
-    setSelectedPriceId(nextPrice?.id ?? '');
-    if (nextPrice && nextPrice.pricingMode === 'pay_what_you_want') {
-      setAmountInput(
-        formatMinorToInput(nextPrice.amount.minorUnits, nextPrice.amount.currency, locale.locale),
-      );
-    } else {
-      setAmountInput('');
-    }
-    setAmountTouched(false);
-    setFieldErrors((prev) => ({ ...prev, amount: undefined, price: undefined }));
-    setSubmitError(null);
+  const submitDisabled =
+    submitting || !selectedPlan || !selectedPrice || (isPaid && props.providers.length === 0);
+
+  const submitCtaLabel = submitting
+    ? t('public.checkout.submitting')
+    : isFreeAccess
+      ? t('public.checkout.v2.submitFree')
+      : formattedTotal && effectiveAmountMinor !== null && effectiveAmountMinor > 0
+        ? t('public.checkout.v2.submitPaidWithAmount', { amount: formattedTotal })
+        : t('public.checkout.submitFree');
+
+  const amountDescribedBy = amountError
+    ? 'public-checkout-amount-error public-checkout-amount-hint'
+    : 'public-checkout-amount-hint';
+
+  const grantStatusMeta: GrantStatusMeta | null = props.grant
+    ? (() => {
+        const status = props.grant.status;
+        const subtitle = t('public.checkout.thanks.description', { app: displayAppName });
+        if (status === 'granted') {
+          return {
+            variant: 'success' as const,
+            label: t('public.checkout.thanks.badge.granted'),
+            subtitle,
+          };
+        }
+        if (status === 'paid') {
+          return {
+            variant: 'success' as const,
+            label: t('public.checkout.thanks.badge.paid'),
+            subtitle,
+          };
+        }
+        if (status === 'pending') {
+          return {
+            variant: 'warning' as const,
+            label: t('public.checkout.thanks.badge.pending'),
+            subtitle,
+          };
+        }
+        if (status === 'failed') {
+          return {
+            variant: 'destructive' as const,
+            label: t('public.checkout.thanks.badge.failed'),
+            subtitle,
+          };
+        }
+        return { variant: 'secondary' as const, label: status, subtitle };
+      })()
+    : null;
+
+  function formatPricePill(price: PlanPriceDto): string {
+    return `${price.amount.currency.toUpperCase()} · ${formatMoney(price.amount)}`;
   }
 
-  function selectPrice(price: PlanPriceDto): void {
-    setSelectedPriceId(price.id);
-    if (price.pricingMode === 'pay_what_you_want') {
-      setAmountInput(
+  function formatPriceMeta(price: PlanPriceDto): string {
+    return providerLabel(price.provider);
+  }
+
+  function formatPresetLabel(minorUnits: number): string {
+    const amount = formatMoney({ minorUnits, currency: activeCurrency });
+    if (minorUnits === 0) {
+      return t('public.checkout.v2.amountFreeShort');
+    }
+    if (selectedPrice && minorUnits === selectedPrice.amount.minorUnits && minorUnits > 0) {
+      return t('public.checkout.presetSuggested', { amount });
+    }
+    return amount;
+  }
+
+  function syncAmountForPrice(price: PlanPriceDto | null): void {
+    if (price && price.pricingMode === 'pay_what_you_want') {
+      setPwywAmountInput(
         formatMinorToInput(price.amount.minorUnits, price.amount.currency, locale.locale),
       );
     } else {
-      setAmountInput('');
+      setPwywAmountInput('');
     }
-    setAmountTouched(false);
-    setFieldErrors((prev) => ({ ...prev, amount: undefined, price: undefined }));
+    setAmountDirty(false);
+  }
+
+  function selectPlan(plan: PublicCheckoutPlanDto): void {
+    setSelectedPlanId(plan.id);
+    const nextPrice = primaryPriceFor(plan);
+    setSelectedPriceId(nextPrice?.id ?? '');
+    syncAmountForPrice(nextPrice);
+    setSubmitError(null);
+    setPixOutcome(null);
+  }
+
+  function selectPriceId(id: string): void {
+    setSelectedPriceId(id);
+    const nextPrice = availablePrices.find((price) => price.id === id) ?? null;
+    syncAmountForPrice(nextPrice);
     setSubmitError(null);
   }
 
-  function applyPreset(minorUnits: number): void {
-    if (!selectedPrice) {
-      return;
-    }
-    setAmountInput(
-      formatMinorToInput(minorUnits, selectedPrice.amount.currency, locale.locale),
-    );
-    setAmountTouched(true);
-    setFieldErrors((prev) => ({ ...prev, amount: undefined }));
+  function selectPreset(minorUnits: number): void {
+    setPwywAmountInput(formatMinorToInput(minorUnits, activeCurrency, locale.locale));
+    setAmountDirty(true);
     setSubmitError(null);
+  }
+
+  function expandOptionalName(): void {
+    setOptionalNameExpanded(true);
+    window.setTimeout(() => {
+      document.getElementById('public-checkout-name')?.focus();
+    }, 0);
+  }
+
+  function focusFirstInvalidField(): void {
+    window.setTimeout(() => {
+      if (isPwyw && rawAmountError) {
+        document.getElementById('public-checkout-amount')?.focus();
+        return;
+      }
+      if (rawEmailError) {
+        document.getElementById('public-checkout-email')?.focus();
+        return;
+      }
+      if (rawNameError) {
+        document.getElementById('public-checkout-name')?.focus();
+        return;
+      }
+      if (rawTaxIdError) {
+        document.getElementById('public-checkout-tax-id')?.focus();
+      }
+    }, 0);
   }
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>): Promise<void> {
     event.preventDefault();
+    if (submitting) {
+      return;
+    }
+    setSubmitAttempted(true);
+    setEmailDirty(true);
+    setAmountDirty(true);
     setSubmitError(null);
 
-    const nextErrors: FieldErrors = {};
     if (!selectedPlan || !selectedPrice) {
-      nextErrors.price = t('public.checkout.validation.selectPrice');
-    }
-
-    const trimmedEmail = email.trim();
-    if (trimmedEmail === '') {
-      nextErrors.email = t('public.checkout.validation.emailRequired');
-    } else if (!isValidEmail(trimmedEmail)) {
-      nextErrors.email = t('public.checkout.validation.emailInvalid');
-    }
-
-    const trimmedName = name.trim();
-    if (trimmedName.length > MAX_GUEST_NAME_LENGTH) {
-      nextErrors.name = t('public.checkout.validation.nameTooLong', {
-        max: MAX_GUEST_NAME_LENGTH,
-      });
-    }
-
-    if (selectedPrice && selectedPrice.pricingMode === 'pay_what_you_want') {
-      setAmountTouched(true);
-      if (evaluateAmount.error !== null || evaluateAmount.amountMinor === null) {
-        nextErrors.amount = evaluateAmount.error ?? t('public.checkout.validation.amountInvalid');
-      }
-    }
-
-    const trimmedTaxId = taxId.trim();
-    if (taxIdRequired && trimmedTaxId === '') {
-      nextErrors.taxId = t('billing.taxIdPolicy.required');
-    }
-
-    setFieldErrors(nextErrors);
-    if (
-      nextErrors.price ||
-      nextErrors.email ||
-      nextErrors.name ||
-      nextErrors.amount ||
-      nextErrors.taxId ||
-      !selectedPlan ||
-      !selectedPrice ||
-      evaluateAmount.amountMinor === null
-    ) {
+      setSubmitError(t('public.checkout.validation.selectPrice'));
       return;
     }
 
+    if (isPwyw && rawAmountError !== null) {
+      focusFirstInvalidField();
+      return;
+    }
+
+    const amountMinor = effectiveAmountMinor;
+    if (amountMinor === null) {
+      focusFirstInvalidField();
+      return;
+    }
+
+    const paid = amountMinor > 0;
+    if (paid && props.providers.length === 0) {
+      setSubmitError(t('public.checkout.v2.noProvidersTitle'));
+      return;
+    }
+
+    if (rawEmailError !== null || rawNameError !== null || rawTaxIdError !== null) {
+      focusFirstInvalidField();
+      return;
+    }
+
+    const trimmedEmail = email.trim();
+    const trimmedName = name.trim();
+    const trimmedTaxId = taxId.trim();
     const trimmedPhone = phone.trim();
     const payer =
       showPayerSection && (trimmedTaxId !== '' || trimmedPhone !== '')
@@ -712,14 +792,19 @@ export function Checkout(props: PublicCheckoutPageProps) {
           }
         : undefined;
 
-    const payload = {
+    const payload: Record<string, unknown> = {
       email: trimmedEmail,
       ...(trimmedName !== '' ? { name: trimmedName } : {}),
       priceId: selectedPrice.id,
       planCode: selectedPlan.planCode,
-      amountMinor: evaluateAmount.amountMinor,
-      provider: selectedPrice.provider,
-      environment: selectedPrice.environment,
+      amountMinor,
+      ...(paid
+        ? {
+            provider: selectedProvider?.provider ?? selectedPrice.provider,
+            environment: selectedProvider?.environment ?? selectedPrice.environment,
+            ...(selectedPaymentMethod !== '' ? { paymentMethod: selectedPaymentMethod } : {}),
+          }
+        : {}),
       marketingConsent,
       ...(payer ? { payer } : {}),
     };
@@ -732,23 +817,40 @@ export function Checkout(props: PublicCheckoutPageProps) {
         headers: csrfHeaders(),
         body: JSON.stringify(payload),
       });
-
       const body: unknown = await response.json().catch(() => null);
       if (!response.ok) {
         setSubmitError(extractErrorMessage(body, t('public.checkout.errorGeneric')));
         return;
       }
 
-      const { checkoutUrl, thanksUrl } = readOutcomeUrls(body);
-      const safeExternal = safeExternalCheckoutUrl(checkoutUrl);
-      if (safeExternal !== null) {
-        window.location.assign(safeExternal);
+      if (typeof body !== 'object' || body === null) {
+        setSubmitError(t('public.checkout.errorGeneric'));
         return;
       }
 
-      const safeThanks = safeThanksPath(thanksUrl);
-      if (safeThanks !== null) {
-        router.visit(safeThanks);
+      const record = body as Record<string, unknown>;
+      const checkoutUrl = record.checkoutUrl ?? record.checkout_url;
+      const qrCode = record.qrCode ?? record.qr_code;
+      const thanksUrl = record.thanksUrl ?? record.thanks_url;
+
+      if (isSafeExternalOrLocalUrl(checkoutUrl)) {
+        window.location.assign(checkoutUrl.trim());
+        return;
+      }
+
+      if (typeof qrCode === 'string' && qrCode.trim() !== '') {
+        setPixOutcome({
+          leadId: typeof record.leadId === 'string' ? record.leadId : '',
+          status: typeof record.status === 'string' ? record.status : 'pending',
+          thanksUrl: isSafeLocalPath(thanksUrl) ? thanksUrl.trim() : null,
+          qrCode: qrCode.trim(),
+          amountFormatted: formattedTotal || undefined,
+        });
+        return;
+      }
+
+      if (isSafeLocalPath(thanksUrl)) {
+        router.visit(thanksUrl.trim());
         return;
       }
 
@@ -760,572 +862,548 @@ export function Checkout(props: PublicCheckoutPageProps) {
     }
   }
 
-  if (props.grant !== null) {
-    return (
-      <PublicLayout maxWidth="4xl">
-        <Head title={t('public.checkout.thanks.title')} />
-        <ThanksView grant={props.grant} plans={props.plans} appName={shell.appName} />
-      </PublicLayout>
-    );
-  }
+  return (
+    <PublicLayout maxWidth="6xl" checkoutMode={true}>
+      <Head
+        title={
+          props.grant !== null ? t('public.checkout.thanks.title') : t('public.checkout.title')
+        }
+      />
 
-  if (props.plans.length === 0) {
-    return (
-      <PublicLayout maxWidth="4xl">
-        <Head title={t('public.checkout.title')} />
-        <section className="mx-auto max-w-xl space-y-6" aria-labelledby="checkout-heading">
-          <div className="space-y-2 text-center">
-            <h1 id="checkout-heading" className="text-2xl font-semibold tracking-tight sm:text-3xl">
+      {props.grant !== null ? (
+        <CheckoutReceipt
+          grant={props.grant}
+          grantStatusMeta={grantStatusMeta}
+          providerLabel={providerLabel}
+          planName={
+            props.plans.find((plan) => plan.planCode === props.grant?.planCode)?.name ??
+            props.grant.planCode
+          }
+        />
+      ) : (
+        <div className="grid gap-6">
+          <div className="grid gap-1.5">
+            <h1 className="text-2xl font-semibold tracking-tight text-foreground sm:text-3xl">
               {t('public.checkout.title')}
             </h1>
-            <p className="text-sm text-muted-foreground sm:text-base">
-              {t('public.checkout.description', { app: shell.appName })}
+            <p className="max-w-2xl text-sm text-muted-foreground sm:text-base">
+              {t('public.checkout.description', { app: displayAppName })}
             </p>
           </div>
-          <Card>
-            <CardHeader>
-              <CardTitle>{t('public.checkout.noPlansTitle')}</CardTitle>
-              <CardDescription>{t('public.checkout.noPlansDescription')}</CardDescription>
-            </CardHeader>
-            <CardFooter>
-              <Button asChild>
-                <Link href="/contact">{t('public.checkout.contactLink')}</Link>
-              </Button>
-            </CardFooter>
-          </Card>
-        </section>
-      </PublicLayout>
-    );
-  }
 
-  const rangeHint =
-    selectedPrice && selectedPrice.pricingMode === 'pay_what_you_want'
-      ? selectedPrice.maxAmountMinor !== null
-        ? t('public.checkout.amountRangeWithMax', {
-            min:
-              selectedPrice.minAmountMinor === 0
-                ? t('public.checkout.presetFree')
-                : formatMoney({
-                    minorUnits: selectedPrice.minAmountMinor,
-                    currency: selectedPrice.amount.currency,
-                  }),
-            max: formatMoney({
-              minorUnits: selectedPrice.maxAmountMinor,
-              currency: selectedPrice.amount.currency,
-            }),
-          })
-        : t('public.checkout.amountRangeNoMax', {
-            min:
-              selectedPrice.minAmountMinor === 0
-                ? t('public.checkout.presetFree')
-                : formatMoney({
-                    minorUnits: selectedPrice.minAmountMinor,
-                    currency: selectedPrice.amount.currency,
-                  }),
-          })
-      : null;
-
-  const isFreeSubmission =
-    selectedPrice !== null &&
-    ((selectedPrice.pricingMode === 'pay_what_you_want' &&
-      selectedPrice.minAmountMinor === 0 &&
-      evaluateAmount.error === null &&
-      resolvedAmountMinor === 0) ||
-      (selectedPrice.pricingMode === 'fixed' && selectedPrice.amount.minorUnits === 0));
-
-  const submitLabel = submitting
-    ? t('public.checkout.submitting')
-    : isFreeSubmission
-      ? t('public.checkout.submitFree')
-      : selectedPrice && resolvedAmountMinor !== null && resolvedAmountMinor > 0
-        ? t('public.checkout.submitPaid', {
-            amount: formatMoney({
-              minorUnits: resolvedAmountMinor,
-              currency: selectedPrice.amount.currency,
-            }),
-          })
-        : t('public.checkout.submitPaid', {
-            amount: selectedPrice
-              ? formatMoney(selectedPrice.amount)
-              : formatMoney({ minorUnits: 0, currency: props.defaultCurrency }),
-          });
-
-  const hasSuggestedPreset =
-    selectedPrice !== null && presetAmounts.includes(selectedPrice.amount.minorUnits);
-
-  return (
-    <PublicLayout maxWidth="4xl">
-      <Head title={t('public.checkout.title')} />
-
-      <div className="space-y-8">
-        <header className="space-y-2">
-          <h1 className="text-2xl font-semibold tracking-tight sm:text-3xl">
-            {t('public.checkout.title')}
-          </h1>
-          <p className="text-sm text-muted-foreground sm:text-base">
-            {t('public.checkout.description', { app: shell.appName })}
-          </p>
-        </header>
-
-        <form onSubmit={handleSubmit} noValidate className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_24rem] lg:items-start">
-          {/* Left column: plan selection & pricing */}
-          <div className="space-y-6">
-            <section aria-labelledby="checkout-plans-heading" className="space-y-3">
-              <h2 id="checkout-plans-heading" className="text-base font-semibold tracking-tight">
-                {t('public.checkout.selectPlan')}
-              </h2>
-
-              <div className="grid gap-4 sm:grid-cols-2">
-                {props.plans.map((plan) => {
-                  const planPrices = activePricesForPlan(plan);
-                  const previewPrice = planPrices[0] ?? null;
-                  const isSelected = selectedPlan?.id === plan.id;
-
-                  return (
-                    <button
-                      key={plan.id}
-                      type="button"
-                      aria-pressed={isSelected}
-                      onClick={() => selectPlan(plan)}
-                      className={cn(
-                        'kit-card flex h-full flex-col rounded-xl border bg-card p-5 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background',
-                        isSelected
-                          ? 'border-primary ring-1 ring-primary'
-                          : 'border-border hover:border-primary/50',
-                      )}
-                    >
-                      <div className="flex w-full items-start justify-between gap-2">
-                        <h3 className="text-base font-semibold leading-snug text-card-foreground">
-                          {plan.name}
-                        </h3>
-                        {previewPrice ? (
-                          <Badge
-                            variant={
-                              previewPrice.pricingMode === 'pay_what_you_want'
-                                ? 'info'
-                                : 'secondary'
-                            }
-                            className="shrink-0"
-                          >
-                            {pricingModeLabel(previewPrice.pricingMode, t)}
-                          </Badge>
-                        ) : null}
-                      </div>
-
-                      {plan.description ? (
-                        <p className="mt-1.5 text-sm text-muted-foreground">{plan.description}</p>
-                      ) : null}
-
-                      {previewPrice ? (
-                        <div className="mt-4 flex items-baseline gap-1.5">
-                          <span className="text-xl font-semibold tabular-nums text-foreground">
-                            {previewPrice.pricingMode === 'pay_what_you_want' &&
-                            previewPrice.minAmountMinor === 0 &&
-                            previewPrice.amount.minorUnits === 0
-                              ? t('public.checkout.presetFree')
-                              : formatMoney(previewPrice.amount)}
-                          </span>
-                          {previewPrice.pricingMode === 'pay_what_you_want' ? (
-                            <span className="text-xs text-muted-foreground">
-                              {t('public.checkout.presetSuggested', {
-                                amount:
-                                  previewPrice.amount.minorUnits === 0
-                                    ? t('public.checkout.presetFree')
-                                    : formatMoney(previewPrice.amount),
-                              })}
-                            </span>
-                          ) : null}
-                        </div>
-                      ) : null}
-
-                      {plan.features.length > 0 ? (
-                        <div className="mt-4 space-y-2 border-t border-border/60 pt-3">
-                          <p className="text-xs font-medium text-muted-foreground">
-                            {t('public.checkout.featuresHeading')}
-                          </p>
-                          <ul className="space-y-1.5 text-sm text-foreground">
-                            {plan.features.map((feature) => (
-                              <li key={feature} className="flex items-start gap-2">
-                                <Check
-                                  className="mt-0.5 size-4 shrink-0 text-primary"
-                                  aria-hidden="true"
-                                />
-                                <span>{feature}</span>
-                              </li>
-                            ))}
-                          </ul>
-                        </div>
-                      ) : null}
-                    </button>
-                  );
-                })}
+          {props.plans.length === 0 ? (
+            <section className="grid max-w-xl gap-4 rounded-xl border border-border/80 bg-card p-6">
+              <div className="grid gap-1.5">
+                <h2 className="text-lg font-semibold text-foreground">
+                  {t('public.checkout.noPlansTitle')}
+                </h2>
+                <p className="text-sm text-muted-foreground">
+                  {t('public.checkout.noPlansDescription')}
+                </p>
+              </div>
+              <div className="flex flex-wrap gap-3">
+                <Link href="/contact" className={outlineLinkClass}>
+                  {t('public.checkout.contactLink')}
+                </Link>
+                <Link href="/" className={primaryLinkClass}>
+                  {t('public.checkout.thanks.backHome')}
+                </Link>
               </div>
             </section>
-
-            {/* Price / provider option selector when plan has multiple active prices */}
-            {selectedPlan && availablePrices.length > 1 ? (
-              <Card>
-                <CardHeader className="pb-3">
-                  <CardTitle as="h2" className="text-base">
-                    {t('public.checkout.selectOption')}
-                  </CardTitle>
-                </CardHeader>
-                <CardContent className="grid gap-2 sm:grid-cols-2">
-                  {availablePrices.map((price) => {
-                    const isPriceSelected = selectedPrice?.id === price.id;
+          ) : pixOutcome !== null ? (
+            <CheckoutReceipt
+              pix={pixOutcome}
+              providerLabel={providerLabel}
+              onBackToCheckout={() => setPixOutcome(null)}
+            />
+          ) : (
+            <form
+              className="grid gap-6"
+              noValidate
+              onSubmit={(event) => {
+                void handleSubmit(event);
+              }}
+            >
+              {/* Multi-plan selector */}
+              {props.plans.length > 1 ? (
+                <div
+                  role="group"
+                  aria-label={t('public.checkout.v2.planSelectorLabel')}
+                  className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3"
+                >
+                  {props.plans.map((plan) => {
+                    const selected = selectedPlanId === plan.id;
+                    const primary = primaryPriceFor(plan);
                     return (
                       <button
-                        key={price.id}
+                        key={plan.id}
                         type="button"
-                        aria-pressed={isPriceSelected}
-                        onClick={() => selectPrice(price)}
+                        aria-pressed={selected}
                         className={cn(
-                          'flex min-h-11 items-center justify-between gap-2 rounded-lg border px-3.5 py-2.5 text-left text-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background',
-                          isPriceSelected
-                            ? 'border-primary bg-primary/5 font-medium text-foreground'
-                            : 'border-border bg-background text-foreground hover:border-primary/40',
+                          'flex flex-col justify-between gap-3 rounded-xl border p-4 text-start transition-[border-color,background-color] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background',
+                          selected
+                            ? 'border-primary bg-primary/5'
+                            : 'border-border/80 bg-card hover:border-primary/50',
                         )}
+                        onClick={() => selectPlan(plan)}
                       >
-                        <span className="truncate">{providerDisplayName(price.provider, t)}</span>
-                        <span className="shrink-0 tabular-nums text-muted-foreground">
-                          {formatMoney(price.amount)}
-                        </span>
+                        <div className="grid gap-2">
+                          <div className="flex flex-wrap items-start justify-between gap-2">
+                            <span className="text-sm font-semibold text-foreground">
+                              {plan.name}
+                            </span>
+                            {primary ? (
+                              <Badge
+                                variant={
+                                  primary.pricingMode === 'pay_what_you_want' ? 'info' : 'secondary'
+                                }
+                              >
+                                {primary.pricingMode === 'pay_what_you_want'
+                                  ? t('public.checkout.pricePwyw')
+                                  : t('public.checkout.priceFixed')}
+                              </Badge>
+                            ) : null}
+                          </div>
+                          {primary ? (
+                            <p className="text-lg font-semibold tabular-nums text-foreground">
+                              {formatMoney(primary.amount)}
+                            </p>
+                          ) : null}
+                          {plan.description ? (
+                            <p className="line-clamp-2 text-xs text-muted-foreground">
+                              {plan.description}
+                            </p>
+                          ) : null}
+                        </div>
+
+                        <div className="flex items-center justify-between border-t border-border/60 pt-2.5">
+                          <span
+                            className={cn(
+                              'text-xs font-medium',
+                              selected ? 'text-primary' : 'text-muted-foreground',
+                            )}
+                          >
+                            {selected
+                              ? t('public.checkout.selectPlan')
+                              : t('public.checkout.selectOption')}
+                          </span>
+                          {selected ? (
+                            <CheckCircle2 className="size-4 text-primary" aria-hidden="true" />
+                          ) : (
+                            <Check className="size-4 text-transparent" aria-hidden="true" />
+                          )}
+                        </div>
                       </button>
                     );
                   })}
-                </CardContent>
-              </Card>
-            ) : null}
+                </div>
+              ) : null}
 
-            {/* Pricing card: PWYW or Fixed */}
-            {selectedPrice ? (
-              <Card>
-                <CardHeader className="pb-3">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <CardTitle as="h2" className="text-base">
-                      {t('public.checkout.amountLabel')}
-                    </CardTitle>
-                    <Badge
-                      variant={
-                        selectedPrice.pricingMode === 'pay_what_you_want' ? 'info' : 'secondary'
-                      }
-                    >
-                      {selectedPrice.pricingMode === 'pay_what_you_want' ? (
-                        <Sparkles className="size-3.5 shrink-0" aria-hidden="true" />
-                      ) : null}
-                      <span>{pricingModeLabel(selectedPrice.pricingMode, t)}</span>
-                    </Badge>
+              {/* Asymmetric 5/7 split: Vitrine (left) + Conversion Corridor (right) */}
+              {selectedPlan && selectedPrice ? (
+                <div className="grid gap-5 lg:grid-cols-12 lg:items-start lg:gap-8">
+                  <div className="lg:col-span-5">
+                    <CheckoutVitrine
+                      plan={selectedPlan}
+                      price={selectedPrice}
+                      currency={activeCurrency}
+                      effectiveAmountMinor={effectiveAmountMinor}
+                      appName={displayAppName}
+                      pricingModeLabel={pricingModeLabel}
+                      formattedZero={formattedZero}
+                      formattedTotal={formattedTotal}
+                    />
                   </div>
-                </CardHeader>
 
-                <CardContent className="space-y-4">
-                  {selectedPrice.pricingMode === 'pay_what_you_want' ? (
-                    <>
-                      {presetAmounts.length > 0 ? (
-                        <div className="space-y-2">
-                          <div className="flex flex-wrap items-center justify-between gap-2">
-                            <span className="text-xs font-medium text-muted-foreground">
-                              {t('public.checkout.presetsLabel')}
-                            </span>
-                            {!hasSuggestedPreset ? (
-                              <span className="text-xs text-muted-foreground">
-                                {t('public.checkout.presetSuggested', {
-                                  amount: formatMoney(selectedPrice.amount),
-                                })}
-                              </span>
+                  <section
+                    aria-label={t('public.checkout.v2.detailsHeading')}
+                    className="grid gap-6 rounded-xl border border-border/80 bg-card p-5 sm:p-7 lg:col-span-7"
+                  >
+                    {submitError ? (
+                      <Alert variant="destructive" role="alert">
+                        <CircleAlert
+                          className="mt-0.5 size-5 shrink-0 text-destructive"
+                          aria-hidden="true"
+                        />
+                        <AlertDescription className="text-foreground/90">
+                          {submitError}
+                        </AlertDescription>
+                      </Alert>
+                    ) : null}
+
+                    <CheckoutAmountControl
+                      value={pwywAmountInput}
+                      onChange={setPwywAmountInput}
+                      prices={availablePrices}
+                      selectedPriceId={selectedPriceId}
+                      onSelectPriceId={selectPriceId}
+                      priceOptions={priceOptions}
+                      isPwyw={isPwyw}
+                      activeCurrency={activeCurrency}
+                      currencySymbol={currencyPrefix(activeCurrency, locale.locale)}
+                      fixedAmountFormatted={formatMoney(selectedPrice.amount)}
+                      pricingModeLabel={pricingModeLabel}
+                      presets={pwywPresets}
+                      parsedPwywMinor={parsedPwywMinor}
+                      amountHint={amountHint}
+                      amountError={amountError}
+                      amountDescribedBy={amountDescribedBy}
+                      formatPricePill={formatPricePill}
+                      formatPriceMeta={formatPriceMeta}
+                      formatPresetLabel={formatPresetLabel}
+                      onSelectPreset={selectPreset}
+                      onBlurAmount={() => setAmountDirty(true)}
+                    />
+
+                    {/* Smart Free vs Paid state */}
+                    {isFreeAccess ? (
+                      <Alert variant="success" role="status" aria-live="polite">
+                        <ShieldCheck
+                          className="mt-0.5 size-5 shrink-0 text-success"
+                          aria-hidden="true"
+                        />
+                        <div className="grid gap-0.5">
+                          <AlertTitle>{t('public.checkout.freeCalloutTitle')}</AlertTitle>
+                          <AlertDescription className="text-foreground/90">
+                            {t('public.checkout.v2.freeAccessNotice')}
+                          </AlertDescription>
+                        </div>
+                      </Alert>
+                    ) : isPaid ? (
+                      props.providers.length === 0 ? (
+                        <Alert variant="warning" role="alert">
+                          <CircleAlert
+                            className="mt-0.5 size-5 shrink-0 text-warning"
+                            aria-hidden="true"
+                          />
+                          <div className="grid gap-3">
+                            <div className="grid gap-1">
+                              <AlertTitle>{t('public.checkout.v2.noProvidersTitle')}</AlertTitle>
+                              <AlertDescription className="text-foreground/90">
+                                {t('public.checkout.noPlansDescription')}
+                              </AlertDescription>
+                            </div>
+                            {canSwitchToFree ? (
+                              <div>
+                                <Button
+                                  type="button"
+                                  variant="outline"
+                                  size="sm"
+                                  className="min-h-11 border-warning/50 bg-background text-foreground hover:bg-warning/10 sm:min-h-10"
+                                  onClick={() => selectPreset(0)}
+                                >
+                                  {t('public.checkout.v2.noProvidersActionFree', {
+                                    amount: formattedZero,
+                                  })}
+                                </Button>
+                              </div>
                             ) : null}
                           </div>
-                          <div className="flex flex-wrap gap-2">
-                            {presetAmounts.map((preset) => {
-                              const isActivePreset =
-                                evaluateAmount.error === null && resolvedAmountMinor === preset;
-                              const isSuggested = preset === selectedPrice.amount.minorUnits;
-                              const baseLabel =
-                                preset === 0
-                                  ? t('public.checkout.presetFree')
-                                  : formatMoney({
-                                      minorUnits: preset,
-                                      currency: selectedPrice.amount.currency,
-                                    });
-                              const chipLabel =
-                                isSuggested && preset > 0
-                                  ? t('public.checkout.presetSuggested', { amount: baseLabel })
-                                  : baseLabel;
+                        </Alert>
+                      ) : (
+                        <div className="grid gap-4">
+                          {props.providers.length > 1 ? (
+                            <div className="grid gap-2">
+                              {props.providers.length <= 5 ? (
+                                <>
+                                  <span className="text-sm font-medium leading-none text-foreground">
+                                    {t('billing.rcd.providerGroupAria')}
+                                  </span>
+                                  <div
+                                    id="public-checkout-provider"
+                                    role="group"
+                                    tabIndex={-1}
+                                    aria-label={t('billing.rcd.providerGroupAria')}
+                                    className="flex flex-wrap gap-2 focus-visible:outline-none"
+                                  >
+                                    {providerOptions.map((option) => (
+                                      <button
+                                        key={option.value}
+                                        type="button"
+                                        aria-pressed={selectedProviderValue === option.value}
+                                        className={cn(
+                                          'inline-flex min-h-11 items-center justify-center rounded-lg border px-3.5 text-sm font-medium transition-[border-color,background-color,color] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background sm:min-h-10',
+                                          selectedProviderValue === option.value
+                                            ? 'border-primary bg-primary text-primary-foreground'
+                                            : 'border-border bg-background text-foreground hover:border-primary/50 hover:bg-muted/50',
+                                        )}
+                                        onClick={() =>
+                                          setSelectedProviderValue(String(option.value))
+                                        }
+                                      >
+                                        {option.label}
+                                      </button>
+                                    ))}
+                                  </div>
+                                </>
+                              ) : (
+                                <>
+                                  <Label htmlFor="public-checkout-provider">
+                                    {t('billing.rcd.providerGroupAria')}
+                                  </Label>
+                                  <Select
+                                    id="public-checkout-provider"
+                                    value={selectedProviderValue}
+                                    options={providerOptions}
+                                    onValueChange={setSelectedProviderValue}
+                                  />
+                                </>
+                              )}
+                            </div>
+                          ) : null}
 
-                              return (
-                                <Button
-                                  key={preset}
-                                  type="button"
-                                  size="sm"
-                                  variant={isActivePreset ? 'default' : 'outline'}
-                                  aria-pressed={isActivePreset}
-                                  onClick={() => applyPreset(preset)}
-                                  className="tabular-nums"
-                                >
-                                  {chipLabel}
-                                </Button>
-                              );
-                            })}
-                          </div>
+                          {paymentMethodOptions.length > 0 ? (
+                            <div className="grid gap-2">
+                              {paymentMethodOptions.length <= 5 ? (
+                                <>
+                                  <span className="text-sm font-medium leading-none text-foreground">
+                                    {t('billing.rcd.paymentMethodGroupAria')}
+                                  </span>
+                                  <div
+                                    id="public-checkout-payment-method"
+                                    role="group"
+                                    tabIndex={-1}
+                                    aria-label={t('billing.rcd.paymentMethodGroupAria')}
+                                    className="flex flex-wrap gap-2 focus-visible:outline-none"
+                                  >
+                                    {paymentMethodOptions.map((option) => (
+                                      <button
+                                        key={option.value}
+                                        type="button"
+                                        aria-pressed={selectedPaymentMethod === option.value}
+                                        className={cn(
+                                          'inline-flex min-h-11 items-center justify-center rounded-lg border px-3.5 text-sm font-medium transition-[border-color,background-color,color] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background sm:min-h-10',
+                                          selectedPaymentMethod === option.value
+                                            ? 'border-primary bg-primary text-primary-foreground'
+                                            : 'border-border bg-background text-foreground hover:border-primary/50 hover:bg-muted/50',
+                                        )}
+                                        onClick={() =>
+                                          setSelectedPaymentMethod(String(option.value))
+                                        }
+                                      >
+                                        {option.label}
+                                      </button>
+                                    ))}
+                                  </div>
+                                </>
+                              ) : (
+                                <>
+                                  <Label htmlFor="public-checkout-payment-method">
+                                    {t('billing.rcd.paymentMethodGroupAria')}
+                                  </Label>
+                                  <Select
+                                    id="public-checkout-payment-method"
+                                    value={selectedPaymentMethod}
+                                    options={paymentMethodOptions}
+                                    onValueChange={setSelectedPaymentMethod}
+                                  />
+                                </>
+                              )}
+                            </div>
+                          ) : null}
                         </div>
-                      ) : null}
+                      )
+                    ) : null}
 
-                      <div className="space-y-1.5">
-                        <Label htmlFor="checkout-amount">{t('public.checkout.amountLabel')}</Label>
-                        <div className="relative">
-                          <span
-                            className="pointer-events-none absolute inset-y-0 start-3 flex items-center text-sm font-medium text-muted-foreground"
-                            aria-hidden="true"
-                          >
-                            {currencyPrefix(selectedPrice.amount.currency, locale.locale)}
-                          </span>
+                    <Separator />
+
+                    {/* Minimal customer details */}
+                    <div className="grid gap-4">
+                      <div className="grid gap-1">
+                        <h2 className="text-base font-semibold tracking-tight text-foreground">
+                          {t('public.checkout.v2.detailsHeading')}
+                        </h2>
+                        <p className="text-xs text-muted-foreground">
+                          {t('public.checkout.v2.detailsHint')}
+                        </p>
+                      </div>
+
+                      <div className={cn('grid gap-4', showOptionalName && 'sm:grid-cols-2')}>
+                        <div className="grid gap-2">
+                          <Label htmlFor="public-checkout-email">
+                            {t('public.checkout.emailLabel')}
+                          </Label>
                           <Input
-                            id="checkout-amount"
-                            name="amount"
-                            type="text"
-                            inputMode="decimal"
-                            autoComplete="off"
-                            value={amountInput}
-                            onChange={(event) => {
-                              setAmountInput(event.target.value);
-                              setAmountTouched(true);
-                              setFieldErrors((prev) => ({ ...prev, amount: undefined }));
-                              setSubmitError(null);
-                            }}
-                            onBlur={() => setAmountTouched(true)}
-                            aria-invalid={visibleAmountError ? 'true' : undefined}
+                            id="public-checkout-email"
+                            value={email}
+                            onChange={(event) => setEmail(event.target.value)}
+                            type="email"
+                            inputMode="email"
+                            autoComplete="email"
+                            name="email"
+                            required
+                            className="min-h-11 shadow-none sm:min-h-10"
+                            placeholder={t('public.checkout.emailPlaceholder')}
+                            aria-invalid={emailError ? 'true' : undefined}
                             aria-describedby={
-                              visibleAmountError
-                                ? 'checkout-amount-error'
-                                : rangeHint
-                                  ? 'checkout-amount-hint'
-                                  : undefined
+                              emailError ? 'public-checkout-email-error' : undefined
                             }
-                            className="ps-12 tabular-nums"
+                            onBlur={() => setEmailDirty(true)}
                           />
+                          {emailError ? (
+                            <p
+                              id="public-checkout-email-error"
+                              role="alert"
+                              className="flex items-center gap-1.5 text-sm font-medium text-destructive"
+                            >
+                              <CircleAlert className="size-4 shrink-0" aria-hidden="true" />
+                              <span>{emailError}</span>
+                            </p>
+                          ) : null}
                         </div>
-                        {rangeHint ? (
-                          <p id="checkout-amount-hint" className="text-xs text-muted-foreground">
-                            {rangeHint}
-                          </p>
-                        ) : null}
-                        {visibleAmountError ? (
-                          <p
-                            id="checkout-amount-error"
-                            role="alert"
-                            className="text-xs font-medium text-destructive"
-                          >
-                            {visibleAmountError}
-                          </p>
+
+                        {showOptionalName ? (
+                          <div className="grid gap-2">
+                            <Label htmlFor="public-checkout-name">
+                              {t('public.checkout.nameLabel')}
+                            </Label>
+                            <Input
+                              id="public-checkout-name"
+                              value={name}
+                              onChange={(event) => setName(event.target.value)}
+                              type="text"
+                              autoComplete="name"
+                              name="name"
+                              className="min-h-11 shadow-none sm:min-h-10"
+                              placeholder={t('public.checkout.namePlaceholder')}
+                              aria-invalid={rawNameError && submitAttempted ? 'true' : undefined}
+                              aria-describedby={
+                                rawNameError && submitAttempted
+                                  ? 'public-checkout-name-error'
+                                  : undefined
+                              }
+                            />
+                            {rawNameError && submitAttempted ? (
+                              <p
+                                id="public-checkout-name-error"
+                                role="alert"
+                                className="text-sm font-medium text-destructive"
+                              >
+                                {rawNameError}
+                              </p>
+                            ) : null}
+                          </div>
                         ) : null}
                       </div>
 
-                      {showFreeCallout ? (
-                        <Alert variant="success" role="status">
-                          <Gift className="mt-0.5 size-4 shrink-0 text-success" aria-hidden="true" />
-                          <div className="space-y-1">
-                            <AlertTitle>{t('public.checkout.freeCalloutTitle')}</AlertTitle>
-                            <AlertDescription>
-                              {t('public.checkout.freeCalloutBody')}
-                            </AlertDescription>
-                          </div>
-                        </Alert>
+                      {!showOptionalName ? (
+                        <div>
+                          <button
+                            type="button"
+                            className="inline-flex min-h-11 items-center gap-1.5 rounded-md px-2 text-sm font-medium text-muted-foreground transition-colors hover:bg-muted/60 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background sm:min-h-10"
+                            onClick={expandOptionalName}
+                          >
+                            <UserPlus className="size-4 shrink-0" aria-hidden="true" />
+                            <span>{t('public.checkout.v2.addOptionalName')}</span>
+                          </button>
+                        </div>
                       ) : null}
-                    </>
-                  ) : (
-                    <p className="text-2xl font-semibold tabular-nums text-foreground">
-                      {formatMoney(selectedPrice.amount)}
-                    </p>
-                  )}
 
-                  {fieldErrors.price ? (
-                    <p role="alert" className="text-xs font-medium text-destructive">
-                      {fieldErrors.price}
-                    </p>
-                  ) : null}
-                </CardContent>
-              </Card>
-            ) : null}
-          </div>
+                      {showPayerSection ? (
+                        <fieldset className="grid gap-4 rounded-lg border border-border/80 bg-muted/20 p-4">
+                          <legend className="px-1 text-xs font-medium text-foreground">
+                            {t('public.checkout.payerSectionHeading')}
+                          </legend>
+                          <div className="grid gap-4 sm:grid-cols-2">
+                            <div className="grid gap-2">
+                              <Label htmlFor="public-checkout-tax-id">
+                                {t('public.checkout.taxIdLabel')}
+                                {taxIdRequired ? ' *' : ''}
+                              </Label>
+                              <Input
+                                id="public-checkout-tax-id"
+                                value={taxId}
+                                onChange={(event) => setTaxId(event.target.value)}
+                                type="text"
+                                inputMode="numeric"
+                                name="taxId"
+                                className="min-h-11 font-mono tabular-nums shadow-none sm:min-h-10"
+                                placeholder={t('public.checkout.taxIdPlaceholder')}
+                                required={taxIdRequired}
+                                aria-invalid={taxIdError ? 'true' : undefined}
+                                aria-describedby={
+                                  taxIdError ? 'public-checkout-tax-id-error' : undefined
+                                }
+                              />
+                              {taxIdError ? (
+                                <p
+                                  id="public-checkout-tax-id-error"
+                                  role="alert"
+                                  className="text-sm font-medium text-destructive"
+                                >
+                                  {taxIdError}
+                                </p>
+                              ) : null}
+                            </div>
 
-          {/* Right column: guest details & submit */}
-          <Card className="lg:sticky lg:top-6">
-            <CardHeader>
-              <CardTitle as="h2" className="text-base">
-                {t('public.checkout.guestDetailsHeading')}
-              </CardTitle>
-            </CardHeader>
+                            <div className="grid gap-2">
+                              <Label htmlFor="public-checkout-phone">
+                                {t('public.checkout.phoneLabel')}
+                              </Label>
+                              <Input
+                                id="public-checkout-phone"
+                                value={phone}
+                                onChange={(event) => setPhone(event.target.value)}
+                                type="tel"
+                                inputMode="tel"
+                                autoComplete="tel"
+                                name="phone"
+                                className="min-h-11 shadow-none sm:min-h-10"
+                                placeholder={t('public.checkout.phonePlaceholder')}
+                              />
+                            </div>
+                          </div>
+                        </fieldset>
+                      ) : null}
 
-            <CardContent className="space-y-4">
-              {submitError ? (
-                <Alert variant="destructive" role="alert">
-                  <AlertCircle
-                    className="mt-0.5 size-4 shrink-0 text-destructive"
-                    aria-hidden="true"
-                  />
-                  <AlertDescription className="text-foreground">{submitError}</AlertDescription>
-                </Alert>
-              ) : null}
-
-              <div className="space-y-1.5">
-                <Label htmlFor="checkout-email">{t('public.checkout.emailLabel')}</Label>
-                <Input
-                  id="checkout-email"
-                  name="email"
-                  type="email"
-                  autoComplete="email"
-                  required
-                  placeholder={t('public.checkout.emailPlaceholder')}
-                  value={email}
-                  onChange={(event) => {
-                    setEmail(event.target.value);
-                    if (fieldErrors.email) {
-                      setFieldErrors((prev) => ({ ...prev, email: undefined }));
-                    }
-                  }}
-                  aria-invalid={fieldErrors.email ? 'true' : undefined}
-                  aria-describedby={fieldErrors.email ? 'checkout-email-error' : undefined}
-                />
-                {fieldErrors.email ? (
-                  <p
-                    id="checkout-email-error"
-                    role="alert"
-                    className="text-xs font-medium text-destructive"
-                  >
-                    {fieldErrors.email}
-                  </p>
-                ) : null}
-              </div>
-
-              <div className="space-y-1.5">
-                <Label htmlFor="checkout-name">{t('public.checkout.nameLabel')}</Label>
-                <Input
-                  id="checkout-name"
-                  name="name"
-                  type="text"
-                  autoComplete="name"
-                  maxLength={MAX_GUEST_NAME_LENGTH + 20}
-                  placeholder={t('public.checkout.namePlaceholder')}
-                  value={name}
-                  onChange={(event) => {
-                    setName(event.target.value);
-                    if (fieldErrors.name) {
-                      setFieldErrors((prev) => ({ ...prev, name: undefined }));
-                    }
-                  }}
-                  aria-invalid={fieldErrors.name ? 'true' : undefined}
-                  aria-describedby={fieldErrors.name ? 'checkout-name-error' : undefined}
-                />
-                {fieldErrors.name ? (
-                  <p
-                    id="checkout-name-error"
-                    role="alert"
-                    className="text-xs font-medium text-destructive"
-                  >
-                    {fieldErrors.name}
-                  </p>
-                ) : null}
-              </div>
-
-              {showPayerSection ? (
-                <>
-                  <Separator />
-                  <div className="space-y-3">
-                    <h3 className="text-sm font-semibold text-foreground">
-                      {t('public.checkout.payerSectionHeading')}
-                    </h3>
-
-                    <div className="space-y-1.5">
-                      <Label htmlFor="checkout-tax-id">{t('public.checkout.taxIdLabel')}</Label>
-                      <Input
-                        id="checkout-tax-id"
-                        name="taxId"
-                        type="text"
-                        autoComplete="off"
-                        required={taxIdRequired}
-                        placeholder={t('public.checkout.taxIdPlaceholder')}
-                        value={taxId}
-                        onChange={(event) => {
-                          setTaxId(event.target.value);
-                          if (fieldErrors.taxId) {
-                            setFieldErrors((prev) => ({ ...prev, taxId: undefined }));
-                          }
-                        }}
-                        aria-invalid={fieldErrors.taxId ? 'true' : undefined}
-                        aria-describedby={
-                          fieldErrors.taxId ? 'checkout-tax-id-error' : 'checkout-tax-id-hint'
-                        }
-                      />
-                      {fieldErrors.taxId ? (
-                        <p
-                          id="checkout-tax-id-error"
-                          role="alert"
-                          className="text-xs font-medium text-destructive"
-                        >
-                          {fieldErrors.taxId}
-                        </p>
-                      ) : (
-                        <p id="checkout-tax-id-hint" className="text-xs text-muted-foreground">
-                          {t(
-                            taxIdRequired
-                              ? 'billing.taxIdPolicy.required'
-                              : 'billing.taxIdPolicy.optional',
-                          )}
-                        </p>
-                      )}
+                      <label
+                        htmlFor="public-checkout-marketing"
+                        className="flex min-h-11 w-fit cursor-pointer items-center gap-2.5 text-sm text-foreground sm:min-h-10"
+                      >
+                        <input
+                          id="public-checkout-marketing"
+                          checked={marketingConsent}
+                          onChange={(event) => setMarketingConsent(event.target.checked)}
+                          type="checkbox"
+                          name="marketingConsent"
+                          className="size-4 shrink-0 rounded border-input accent-primary"
+                        />
+                        <span>{t('public.checkout.marketingConsent')}</span>
+                      </label>
                     </div>
 
-                    <div className="space-y-1.5">
-                      <Label htmlFor="checkout-phone">{t('public.checkout.phoneLabel')}</Label>
-                      <Input
-                        id="checkout-phone"
-                        name="phone"
-                        type="tel"
-                        autoComplete="tel"
-                        placeholder={t('public.checkout.phonePlaceholder')}
-                        value={phone}
-                        onChange={(event) => setPhone(event.target.value)}
-                      />
+                    {/* Flat full-width primary CTA + Lock click trigger */}
+                    <div className="grid gap-3 pt-1">
+                      <Button
+                        type="submit"
+                        size="lg"
+                        disabled={submitDisabled}
+                        className="min-h-12 w-full rounded-lg text-base font-semibold tabular-nums"
+                      >
+                        {submitting ? (
+                          <Loader2 className="size-4 animate-spin" aria-hidden="true" />
+                        ) : null}
+                        <span>{submitCtaLabel}</span>
+                      </Button>
+
+                      <p className="flex flex-wrap items-center justify-center gap-1.5 text-center text-xs text-muted-foreground">
+                        <Lock className="size-3.5 shrink-0" aria-hidden="true" />
+                        <span>
+                          {isFreeAccess
+                            ? t('public.checkout.v2.ctaClickTriggerFree', {
+                                amount: formattedZero,
+                              })
+                            : t('public.checkout.v2.ctaClickTriggerPaid')}
+                        </span>
+                      </p>
                     </div>
-                  </div>
-                </>
+                  </section>
+                </div>
               ) : null}
-
-              <Separator />
-
-              <label
-                htmlFor="checkout-marketing-consent"
-                className="flex min-h-10 cursor-pointer items-start gap-2.5 text-sm leading-snug text-foreground"
-              >
-                <input
-                  id="checkout-marketing-consent"
-                  name="marketingConsent"
-                  type="checkbox"
-                  className="mt-0.5 size-4 shrink-0 rounded border-input accent-primary"
-                  checked={marketingConsent}
-                  onChange={(event) => setMarketingConsent(event.target.checked)}
-                />
-                <span>{t('public.checkout.marketingConsent')}</span>
-              </label>
-
-              <Button
-                type="submit"
-                size="lg"
-                className="w-full tabular-nums"
-                disabled={submitting || !selectedPrice}
-              >
-                {submitting ? (
-                  <Loader2 className="size-4 animate-spin" aria-hidden="true" />
-                ) : null}
-                <span>{submitLabel}</span>
-                {!submitting && !isFreeSubmission ? (
-                  <ArrowRight className="size-4" aria-hidden="true" />
-                ) : null}
-              </Button>
-            </CardContent>
-          </Card>
-        </form>
-      </div>
+            </form>
+          )}
+        </div>
+      )}
     </PublicLayout>
   );
 }

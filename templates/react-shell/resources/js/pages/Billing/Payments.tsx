@@ -1,4 +1,4 @@
-import { Head } from '@inertiajs/react';
+import { Head, Link } from '@inertiajs/react';
 import {
   CircleCheck,
   CircleX,
@@ -19,6 +19,7 @@ import {
   CardTitle,
   Table,
 } from '@/components/ui';
+import { BillingSubNav } from '@/components/billing/BillingSubNav';
 import AppLayout from '@/layouts/AppLayout';
 import { useI18n } from '@/hooks/useI18n';
 import type {
@@ -81,6 +82,8 @@ export function BillingPayments(props: BillingOverviewPageProps) {
           <p className="text-sm text-muted-foreground">{t('billing.payments.description')}</p>
         </header>
 
+        <BillingSubNav />
+
         <Card>
           <CardHeader>
             <CardTitle as="h2">{t('billing.payments.historyTitle')}</CardTitle>
@@ -95,12 +98,20 @@ export function BillingPayments(props: BillingOverviewPageProps) {
 
           <CardContent className="grid gap-4">
             {props.payments.length === 0 ? (
-              <div className="flex flex-col items-center gap-2 rounded-lg border border-dashed border-border px-6 py-10 text-center">
+              <div className="flex flex-col items-center gap-3 rounded-lg border border-dashed border-border px-6 py-10 text-center">
                 <ReceiptText className="size-6 text-muted-foreground" aria-hidden="true" />
-                <p className="text-sm font-medium">{t('billing.payments.emptyTitle')}</p>
-                <p className="text-sm text-muted-foreground">
-                  {t('billing.payments.emptyDescription')}
-                </p>
+                <div className="grid gap-1">
+                  <p className="text-sm font-medium">{t('billing.payments.emptyTitle')}</p>
+                  <p className="text-sm text-muted-foreground">
+                    {t('billing.payments.emptyDescription')}
+                  </p>
+                </div>
+                <Link
+                  href="/billing/plans"
+                  className="mt-1 inline-flex min-h-10 items-center justify-center rounded-md bg-primary px-4 text-sm font-medium text-primary-foreground transition-colors hover:bg-primary/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
+                >
+                  {t('billing.rcd.paymentsEmptyCta')}
+                </Link>
               </div>
             ) : (
               <Table caption={t('billing.payments.caption')}>

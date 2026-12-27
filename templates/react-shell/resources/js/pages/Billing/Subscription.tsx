@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { Head, Link, router } from '@inertiajs/react';
 import {
+  ArrowRight,
   Ban,
   CalendarClock,
   CircleCheck,
@@ -8,11 +9,15 @@ import {
   CreditCard,
   ExternalLink,
   Gift,
+  Lock,
+  MessageSquare,
   PauseCircle,
+  Repeat,
   TriangleAlert,
   XCircle,
 } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
+import { BillingSubNav } from '@/components/billing/BillingSubNav';
 import {
   Alert,
   AlertDescription,
@@ -25,6 +30,7 @@ import {
   CardHeader,
   CardTitle,
   Dialog,
+  Label,
   Table,
 } from '@/components/ui';
 import AppLayout from '@/layouts/AppLayout';
@@ -74,6 +80,9 @@ const PAYMENT_METHOD_KEYS: Record<PaymentMethodKindDto, string> = {
   boleto: 'billing.common.boleto',
   other: 'billing.common.other',
 };
+
+const CANCEL_REASON_MAX_LENGTH = 500;
+const VISIBLE_LOST_ENTITLEMENTS = 6;
 
 const ACTIVE_SUBSCRIPTION_STATUSES = new Set<string>([
   'active',
@@ -140,6 +149,7 @@ export function BillingSubscription(props: BillingOverviewPageProps) {
   const [portalError, setPortalError] = useState<string | null>(null);
   const [cancelOpen, setCancelOpen] = useState(false);
   const [cancelAtPeriodEndChoice, setCancelAtPeriodEndChoice] = useState(true);
+  const [cancelReason, setCancelReason] = useState('');
 
   const subscription: SubscriptionDto | null =
     props.subscriptions.find((sub) => ACTIVE_SUBSCRIPTION_STATUSES.has(sub.status)) ??
@@ -185,6 +195,7 @@ export function BillingSubscription(props: BillingOverviewPageProps) {
 
   function openCancelDialog(): void {
     setCancelError(null);
+    setCancelReason('');
     setCancelAtPeriodEndChoice(canCancelAtPeriodEnd);
     setCancelOpen(true);
   }
@@ -197,16 +208,21 @@ export function BillingSubscription(props: BillingOverviewPageProps) {
     setCancelError(null);
     setCancelProcessing(true);
     try {
+      const trimmedReason = cancelReason.trim().slice(0, CANCEL_REASON_MAX_LENGTH);
+      const body: Record<string, unknown> = {
+        provider: current.provider,
+        environment: current.environment,
+        providerSubscriptionId: current.providerSubscriptionId,
+        atPeriodEnd: canCancelAtPeriodEnd ? cancelAtPeriodEndChoice : false,
+      };
+      if (trimmedReason !== '') {
+        body.reason = trimmedReason;
+      }
       const response = await fetch('/billing/subscription/cancel', {
         method: 'POST',
         headers: csrfHeaders(),
         credentials: 'same-origin',
-        body: JSON.stringify({
-          provider: current.provider,
-          environment: current.environment,
-          providerSubscriptionId: current.providerSubscriptionId,
-          atPeriodEnd: canCancelAtPeriodEnd ? cancelAtPeriodEndChoice : false,
-        }),
+        body: JSON.stringify(body),
       });
       const payload: unknown = await response.json().catch(() => null);
       if (!response.ok) {
@@ -264,6 +280,15 @@ export function BillingSubscription(props: BillingOverviewPageProps) {
   const StatusIcon = statusAppearance?.icon ?? CircleDashed;
 
   const cancelAtPeriodEndSelected = canCancelAtPeriodEnd && cancelAtPeriodEndChoice;
+  const activeEntitlements = props.entitlements.filter(
+    (entry) => entitlementState(entry) === 'active',
+  );
+  const visibleLostEntitlements = activeEntitlements.slice(0, VISIBLE_LOST_ENTITLEMENTS);
+  const extraLostEntitlementsCount = Math.max(
+    0,
+    activeEntitlements.length - VISIBLE_LOST_ENTITLEMENTS,
+  );
+  const currentPlanName = subscription?.planKey ?? t('billing.subscription.defaultName');
 
   return (
     <AppLayout>
@@ -289,21 +314,28 @@ export function BillingSubscription(props: BillingOverviewPageProps) {
           </Link>
         </header>
 
+        <BillingSubNav />
+
         {!subscription ? (
           <Card>
             <CardHeader>
-              <CardTitle as="h2">{t('billing.subscription.noActiveTitle')}</CardTitle>
+              <CardTitle as="h2">{t('billing.rcd.subscriptionEmptyTitle')}</CardTitle>
               <CardDescription>
-                {t('billing.subscription.noActiveDescription')}
+                {t('billing.rcd.subscriptionEmptyDescription')}
               </CardDescription>
             </CardHeader>
-            <CardFooter>
+            <CardFooter className="flex-col items-start gap-2">
               <Link
                 href="/billing/plans"
                 className="inline-flex min-h-10 items-center justify-center gap-2 rounded-md bg-primary px-4 text-sm font-medium text-primary-foreground transition-colors hover:bg-primary/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
               >
-                {t('nav.plans')}
+                {t('billing.rcd.subscriptionEmptyCta')}
+                <ArrowRight className="size-4" aria-hidden="true" />
               </Link>
+              <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
+                <Lock className="size-3.5 shrink-0" aria-hidden="true" />
+                <span>{t('billing.rcd.subscriptionEmptyTrigger')}</span>
+              </p>
             </CardFooter>
           </Card>
         ) : (
@@ -510,6 +542,75 @@ export function BillingSubscription(props: BillingOverviewPageProps) {
           }
         >
           <div className="grid gap-4">
+            <div className="grid gap-2 rounded-lg border border-warning/40 bg-warning/10 p-3.5 text-sm">
+              <p className="font-semibold text-foreground">{t('billing.rcd.cancelLossTitle')}</p>
+              <p className="text-xs text-foreground/90 tabular-nums">
+                {subscription?.currentPeriodEnd
+                  ? t('billing.rcd.cancelLossSummaryWithDate', {
+                      plan: currentPlanName,
+                      date: formatDate(subscription.currentPeriodEnd),
+                      count: activeEntitlements.length,
+                    })
+                  : t('billing.rcd.cancelLossSummaryNoDate', {
+                      plan: currentPlanName,
+                      count: activeEntitlements.length,
+                    })}
+              </p>
+              {visibleLostEntitlements.length > 0 ? (
+                <ul className="flex flex-wrap gap-1.5">
+                  {visibleLostEntitlements.map((item) => (
+                    <li
+                      key={item.id}
+                      className="rounded-md border border-border bg-background px-2 py-0.5 font-mono text-xs text-foreground"
+                    >
+                      {item.featureKey}
+                    </li>
+                  ))}
+                  {extraLostEntitlementsCount > 0 ? (
+                    <li className="rounded-md border border-border bg-background px-2 py-0.5 text-xs text-muted-foreground tabular-nums">
+                      {t('billing.rcd.cancelLossMoreCount', { count: extraLostEntitlementsCount })}
+                    </li>
+                  ) : null}
+                </ul>
+              ) : null}
+              <p className="text-xs text-muted-foreground">
+                {cancelAtPeriodEndSelected && subscription?.currentPeriodEnd
+                  ? t('billing.rcd.cancelLossPeriodEndNote', {
+                      date: formatDate(subscription.currentPeriodEnd),
+                    })
+                  : t('billing.rcd.cancelLossImmediateNote')}
+              </p>
+            </div>
+
+            <div className="grid gap-2.5 rounded-lg border border-border bg-muted/40 p-3.5">
+              <div className="grid gap-0.5">
+                <p className="text-sm font-semibold text-foreground">
+                  {t('billing.rcd.cancelAlternativesTitle')}
+                </p>
+                <p className="text-xs text-muted-foreground">
+                  {t('billing.rcd.cancelAlternativesDescription')}
+                </p>
+              </div>
+              <div className="flex flex-wrap gap-2">
+                <Link
+                  href="/billing/plans"
+                  onClick={() => setCancelOpen(false)}
+                  className="inline-flex min-h-10 items-center justify-center gap-1.5 rounded-md border border-input bg-background px-3 text-sm font-medium text-foreground transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
+                >
+                  <Repeat className="size-3.5 shrink-0" aria-hidden="true" />
+                  {t('billing.rcd.cancelAlternativeSwitchPlan')}
+                </Link>
+                <Link
+                  href="/chat?mode=support"
+                  onClick={() => setCancelOpen(false)}
+                  className="inline-flex min-h-10 items-center justify-center gap-1.5 rounded-md border border-input bg-background px-3 text-sm font-medium text-foreground transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
+                >
+                  <MessageSquare className="size-3.5 shrink-0" aria-hidden="true" />
+                  {t('billing.rcd.cancelAlternativeSupport')}
+                </Link>
+              </div>
+            </div>
+
             {canCancelAtPeriodEnd ? (
               <fieldset className="grid gap-2">
                 <legend className="text-sm font-medium text-foreground">
@@ -571,6 +672,26 @@ export function BillingSubscription(props: BillingOverviewPageProps) {
                 </AlertDescription>
               </Alert>
             ) : null}
+
+            <div className="grid gap-1.5">
+              <Label htmlFor="cancel-reason">{t('billing.rcd.cancelReasonLabel')}</Label>
+              <textarea
+                id="cancel-reason"
+                value={cancelReason}
+                onChange={(event) => setCancelReason(event.target.value)}
+                name="reason"
+                rows={3}
+                maxLength={CANCEL_REASON_MAX_LENGTH}
+                placeholder={t('billing.rcd.cancelReasonPlaceholder')}
+                className="flex min-h-20 w-full rounded-md border border-input bg-background px-3 py-2 text-base text-foreground shadow-sm transition-colors placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background disabled:cursor-not-allowed disabled:opacity-50 md:text-sm"
+              />
+              <p className="text-end text-xs text-muted-foreground tabular-nums">
+                {t('billing.rcd.cancelReasonCount', {
+                  count: cancelReason.length,
+                  max: CANCEL_REASON_MAX_LENGTH,
+                })}
+              </p>
+            </div>
 
             {cancelError ? (
               <p className="text-sm font-medium text-destructive" role="alert">

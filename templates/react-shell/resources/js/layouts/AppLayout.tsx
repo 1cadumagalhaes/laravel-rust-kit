@@ -5,8 +5,17 @@ import ChatWidget from '@/components/chat/ChatWidget';
 import { ConsentBanner } from '@/components/privacy/ConsentBanner';
 import AppSidebar from '@/components/shell/AppSidebar';
 import FlashBanner from '@/components/shell/FlashBanner';
+import PullToRefresh from '@/components/shell/PullToRefresh';
 import { useI18n } from '@/hooks/useI18n';
 import { useShell } from '@/hooks/useShell';
+import { cn } from '@/lib/utils';
+
+const MAX_WIDTH_CLASS: Record<'5xl' | '6xl' | '7xl' | 'full', string> = {
+  '5xl': 'max-w-5xl',
+  '6xl': 'max-w-6xl',
+  '7xl': 'max-w-[1440px]',
+  full: 'max-w-none',
+};
 
 /** A live toast must never stay on top of bottom-right content forever. */
 const TOAST_AUTO_DISMISS_MS = 8000;
@@ -48,11 +57,13 @@ function safeToastUrl(raw: string | null | undefined): string {
 
 export interface AppLayoutProps {
   children?: ReactNode;
+  maxWidth?: '5xl' | '6xl' | '7xl' | 'full';
 }
 
-export function AppLayout({ children }: AppLayoutProps) {
+export function AppLayout({ children, maxWidth = '5xl' }: AppLayoutProps) {
   const { t } = useI18n();
   const { page, user, activeToast, dismissToast } = useShell();
+  const maxWidthClass = MAX_WIDTH_CLASS[maxWidth];
 
   const showChatWidget = (() => {
     if (!user) {
@@ -90,6 +101,7 @@ export function AppLayout({ children }: AppLayoutProps) {
 
       <div className="flex min-w-0 flex-1 flex-col md:p-2 md:ps-0">
         <div className="flex min-h-0 flex-1 flex-col bg-background md:rounded-xl md:border md:border-sidebar-border/80 md:shadow-2xs">
+          <PullToRefresh />
           <FlashBanner className="mx-4 mt-4 sm:mx-6" />
 
           <main
@@ -97,7 +109,7 @@ export function AppLayout({ children }: AppLayoutProps) {
             tabIndex={-1}
             className="flex-1 px-4 py-6 focus-visible:outline-none sm:px-6 lg:px-8"
           >
-            <div className="mx-auto w-full max-w-5xl">{children}</div>
+            <div className={cn('mx-auto w-full', maxWidthClass)}>{children}</div>
           </main>
         </div>
       </div>

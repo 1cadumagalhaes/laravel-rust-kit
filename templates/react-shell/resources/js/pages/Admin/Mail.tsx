@@ -1,36 +1,26 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Head } from '@inertiajs/react';
+import { Head, router } from '@inertiajs/react';
+import { CheckCircle2, Info, TriangleAlert } from 'lucide-react';
 import {
-  CheckCircle2,
-  Eye,
-  Mail as MailIcon,
-  RefreshCw,
-  Save,
-  Send,
-  TriangleAlert,
-} from 'lucide-react';
-import {
-  Alert,
-  AlertDescription,
-  AlertTitle,
-  Badge,
-  Button,
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-  Input,
-  Label,
-  Switch,
-  Tabs,
-  type TabItem,
-} from '@/components/ui';
+  buildDefaultSampleVariables,
+  EmailComposerPane,
+  EmailPreviewPane,
+  EmailTemplateSelector,
+  EmailTestSendPanel,
+  type EditorSnapshot,
+  type PreviewStatus,
+  type StudioActiveField,
+  type StudioPane,
+  type TemplateSelectorItem,
+  type TemplateStatusKind,
+} from '@/components/mail';
+import { Alert, AlertDescription } from '@/components/ui';
 import AppLayout from '@/layouts/AppLayout';
 import { useI18n } from '@/hooks/useI18n';
+import { useShell } from '@/hooks/useShell';
+import { cn } from '@/lib/utils';
 import { isValidEmail } from '@/lib/validation';
 import { csrfHeaders, extractErrorMessage } from '@/lib/webauthn';
-import { cn } from '@/lib/utils';
 import type {
   AdminMailPageProps,
   EmailTemplateDto,
@@ -42,6 +32,11 @@ export type AdminMailProps = AdminMailPageProps & {
   mailDriver?: string | null;
 };
 
+const MAX_SUBJECT_LENGTH = 200;
+const MAX_BODY_LENGTH = 32768;
+const PREVIEW_DEBOUNCE_MS = 400;
+const MAX_UNDO_HISTORY = 50;
+
 const KNOWN_TEMPLATE_KEYS = new Set([
   'welcome',
   'verify_email',
@@ -50,97 +45,24 @@ const KNOWN_TEMPLATE_KEYS = new Set([
   'pwyw_delivery',
 ]);
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null;
-}
-
-function parseTemplateDto(value: unknown): EmailTemplateDto | null {
-  if (!isRecord(value)) {
-    return null;
-  }
-  if (
-    typeof value.templateKey !== 'string' ||
-    typeof value.locale !== 'string' ||
-    typeof value.subject !== 'string' ||
-    typeof value.bodyMarkdown !== 'string' ||
-    typeof value.enabled !== 'boolean' ||
-    typeof value.isCustom !== 'boolean' ||
-    !Array.isArray(value.allowedVariables)
-  ) {
-    return null;
-  }
-  return {
-    id: typeof value.id === 'string' ? value.id : null,
-    templateKey: value.templateKey,
-    locale: value.locale,
-    subject: value.subject,
-    bodyMarkdown: value.bodyMarkdown,
-    enabled: value.enabled,
-    isCustom: value.isCustom,
-    allowedVariables: value.allowedVariables.filter((item): item is string => typeof item === 'string'),
-    updatedBy: typeof value.updatedBy === 'string' ? value.updatedBy : null,
-    updatedAt: typeof value.updatedAt === 'string' ? value.updatedAt : null,
-  };
-}
-
-function parsePreviewDto(value: unknown): EmailTemplatePreviewDto | null {
-  if (!isRecord(value)) {
-    return null;
-  }
-  if (
-    typeof value.templateKey !== 'string' ||
-    typeof value.locale !== 'string' ||
-    typeof value.subject !== 'string' ||
-    typeof value.html !== 'string' ||
-    typeof value.text !== 'string' ||
-    !Array.isArray(value.allowedVariables) ||
-    !Array.isArray(value.unknownVariables)
-  ) {
-    return null;
-  }
-  return {
-    templateKey: value.templateKey,
-    locale: value.locale,
-    subject: value.subject,
-    html: value.html,
-    text: value.text,
-    allowedVariables: value.allowedVariables.filter((item): item is string => typeof item === 'string'),
-    unknownVariables: value.unknownVariables.filter((item): item is string => typeof item === 'string'),
-  };
-}
-
-function parseTestEmailResult(value: unknown): SendTestEmailResultDto | null {
-  if (!isRecord(value) || value.ok !== true || !isRecord(value.result)) {
-    return null;
-  }
-  const result = value.result;
-  if (
-    typeof result.to !== 'string' ||
-    typeof result.templateKey !== 'string' ||
-    typeof result.locale !== 'string' ||
-    typeof result.subject !== 'string'
-  ) {
-    return null;
-  }
-  return {
-    to: result.to,
-    templateKey: result.templateKey,
-    locale: result.locale,
-    subject: result.subject,
-    messageId: typeof result.messageId === 'string' ? result.messageId : null,
-  };
+function cacheKey(key: string, loc: string): string {
+  return `${key}::${loc}`;
 }
 
 function findTemplate(
   templates: EmailTemplateDto[],
-  templateKey: string,
-  locale: string,
+  key: string,
+  loc: string,
 ): EmailTemplateDto | undefined {
-  return templates.find((item) => item.templateKey === templateKey && item.locale === locale);
+  return templates.find((entry) => entry.templateKey === key && entry.locale === loc);
 }
 
 export default function Mail(props: AdminMailProps) {
-  const { t, formatDate } = useI18n();
+  const { t } = useI18n();
+  const { hasPermission } = useShell();
+
+  const canManage = hasPermission('admin.mail.manage');
+  const activeDriverLabel = props.mailDriver?.trim() || t('admin.mail.driverConfigured');
 
   const supportedLocales = useMemo(
     () => (props.supportedLocales.length > 0 ? props.supportedLocales : ['en', 'pt-BR']),
@@ -154,211 +76,357 @@ export default function Mail(props: AdminMailProps) {
     return Array.from(new Set(props.templates.map((item) => item.templateKey)));
   }, [props.supportedKeys, props.templates]);
 
-  const initialLocale = supportedLocales[0] ?? 'en';
-  const initialKey = supportedKeys[0] ?? props.templates[0]?.templateKey ?? '';
+  const initialKey = supportedKeys[0] ?? props.templates[0]?.templateKey ?? 'welcome';
+  const initialLocale = supportedLocales[0] ?? props.templates[0]?.locale ?? 'en';
   const initialTemplate = findTemplate(props.templates, initialKey, initialLocale);
 
-  const [templates, setTemplates] = useState<EmailTemplateDto[]>(props.templates);
-  const [selectedLocale, setSelectedLocale] = useState<string>(initialLocale);
+  const [templatesList, setTemplatesList] = useState<EmailTemplateDto[]>(() => [...props.templates]);
   const [selectedKey, setSelectedKey] = useState<string>(initialKey);
+  const [selectedLocale, setSelectedLocale] = useState<string>(initialLocale);
+  const [subjectInput, setSubjectInput] = useState<string>(initialTemplate?.subject ?? '');
+  const [bodyInput, setBodyInput] = useState<string>(initialTemplate?.bodyMarkdown ?? '');
+  const [enabledInput, setEnabledInput] = useState<boolean>(initialTemplate?.enabled ?? true);
 
-  const [subject, setSubject] = useState<string>(initialTemplate?.subject ?? '');
-  const [bodyMarkdown, setBodyMarkdown] = useState<string>(initialTemplate?.bodyMarkdown ?? '');
-  const [enabled, setEnabled] = useState<boolean>(initialTemplate?.enabled ?? true);
+  const [activeField, setActiveField] = useState<StudioActiveField>('body');
+  const [activePane, setActivePane] = useState<StudioPane>('composer');
 
-  const [saving, setSaving] = useState(false);
-  const [saveSuccess, setSaveSuccess] = useState<string>('');
-  const [saveError, setSaveError] = useState<string>('');
-
-  const [preview, setPreview] = useState<EmailTemplatePreviewDto | null>(null);
-  const [previewLoading, setPreviewLoading] = useState(false);
-  const [previewError, setPreviewError] = useState<string>('');
-  const [previewTab, setPreviewTab] = useState<string>('html');
-
-  const [testRecipient, setTestRecipient] = useState<string>('');
-  const [testSending, setTestSending] = useState(false);
-  const [testSuccess, setTestSuccess] = useState<string>('');
-  const [testError, setTestError] = useState<string>('');
-
-  const subjectRef = useRef<HTMLInputElement>(null);
-  const bodyRef = useRef<HTMLTextAreaElement>(null);
-  const lastFocusedFieldRef = useRef<'subject' | 'body'>('body');
-  const previewSeqRef = useRef(0);
-  const skipNextDebounceRef = useRef(false);
-
-  useEffect(() => {
-    setTemplates(props.templates);
-  }, [props.templates]);
-
-  const selectedTemplate = useMemo(
-    () => findTemplate(templates, selectedKey, selectedLocale),
-    [templates, selectedKey, selectedLocale],
+  const [sampleVarsCache, setSampleVarsCache] = useState<Record<string, Record<string, string>>>(
+    () => ({
+      [cacheKey(initialKey, initialLocale)]: buildDefaultSampleVariables(
+        initialTemplate?.allowedVariables ?? [],
+        initialLocale,
+      ),
+    }),
   );
 
-  const activeDriverLabel =
-    props.mailDriver && props.mailDriver.trim() !== ''
-      ? props.mailDriver
-      : t('admin.mail.driverConfigured');
+  const [undoCount, setUndoCount] = useState(0);
+  const undoStackRef = useRef<EditorSnapshot[]>([]);
+  const lastSnapshotAtRef = useRef(0);
 
-  const loadPreview = useCallback(
+  const [preview, setPreview] = useState<EmailTemplatePreviewDto | null>(null);
+  const [previewStatus, setPreviewStatus] = useState<PreviewStatus>('idle');
+  const [previewError, setPreviewError] = useState('');
+
+  const [saving, setSaving] = useState(false);
+  const [saveStatus, setSaveStatus] = useState('');
+  const [errorMessage, setErrorMessage] = useState('');
+
+  const [testDialogOpen, setTestDialogOpen] = useState(false);
+  const [testRecipient, setTestRecipient] = useState('');
+  const [sendingTest, setSendingTest] = useState(false);
+  const [testResult, setTestResult] = useState<SendTestEmailResultDto | null>(null);
+  const [testError, setTestError] = useState('');
+
+  const previewTimerRef = useRef<number | null>(null);
+  const previewAbortRef = useRef<AbortController | null>(null);
+  const previewSeqRef = useRef(0);
+
+  useEffect(() => {
+    setTemplatesList([...props.templates]);
+  }, [props.templates]);
+
+  const currentTemplate = useMemo<EmailTemplateDto | null>(
+    () => findTemplate(templatesList, selectedKey, selectedLocale) ?? null,
+    [templatesList, selectedKey, selectedLocale],
+  );
+
+  const allowedVariables = useMemo<string[]>(
+    () => currentTemplate?.allowedVariables ?? [],
+    [currentTemplate],
+  );
+
+  const activeSampleVariables = useMemo<Record<string, string>>(() => {
+    const id = cacheKey(selectedKey, selectedLocale);
+    return sampleVarsCache[id] ?? buildDefaultSampleVariables(allowedVariables, selectedLocale);
+  }, [sampleVarsCache, selectedKey, selectedLocale, allowedVariables]);
+
+  const dirty =
+    currentTemplate !== null &&
+    (subjectInput !== currentTemplate.subject ||
+      bodyInput !== currentTemplate.bodyMarkdown ||
+      enabledInput !== currentTemplate.enabled);
+
+  function templateLabel(key: string): string {
+    return KNOWN_TEMPLATE_KEYS.has(key) ? t(`admin.mail.templateNames.${key}`) : key;
+  }
+
+  function templateStatus(entry: EmailTemplateDto | undefined): {
+    status: TemplateStatusKind;
+    label: string;
+  } {
+    if (entry?.isCustom && !entry.enabled) {
+      return { status: 'disabled', label: t('admin.mail.studio.statusDisabled') };
+    }
+    if (entry?.isCustom) {
+      return { status: 'custom', label: t('admin.mail.studio.statusCustom') };
+    }
+    return { status: 'default', label: t('admin.mail.studio.statusDefault') };
+  }
+
+  const selectorItems: TemplateSelectorItem[] = supportedKeys.map((key) => {
+    const entry = findTemplate(templatesList, key, selectedLocale);
+    const meta = templateStatus(entry);
+    return {
+      key,
+      label: templateLabel(key),
+      status: meta.status,
+      statusLabel: meta.label,
+    };
+  });
+
+  const pushUndoSnapshot = useCallback((snap: EditorSnapshot, force = false): void => {
+    const now = Date.now();
+    if (!force && now - lastSnapshotAtRef.current < 600) {
+      return;
+    }
+    const stack = undoStackRef.current;
+    const top = stack[stack.length - 1];
+    if (top && top.subject === snap.subject && top.body === snap.body) {
+      return;
+    }
+    stack.push(snap);
+    if (stack.length > MAX_UNDO_HISTORY) {
+      stack.shift();
+    }
+    lastSnapshotAtRef.current = now;
+    setUndoCount(stack.length);
+  }, []);
+
+  const recordActionSnapshot = useCallback((): void => {
+    pushUndoSnapshot({ subject: subjectInput, body: bodyInput }, true);
+  }, [pushUndoSnapshot, subjectInput, bodyInput]);
+
+  const cancelPendingPreview = useCallback((): void => {
+    if (previewTimerRef.current !== null) {
+      window.clearTimeout(previewTimerRef.current);
+      previewTimerRef.current = null;
+    }
+    if (previewAbortRef.current !== null) {
+      previewAbortRef.current.abort();
+      previewAbortRef.current = null;
+    }
+  }, []);
+
+  const runPreviewWith = useCallback(
     async (
-      templateKey: string,
-      locale: string,
-      nextSubject: string,
-      nextBodyMarkdown: string,
+      key: string,
+      loc: string,
+      subject: string,
+      bodyMarkdown: string,
+      variables: Record<string, string>,
     ): Promise<void> => {
-      if (templateKey === '') {
-        return;
+      if (previewTimerRef.current !== null) {
+        window.clearTimeout(previewTimerRef.current);
+        previewTimerRef.current = null;
       }
+      if (previewAbortRef.current !== null) {
+        previewAbortRef.current.abort();
+      }
+      const controller = new AbortController();
+      previewAbortRef.current = controller;
       const seq = previewSeqRef.current + 1;
       previewSeqRef.current = seq;
-      setPreviewLoading(true);
+
+      setPreviewStatus('loading');
       setPreviewError('');
+
       try {
         const response = await fetch('/admin/mail/preview', {
           method: 'POST',
           credentials: 'same-origin',
           headers: csrfHeaders(),
+          signal: controller.signal,
           body: JSON.stringify({
-            templateKey,
-            locale,
-            subject: nextSubject,
-            bodyMarkdown: nextBodyMarkdown,
+            templateKey: key,
+            locale: loc,
+            subject,
+            bodyMarkdown,
+            variables,
           }),
         });
-        const payload: unknown = await response.json().catch(() => null);
-        if (previewSeqRef.current !== seq) {
+
+        if (seq !== previewSeqRef.current) {
           return;
         }
-        if (!response.ok) {
+
+        const payload: unknown = await response.json().catch(() => null);
+        if (seq !== previewSeqRef.current) {
+          return;
+        }
+
+        if (!response.ok || payload === null || typeof payload !== 'object') {
+          setPreviewStatus('error');
           setPreviewError(extractErrorMessage(payload, t('admin.mail.previewError')));
           return;
         }
-        const parsed = parsePreviewDto(payload);
-        if (!parsed) {
-          setPreviewError(t('admin.mail.previewError'));
+
+        setPreview(payload as EmailTemplatePreviewDto);
+        setPreviewStatus('live');
+      } catch (error) {
+        if (error instanceof DOMException && error.name === 'AbortError') {
           return;
         }
-        setPreview(parsed);
-      } catch {
-        if (previewSeqRef.current === seq) {
-          setPreviewError(t('admin.mail.previewError'));
+        if (seq !== previewSeqRef.current) {
+          return;
         }
+        setPreviewStatus('error');
+        setPreviewError(t('admin.mail.previewError'));
       } finally {
-        if (previewSeqRef.current === seq) {
-          setPreviewLoading(false);
+        if (previewAbortRef.current === controller) {
+          previewAbortRef.current = null;
         }
       }
     },
     [t],
   );
 
-  // Sync editor values and load an immediate preview when selection changes.
-  useEffect(() => {
-    if (selectedKey === '') {
-      return;
-    }
-    const match = findTemplate(templates, selectedKey, selectedLocale);
-    const nextSubject = match?.subject ?? '';
-    const nextBody = match?.bodyMarkdown ?? '';
-    const nextEnabled = match?.enabled ?? true;
-    if (nextSubject !== subject || nextBody !== bodyMarkdown) {
-      skipNextDebounceRef.current = true;
-    }
-    setSubject(nextSubject);
-    setBodyMarkdown(nextBody);
-    setEnabled(nextEnabled);
-    setSaveSuccess('');
-    setSaveError('');
-    setTestSuccess('');
-    setTestError('');
-    void loadPreview(selectedKey, selectedLocale, nextSubject, nextBody);
-    // Only re-run when the user switches template key or locale.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selectedKey, selectedLocale]);
-
-  // Debounce live preview updates while editing subject or body.
-  useEffect(() => {
-    if (selectedKey === '') {
-      return;
-    }
-    if (skipNextDebounceRef.current) {
-      skipNextDebounceRef.current = false;
-      return;
-    }
-    const timer = window.setTimeout(() => {
-      void loadPreview(selectedKey, selectedLocale, subject, bodyMarkdown);
-    }, 350);
-    return () => {
-      window.clearTimeout(timer);
-    };
-  }, [subject, bodyMarkdown, selectedKey, selectedLocale, loadPreview]);
-
-  function localeLabel(locale: string): string {
-    if (locale === 'en') {
-      return t('admin.mail.localeEn');
-    }
-    if (locale === 'pt-BR') {
-      return t('admin.mail.localePtBr');
-    }
-    return locale;
-  }
-
-  function templateName(key: string): string {
-    return KNOWN_TEMPLATE_KEYS.has(key) ? t(`admin.mail.templateNames.${key}`) : key;
-  }
-
-  function insertVariable(variable: string): void {
-    const token = `{{${variable}}}`;
-    const target = lastFocusedFieldRef.current;
-
-    if (target === 'subject') {
-      const input = subjectRef.current;
-      const start = input?.selectionStart ?? subject.length;
-      const end = input?.selectionEnd ?? start;
-      const nextValue = `${subject.slice(0, start)}${token}${subject.slice(end)}`;
-      setSubject(nextValue);
-      requestAnimationFrame(() => {
-        const el = subjectRef.current;
-        if (el) {
-          el.focus();
-          const cursor = start + token.length;
-          el.setSelectionRange(cursor, cursor);
-        }
-      });
-      return;
-    }
-
-    const textarea = bodyRef.current;
-    const start = textarea?.selectionStart ?? bodyMarkdown.length;
-    const end = textarea?.selectionEnd ?? start;
-    const nextValue = `${bodyMarkdown.slice(0, start)}${token}${bodyMarkdown.slice(end)}`;
-    setBodyMarkdown(nextValue);
-    requestAnimationFrame(() => {
-      const el = bodyRef.current;
-      if (el) {
-        el.focus();
-        const cursor = start + token.length;
-        el.setSelectionRange(cursor, cursor);
+  const schedulePreview = useCallback(
+    (
+      key: string,
+      loc: string,
+      subject: string,
+      bodyMarkdown: string,
+      variables: Record<string, string>,
+      immediate = false,
+    ): void => {
+      if (previewTimerRef.current !== null) {
+        window.clearTimeout(previewTimerRef.current);
+        previewTimerRef.current = null;
       }
-    });
+      if (immediate) {
+        void runPreviewWith(key, loc, subject, bodyMarkdown, variables);
+        return;
+      }
+      previewTimerRef.current = window.setTimeout(() => {
+        previewTimerRef.current = null;
+        void runPreviewWith(key, loc, subject, bodyMarkdown, variables);
+      }, PREVIEW_DEBOUNCE_MS);
+    },
+    [runPreviewWith],
+  );
+
+  function handleSubjectChange(next: string): void {
+    pushUndoSnapshot({ subject: subjectInput, body: bodyInput }, false);
+    setSubjectInput(next);
+    schedulePreview(selectedKey, selectedLocale, next, bodyInput, activeSampleVariables);
   }
 
-  async function handleSave(): Promise<void> {
-    if (!selectedKey) {
-      return;
-    }
-    setSaveSuccess('');
-    setSaveError('');
+  function handleBodyChange(next: string): void {
+    pushUndoSnapshot({ subject: subjectInput, body: bodyInput }, false);
+    setBodyInput(next);
+    schedulePreview(selectedKey, selectedLocale, subjectInput, next, activeSampleVariables);
+  }
 
-    if (subject.trim() === '') {
-      setSaveError(t('admin.mail.validationSubjectRequired'));
-      subjectRef.current?.focus();
+  function undoEdit(): void {
+    const snap = undoStackRef.current.pop();
+    if (!snap) {
       return;
     }
-    if (bodyMarkdown.trim() === '') {
-      setSaveError(t('admin.mail.validationBodyRequired'));
-      bodyRef.current?.focus();
+    setUndoCount(undoStackRef.current.length);
+    lastSnapshotAtRef.current = 0;
+    setSubjectInput(snap.subject);
+    setBodyInput(snap.body);
+    schedulePreview(selectedKey, selectedLocale, snap.subject, snap.body, activeSampleVariables);
+  }
+
+  function ensureSampleVariables(key: string, loc: string): Record<string, string> {
+    const id = cacheKey(key, loc);
+    const existing = sampleVarsCache[id];
+    if (existing) {
+      return existing;
+    }
+    const entry = findTemplate(templatesList, key, loc);
+    const defaults = buildDefaultSampleVariables(entry?.allowedVariables ?? [], loc);
+    setSampleVarsCache((prev) => ({ ...prev, [id]: defaults }));
+    return defaults;
+  }
+
+  function updateSampleVariable(varName: string, value: string): void {
+    const id = cacheKey(selectedKey, selectedLocale);
+    const nextVars = { ...activeSampleVariables, [varName]: value };
+    setSampleVarsCache((prev) => ({ ...prev, [id]: nextVars }));
+    schedulePreview(selectedKey, selectedLocale, subjectInput, bodyInput, nextVars);
+  }
+
+  function resetSampleVariables(): void {
+    const id = cacheKey(selectedKey, selectedLocale);
+    const defaults = buildDefaultSampleVariables(allowedVariables, selectedLocale);
+    setSampleVarsCache((prev) => ({ ...prev, [id]: defaults }));
+    schedulePreview(selectedKey, selectedLocale, subjectInput, bodyInput, defaults, true);
+  }
+
+  function loadTemplateIntoEditor(key: string, loc: string): void {
+    cancelPendingPreview();
+    const entry = findTemplate(templatesList, key, loc);
+    const nextSubject = entry?.subject ?? '';
+    const nextBody = entry?.bodyMarkdown ?? '';
+    setSubjectInput(nextSubject);
+    setBodyInput(nextBody);
+    setEnabledInput(entry?.enabled ?? true);
+    undoStackRef.current = [];
+    lastSnapshotAtRef.current = 0;
+    setUndoCount(0);
+    setPreview(null);
+    setPreviewError('');
+    setSaveStatus('');
+    setErrorMessage('');
+    setTestResult(null);
+    setTestError('');
+    const vars = ensureSampleVariables(key, loc);
+    schedulePreview(key, loc, nextSubject, nextBody, vars, true);
+  }
+
+  function selectKey(key: string): void {
+    if (key === selectedKey) {
+      return;
+    }
+    setSelectedKey(key);
+    loadTemplateIntoEditor(key, selectedLocale);
+  }
+
+  function selectLocale(loc: string): void {
+    if (loc === selectedLocale) {
+      return;
+    }
+    setSelectedLocale(loc);
+    loadTemplateIntoEditor(selectedKey, loc);
+  }
+
+  function discardChanges(): void {
+    if (!currentTemplate) {
+      return;
+    }
+    setSubjectInput(currentTemplate.subject);
+    setBodyInput(currentTemplate.bodyMarkdown);
+    setEnabledInput(currentTemplate.enabled);
+    undoStackRef.current = [];
+    lastSnapshotAtRef.current = 0;
+    setUndoCount(0);
+    setSaveStatus('');
+    setErrorMessage('');
+    schedulePreview(
+      selectedKey,
+      selectedLocale,
+      currentTemplate.subject,
+      currentTemplate.bodyMarkdown,
+      activeSampleVariables,
+      true,
+    );
+  }
+
+  const saveTemplate = useCallback(async (): Promise<void> => {
+    if (!canManage || saving) {
+      return;
+    }
+    setErrorMessage('');
+    setSaveStatus('');
+
+    if (subjectInput.trim() === '') {
+      setErrorMessage(t('admin.mail.validationSubjectRequired'));
+      return;
+    }
+    if (bodyInput.trim() === '') {
+      setErrorMessage(t('admin.mail.validationBodyRequired'));
       return;
     }
 
@@ -371,66 +439,75 @@ export default function Mail(props: AdminMailProps) {
         body: JSON.stringify({
           templateKey: selectedKey,
           locale: selectedLocale,
-          subject,
-          bodyMarkdown,
-          enabled,
+          subject: subjectInput,
+          bodyMarkdown: bodyInput,
+          enabled: enabledInput,
         }),
       });
       const payload: unknown = await response.json().catch(() => null);
       if (!response.ok) {
-        setSaveError(extractErrorMessage(payload, t('admin.mail.saveError')));
+        setErrorMessage(extractErrorMessage(payload, t('admin.mail.saveError')));
         return;
       }
-      const savedTemplate =
-        isRecord(payload) && 'template' in payload ? parseTemplateDto(payload.template) : null;
-      if (savedTemplate) {
-        setTemplates((prev) => {
+      const record =
+        payload !== null && typeof payload === 'object'
+          ? (payload as { ok?: boolean; template?: EmailTemplateDto })
+          : null;
+      if (record?.template) {
+        const updated = record.template;
+        setTemplatesList((prev) => {
           const idx = prev.findIndex(
-            (item) =>
-              item.templateKey === savedTemplate.templateKey &&
-              item.locale === savedTemplate.locale,
+            (entry) =>
+              entry.templateKey === updated.templateKey && entry.locale === updated.locale,
           );
-          if (idx === -1) {
-            return [...prev, savedTemplate];
+          if (idx >= 0) {
+            const copy = [...prev];
+            copy[idx] = updated;
+            return copy;
           }
-          const copy = [...prev];
-          copy[idx] = savedTemplate;
-          return copy;
+          return [...prev, updated];
         });
+        if (updated.templateKey === selectedKey && updated.locale === selectedLocale) {
+          setSubjectInput(updated.subject);
+          setBodyInput(updated.bodyMarkdown);
+          setEnabledInput(updated.enabled);
+        }
       }
-      setSaveSuccess(t('admin.mail.saveSuccess'));
+      setSaveStatus(t('admin.mail.saveSuccess'));
+      router.reload({
+        only: ['templates'],
+      });
     } catch {
-      setSaveError(t('admin.mail.saveError'));
+      setErrorMessage(t('admin.mail.saveError'));
     } finally {
       setSaving(false);
     }
-  }
+  }, [canManage, saving, selectedKey, selectedLocale, subjectInput, bodyInput, enabledInput, t]);
 
-  async function handleSendTest(): Promise<void> {
-    if (!selectedKey) {
+  async function sendTestEmail(): Promise<void> {
+    if (!canManage || sendingTest) {
       return;
     }
-    setTestSuccess('');
+    setTestResult(null);
     setTestError('');
-
-    const recipient = testRecipient.trim();
-    if (!isValidEmail(recipient)) {
+    const to = testRecipient.trim();
+    if (!isValidEmail(to)) {
       setTestError(t('admin.mail.testEmailInvalid'));
       return;
     }
-
-    setTestSending(true);
+    setSendingTest(true);
     try {
       const response = await fetch('/admin/mail/test', {
         method: 'POST',
         credentials: 'same-origin',
         headers: csrfHeaders(),
         body: JSON.stringify({
-          to: recipient,
+          to,
           templateKey: selectedKey,
           locale: selectedLocale,
-          subject,
-          bodyMarkdown,
+          subject: subjectInput,
+          bodyMarkdown: bodyInput,
+          variables: activeSampleVariables,
         }),
       });
       const payload: unknown = await response.json().catch(() => null);
@@ -438,426 +515,225 @@ export default function Mail(props: AdminMailProps) {
         setTestError(extractErrorMessage(payload, t('admin.mail.testError')));
         return;
       }
-      const result = parseTestEmailResult(payload);
-      if (!result) {
-        setTestError(t('admin.mail.testError'));
-        return;
+      const record =
+        payload !== null && typeof payload === 'object'
+          ? (payload as { ok?: boolean; result?: SendTestEmailResultDto })
+          : null;
+      if (record?.result) {
+        setTestResult(record.result);
+      } else {
+        setTestResult({
+          to,
+          templateKey: selectedKey,
+          locale: selectedLocale,
+          subject: subjectInput,
+          messageId: null,
+        });
       }
-      setTestSuccess(
-        result.messageId
-          ? t('admin.mail.testSuccessWithId', { to: result.to, id: result.messageId })
-          : t('admin.mail.testSuccess', { to: result.to }),
-      );
     } catch {
       setTestError(t('admin.mail.testError'));
     } finally {
-      setTestSending(false);
+      setSendingTest(false);
     }
   }
 
-  const previewTabs: TabItem[] = [
-    { value: 'html', label: t('admin.mail.previewTabHtml') },
-    { value: 'text', label: t('admin.mail.previewTabText') },
-  ];
+  // Initial preview render on mount.
+  useEffect(() => {
+    void runPreviewWith(
+      initialKey,
+      initialLocale,
+      initialTemplate?.subject ?? '',
+      initialTemplate?.bodyMarkdown ?? '',
+      buildDefaultSampleVariables(initialTemplate?.allowedVariables ?? [], initialLocale),
+    );
+    return () => {
+      cancelPendingPreview();
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
-  const htmlPanel = preview ? (
-    <iframe
-      sandbox=""
-      srcDoc={preview.html}
-      title={t('admin.mail.previewFrameTitle')}
-      className="min-h-80 w-full rounded-md border border-border bg-white"
-    />
-  ) : null;
-
-  const textPanel = preview ? (
-    <pre className="max-h-96 overflow-auto whitespace-pre-wrap break-words rounded-md border border-border bg-muted p-4 font-mono text-xs">
-      {preview.text}
-    </pre>
-  ) : null;
+  // Global Ctrl/Cmd+S shortcut.
+  useEffect(() => {
+    function onGlobalKeydown(event: KeyboardEvent): void {
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's') {
+        if (canManage && !saving) {
+          event.preventDefault();
+          void saveTemplate();
+        }
+      }
+    }
+    window.addEventListener('keydown', onGlobalKeydown);
+    return () => {
+      window.removeEventListener('keydown', onGlobalKeydown);
+    };
+  }, [canManage, saving, saveTemplate]);
 
   return (
-    <AppLayout>
+    <AppLayout maxWidth="full">
       <Head title={t('admin.mail.title')} />
 
-      <div className="flex flex-col gap-6">
-        <header className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
-          <div className="grid gap-1">
-            <h1 className="text-2xl font-semibold tracking-tight">{t('admin.mail.title')}</h1>
-            <p className="text-sm text-muted-foreground">{t('admin.mail.description')}</p>
+      <div className="flex flex-col gap-5">
+        {!canManage ? (
+          <Alert variant="info" role="status">
+            <Info className="mt-0.5 size-4 shrink-0 text-info" aria-hidden="true" />
+            <AlertDescription className="text-sm text-foreground/90">
+              {t('admin.mail.description')}
+            </AlertDescription>
+          </Alert>
+        ) : null}
+
+        <EmailTemplateSelector
+          templates={selectorItems}
+          selectedKey={selectedKey}
+          supportedLocales={supportedLocales}
+          selectedLocale={selectedLocale}
+          enabled={enabledInput}
+          canManage={canManage}
+          dirty={dirty}
+          saving={saving}
+          activeDriverLabel={activeDriverLabel}
+          onSelectKey={selectKey}
+          onSelectLocale={selectLocale}
+          onEnabledChange={setEnabledInput}
+          onDiscard={discardChanges}
+          onSave={() => {
+            void saveTemplate();
+          }}
+          onOpenTest={() => {
+            setTestResult(null);
+            setTestError('');
+            setTestDialogOpen(true);
+          }}
+        />
+
+        {errorMessage ? (
+          <Alert variant="destructive" role="alert">
+            <TriangleAlert className="mt-0.5 size-4 shrink-0 text-destructive" aria-hidden="true" />
+            <AlertDescription className="text-sm text-foreground/90">{errorMessage}</AlertDescription>
+          </Alert>
+        ) : null}
+
+        {saveStatus ? (
+          <Alert variant="success" role="status">
+            <CheckCircle2 className="mt-0.5 size-4 shrink-0 text-success" aria-hidden="true" />
+            <AlertDescription className="text-sm text-foreground/90">{saveStatus}</AlertDescription>
+          </Alert>
+        ) : null}
+
+        {/* Narrow viewport (<xl) pane switch */}
+        <div
+          role="tablist"
+          aria-label={t('admin.mail.studio.paneSwitchLabel')}
+          className="inline-flex w-full items-center gap-1 rounded-lg bg-muted p-1 xl:hidden"
+        >
+          <button
+            id="mail-studio-tab-composer"
+            type="button"
+            role="tab"
+            aria-selected={activePane === 'composer'}
+            aria-controls="mail-studio-pane-composer"
+            className={cn(
+              'inline-flex min-h-9 flex-1 items-center justify-center rounded-md px-3 py-1.5 text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+              activePane === 'composer'
+                ? 'bg-background text-foreground shadow-sm'
+                : 'text-muted-foreground hover:text-foreground',
+            )}
+            onClick={() => setActivePane('composer')}
+          >
+            {t('admin.mail.studio.paneComposer')}
+          </button>
+          <button
+            id="mail-studio-tab-preview"
+            type="button"
+            role="tab"
+            aria-selected={activePane === 'preview'}
+            aria-controls="mail-studio-pane-preview"
+            className={cn(
+              'inline-flex min-h-9 flex-1 items-center justify-center rounded-md px-3 py-1.5 text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+              activePane === 'preview'
+                ? 'bg-background text-foreground shadow-sm'
+                : 'text-muted-foreground hover:text-foreground',
+            )}
+            onClick={() => setActivePane('preview')}
+          >
+            {t('admin.mail.studio.panePreview')}
+          </button>
+        </div>
+
+        {/* Split Studio Workspace */}
+        <div className="grid items-stretch gap-5 xl:grid-cols-12">
+          <div
+            id="mail-studio-pane-composer"
+            className={cn(
+              'min-w-0 xl:col-span-6 xl:flex xl:flex-col',
+              activePane === 'composer' ? 'flex flex-col' : 'hidden',
+            )}
+          >
+            <EmailComposerPane
+              subject={subjectInput}
+              body={bodyInput}
+              onSubjectChange={handleSubjectChange}
+              onBodyChange={handleBodyChange}
+              maxSubjectLength={MAX_SUBJECT_LENGTH}
+              maxBodyLength={MAX_BODY_LENGTH}
+              canManage={canManage}
+              allowedVariables={allowedVariables}
+              unknownVariables={preview?.unknownVariables ?? []}
+              sampleVariables={activeSampleVariables}
+              activeField={activeField}
+              canUndo={undoCount > 0}
+              onFocusField={setActiveField}
+              onBeforeActionEdit={recordActionSnapshot}
+              onUndo={undoEdit}
+              onUpdateSampleVariable={updateSampleVariable}
+              onResetSampleVariables={resetSampleVariables}
+            />
           </div>
-          <Badge variant="outline" className="w-fit gap-1.5 px-3 py-1.5 text-xs font-medium">
-            <MailIcon className="size-3.5 text-muted-foreground" aria-hidden="true" />
-            <span className="text-muted-foreground">{t('admin.mail.activeDriver')}:</span>
-            <code className="font-mono text-foreground">{activeDriverLabel}</code>
-          </Badge>
-        </header>
 
-        <div className="grid gap-6 lg:grid-cols-12">
-          <Card className="lg:col-span-4">
-            <CardHeader className="gap-3">
-              <CardTitle as="h2">{t('admin.mail.templatesHeading')}</CardTitle>
-              <div className="grid gap-2">
-                <span className="text-xs font-medium text-muted-foreground">
-                  {t('admin.mail.localeLabel')}
-                </span>
-                <div className="flex flex-wrap gap-2" role="group" aria-label={t('admin.mail.localeLabel')}>
-                  {supportedLocales.map((loc) => (
-                    <Button
-                      key={loc}
-                      type="button"
-                      size="sm"
-                      variant={selectedLocale === loc ? 'default' : 'outline'}
-                      aria-pressed={selectedLocale === loc}
-                      onClick={() => setSelectedLocale(loc)}
-                    >
-                      {localeLabel(loc)}
-                    </Button>
-                  ))}
-                </div>
-              </div>
-            </CardHeader>
-            <CardContent>
-              <ul className="grid gap-2">
-                {supportedKeys.map((key) => {
-                  const item = findTemplate(templates, key, selectedLocale);
-                  const isSelected = key === selectedKey;
-                  const isCustom = item?.isCustom ?? false;
-                  const isDisabled = isCustom && !(item?.enabled ?? true);
-
-                  return (
-                    <li key={key}>
-                      <button
-                        type="button"
-                        aria-current={isSelected ? 'true' : undefined}
-                        onClick={() => setSelectedKey(key)}
-                        className={cn(
-                          'flex w-full flex-col gap-2 rounded-lg border p-3 text-start transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background',
-                          isSelected
-                            ? 'border-primary bg-primary/5'
-                            : 'border-border bg-card hover:bg-accent/50',
-                        )}
-                      >
-                        <div className="flex items-start justify-between gap-2">
-                          <span className="text-sm font-medium text-foreground">
-                            {templateName(key)}
-                          </span>
-                          <div className="flex shrink-0 flex-wrap justify-end gap-1">
-                            <Badge variant={isCustom ? 'info' : 'secondary'}>
-                              {isCustom ? t('admin.mail.badgeCustom') : t('admin.mail.badgeDefault')}
-                            </Badge>
-                            {isDisabled ? (
-                              <Badge variant="warning">{t('admin.mail.badgeDisabled')}</Badge>
-                            ) : null}
-                          </div>
-                        </div>
-                        <code className="font-mono text-xs text-muted-foreground">{key}</code>
-                      </button>
-                    </li>
-                  );
-                })}
-              </ul>
-            </CardContent>
-          </Card>
-
-          <div className="flex flex-col gap-6 lg:col-span-8">
-            <Card>
-              <CardHeader>
-                <div className="flex flex-wrap items-start justify-between gap-2">
-                  <div className="grid gap-1">
-                    <CardTitle as="h2">{t('admin.mail.editorTitle')}</CardTitle>
-                    <CardDescription>{t('admin.mail.editorDescription')}</CardDescription>
-                  </div>
-                  {selectedTemplate?.updatedAt ? (
-                    <span className="text-xs text-muted-foreground tabular-nums">
-                      {t('admin.mail.updatedAtLabel', {
-                        date: formatDate(selectedTemplate.updatedAt),
-                      })}
-                    </span>
-                  ) : null}
-                </div>
-              </CardHeader>
-              <CardContent className="grid gap-5">
-                {!selectedTemplate ? (
-                  <p className="text-sm text-muted-foreground">
-                    {t('admin.mail.noTemplateSelected')}
-                  </p>
-                ) : (
-                  <>
-                    {saveSuccess ? (
-                      <Alert variant="success" role="status">
-                        <CheckCircle2
-                          className="mt-0.5 size-5 shrink-0 text-success"
-                          aria-hidden="true"
-                        />
-                        <AlertDescription className="text-foreground/90">
-                          {saveSuccess}
-                        </AlertDescription>
-                      </Alert>
-                    ) : null}
-                    {saveError ? (
-                      <Alert variant="destructive" role="alert">
-                        <TriangleAlert
-                          className="mt-0.5 size-5 shrink-0 text-destructive"
-                          aria-hidden="true"
-                        />
-                        <AlertDescription className="text-foreground/90">
-                          {saveError}
-                        </AlertDescription>
-                      </Alert>
-                    ) : null}
-
-                    <div className="flex items-start justify-between gap-4 rounded-lg border border-border bg-muted/30 p-4">
-                      <div className="grid gap-1">
-                        <Label htmlFor="mail-template-enabled">
-                          {t('admin.mail.enabledLabel')}
-                        </Label>
-                        <p className="text-xs text-muted-foreground">
-                          {t('admin.mail.enabledHint')}
-                        </p>
-                      </div>
-                      <Switch
-                        id="mail-template-enabled"
-                        checked={enabled}
-                        onCheckedChange={setEnabled}
-                      />
-                    </div>
-
-                    {selectedTemplate.allowedVariables.length > 0 ? (
-                      <div className="grid gap-2">
-                        <div className="grid gap-0.5">
-                          <span className="text-sm font-medium text-foreground">
-                            {t('admin.mail.variablesLabel')}
-                          </span>
-                          <p className="text-xs text-muted-foreground">
-                            {t('admin.mail.variablesHint')}
-                          </p>
-                        </div>
-                        <div className="flex flex-wrap gap-2">
-                          {selectedTemplate.allowedVariables.map((variable) => (
-                            <button
-                              key={variable}
-                              type="button"
-                              aria-label={t('admin.mail.insertVariableAria', { variable })}
-                              onClick={() => insertVariable(variable)}
-                              className="inline-flex min-h-8 items-center rounded-md border border-border bg-secondary px-2.5 py-1 font-mono text-xs text-secondary-foreground transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
-                            >
-                              {`{{${variable}}}`}
-                            </button>
-                          ))}
-                        </div>
-                      </div>
-                    ) : null}
-
-                    <form
-                      className="grid gap-4"
-                      noValidate
-                      onSubmit={(event) => {
-                        event.preventDefault();
-                        void handleSave();
-                      }}
-                    >
-                      <div className="grid gap-2">
-                        <Label htmlFor="mail-template-subject">{t('admin.mail.subjectLabel')}</Label>
-                        <Input
-                          ref={subjectRef}
-                          id="mail-template-subject"
-                          type="text"
-                          maxLength={200}
-                          value={subject}
-                          onChange={(event) => setSubject(event.target.value)}
-                          onFocus={() => {
-                            lastFocusedFieldRef.current = 'subject';
-                          }}
-                          placeholder={t('admin.mail.subjectPlaceholder')}
-                        />
-                      </div>
-
-                      <div className="grid gap-2">
-                        <Label htmlFor="mail-template-body">{t('admin.mail.bodyLabel')}</Label>
-                        <textarea
-                          ref={bodyRef}
-                          id="mail-template-body"
-                          maxLength={32768}
-                          value={bodyMarkdown}
-                          onChange={(event) => setBodyMarkdown(event.target.value)}
-                          onFocus={() => {
-                            lastFocusedFieldRef.current = 'body';
-                          }}
-                          placeholder={t('admin.mail.bodyPlaceholder')}
-                          className="min-h-56 w-full rounded-md border border-input bg-background px-3 py-2 font-mono text-sm text-foreground shadow-sm transition-colors placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background disabled:cursor-not-allowed disabled:opacity-50"
-                        />
-                      </div>
-
-                      <div className="flex flex-wrap items-center gap-2">
-                        <Button type="submit" disabled={saving}>
-                          {saving ? (
-                            <RefreshCw className="size-4 animate-spin" aria-hidden="true" />
-                          ) : (
-                            <Save className="size-4" aria-hidden="true" />
-                          )}
-                          {saving ? t('admin.mail.saving') : t('admin.mail.saveAction')}
-                        </Button>
-                        <Button
-                          type="button"
-                          variant="outline"
-                          disabled={previewLoading}
-                          onClick={() => {
-                            void loadPreview(selectedKey, selectedLocale, subject, bodyMarkdown);
-                          }}
-                        >
-                          <RefreshCw
-                            className={cn('size-4', previewLoading && 'animate-spin')}
-                            aria-hidden="true"
-                          />
-                          {t('admin.mail.previewRefresh')}
-                        </Button>
-                      </div>
-                    </form>
-                  </>
-                )}
-              </CardContent>
-            </Card>
-
-            <Card>
-              <CardHeader className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
-                <div className="grid gap-1">
-                  <CardTitle as="h2" className="flex items-center gap-2">
-                    <Eye className="size-4 text-muted-foreground" aria-hidden="true" />
-                    {t('admin.mail.previewTitle')}
-                  </CardTitle>
-                  <CardDescription>{t('admin.mail.previewDescription')}</CardDescription>
-                </div>
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  disabled={previewLoading || selectedKey === ''}
-                  onClick={() => {
-                    void loadPreview(selectedKey, selectedLocale, subject, bodyMarkdown);
-                  }}
-                >
-                  <RefreshCw
-                    className={cn('size-4', previewLoading && 'animate-spin')}
-                    aria-hidden="true"
-                  />
-                  {t('admin.mail.previewRefresh')}
-                </Button>
-              </CardHeader>
-              <CardContent className="grid gap-4">
-                {previewError ? (
-                  <Alert variant="destructive" role="alert">
-                    <TriangleAlert
-                      className="mt-0.5 size-5 shrink-0 text-destructive"
-                      aria-hidden="true"
-                    />
-                    <AlertDescription className="text-foreground/90">
-                      {previewError}
-                    </AlertDescription>
-                  </Alert>
-                ) : null}
-
-                {preview && preview.unknownVariables.length > 0 ? (
-                  <Alert variant="warning" role="status">
-                    <TriangleAlert
-                      className="mt-0.5 size-5 shrink-0 text-warning"
-                      aria-hidden="true"
-                    />
-                    <div className="grid gap-1">
-                      <AlertTitle>{t('admin.mail.previewUnknownVarsTitle')}</AlertTitle>
-                      <AlertDescription className="text-foreground/90">
-                        {t('admin.mail.previewUnknownVarsBody', {
-                          vars: preview.unknownVariables.join(', '),
-                        })}
-                      </AlertDescription>
-                    </div>
-                  </Alert>
-                ) : null}
-
-                {previewLoading && !preview ? (
-                  <p className="text-sm text-muted-foreground">{t('admin.mail.previewLoading')}</p>
-                ) : preview ? (
-                  <>
-                    <div className="grid gap-1 rounded-md border border-border bg-muted/40 px-3 py-2">
-                      <span className="text-xs font-medium text-muted-foreground">
-                        {t('admin.mail.previewSubjectLabel')}
-                      </span>
-                      <p className="text-sm font-medium text-foreground">{preview.subject}</p>
-                    </div>
-                    <Tabs
-                      value={previewTab}
-                      onValueChange={setPreviewTab}
-                      tabs={previewTabs}
-                      panels={{ html: htmlPanel, text: textPanel }}
-                    />
-                  </>
-                ) : (
-                  <p className="text-sm text-muted-foreground">{t('admin.mail.previewEmpty')}</p>
-                )}
-              </CardContent>
-            </Card>
-
-            <Card>
-              <CardHeader>
-                <CardTitle as="h2" className="flex items-center gap-2">
-                  <Send className="size-4 text-muted-foreground" aria-hidden="true" />
-                  {t('admin.mail.testTitle')}
-                </CardTitle>
-                <CardDescription>{t('admin.mail.testDescription')}</CardDescription>
-              </CardHeader>
-              <CardContent className="grid gap-4">
-                {testSuccess ? (
-                  <Alert variant="success" role="status">
-                    <CheckCircle2
-                      className="mt-0.5 size-5 shrink-0 text-success"
-                      aria-hidden="true"
-                    />
-                    <AlertDescription className="text-foreground/90">{testSuccess}</AlertDescription>
-                  </Alert>
-                ) : null}
-                {testError ? (
-                  <Alert variant="destructive" role="alert">
-                    <TriangleAlert
-                      className="mt-0.5 size-5 shrink-0 text-destructive"
-                      aria-hidden="true"
-                    />
-                    <AlertDescription className="text-foreground/90">{testError}</AlertDescription>
-                  </Alert>
-                ) : null}
-
-                <form
-                  className="flex flex-col gap-3 sm:flex-row sm:items-end"
-                  noValidate
-                  onSubmit={(event) => {
-                    event.preventDefault();
-                    void handleSendTest();
-                  }}
-                >
-                  <div className="grid min-w-0 flex-1 gap-2">
-                    <Label htmlFor="mail-test-recipient">
-                      {t('admin.mail.testRecipientLabel')}
-                    </Label>
-                    <Input
-                      id="mail-test-recipient"
-                      type="email"
-                      value={testRecipient}
-                      onChange={(event) => setTestRecipient(event.target.value)}
-                      placeholder={t('admin.mail.testRecipientPlaceholder')}
-                      autoComplete="email"
-                    />
-                  </div>
-                  <Button type="submit" disabled={testSending || selectedKey === ''}>
-                    {testSending ? (
-                      <RefreshCw className="size-4 animate-spin" aria-hidden="true" />
-                    ) : (
-                      <Send className="size-4" aria-hidden="true" />
-                    )}
-                    {testSending ? t('admin.mail.testSending') : t('admin.mail.testSendAction')}
-                  </Button>
-                </form>
-              </CardContent>
-            </Card>
+          <div
+            id="mail-studio-pane-preview"
+            className={cn(
+              'min-w-0 xl:col-span-6 xl:flex xl:flex-col',
+              activePane === 'preview' ? 'flex flex-col' : 'hidden',
+            )}
+          >
+            <EmailPreviewPane
+              preview={preview}
+              status={previewStatus}
+              errorMessage={previewError}
+              fallbackSubject={subjectInput}
+              sampleVariables={activeSampleVariables}
+              onRefresh={() => {
+                void runPreviewWith(
+                  selectedKey,
+                  selectedLocale,
+                  subjectInput,
+                  bodyInput,
+                  activeSampleVariables,
+                );
+              }}
+            />
           </div>
         </div>
+
+        {canManage ? (
+          <EmailTestSendPanel
+            open={testDialogOpen}
+            onOpenChange={setTestDialogOpen}
+            recipient={testRecipient}
+            onRecipientChange={setTestRecipient}
+            activeDriverLabel={activeDriverLabel}
+            templateLabel={templateLabel(selectedKey)}
+            selectedLocale={selectedLocale}
+            dirty={dirty}
+            sending={sendingTest}
+            testResult={testResult}
+            testError={testError}
+            onSend={() => {
+              void sendTestEmail();
+            }}
+          />
+        ) : null}
       </div>
     </AppLayout>
   );
