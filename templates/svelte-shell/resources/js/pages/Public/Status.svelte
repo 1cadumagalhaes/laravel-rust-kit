@@ -94,7 +94,6 @@
     refreshing = true;
     router.reload({
       only: ['overall', 'checkedAt', 'components'],
-      preserveScroll: true,
       onFinish: () => {
         refreshing = false;
       },
@@ -198,8 +197,8 @@
 
       <div class="grid gap-4 sm:grid-cols-2">
         {#each components as component (component.key)}
-          {@const Icon = componentIcon(component.key)}
-          {@const healthy = component.status === 'operational'}
+          {const Icon = $derived(componentIcon(component.key))}
+          {const healthy = $derived(component.status === 'operational')}
           <Card>
             <CardHeader class="flex-row items-start justify-between gap-3 pb-3">
               <div class="flex min-w-0 items-center gap-3">

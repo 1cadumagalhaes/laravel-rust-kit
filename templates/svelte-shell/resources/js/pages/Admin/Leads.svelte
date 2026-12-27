@@ -318,8 +318,8 @@
             </CardDescription>
           </div>
           {#if appliedStatusFilter}
-            {@const activeMeta = statusMeta(appliedStatusFilter)}
-            {@const ActiveIcon = activeMeta.icon}
+            {const activeMeta = $derived(statusMeta(appliedStatusFilter))}
+            {const ActiveIcon = $derived(activeMeta.icon)}
             <Badge variant={activeMeta.variant}>
               {#if ActiveIcon}
                 <ActiveIcon class="size-3.5 shrink-0" aria-hidden="true" />
@@ -355,8 +355,8 @@
               </thead>
               <tbody>
                 {#each leads as lead (lead.id)}
-                  {@const meta = statusMeta(lead.status)}
-                  {@const StatusIcon = meta.icon}
+                  {const meta = $derived(statusMeta(lead.status))}
+                  {const StatusIcon = $derived(meta.icon)}
                   <tr>
                     <td>
                       <div class="grid gap-0.5">

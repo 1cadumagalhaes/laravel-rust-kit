@@ -386,7 +386,7 @@
         enabled = saved.enabled;
       }
       saveFeedback = { variant: 'success', message: t('admin.mail.saved') };
-      router.reload({ only: ['templates'], preserveScroll: true });
+      router.reload({ only: ['templates'] });
     } catch {
       saveFeedback = { variant: 'destructive', message: t('admin.mail.saveError') };
     } finally {
@@ -528,8 +528,8 @@
         </CardHeader>
         <CardContent class="grid gap-1.5">
           {#each keys as key (key)}
-            {@const entry = findTemplate(key, selectedLocale)}
-            {@const isSelected = selectedKey === key}
+            {const entry = $derived(findTemplate(key, selectedLocale))}
+            {const isSelected = $derived(selectedKey === key)}
             <button
               type="button"
               aria-current={isSelected ? 'true' : undefined}

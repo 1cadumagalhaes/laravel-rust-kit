@@ -824,7 +824,7 @@
 <PublicLayout maxWidth="5xl" onLocaleChange={handleLocaleChange}>
   <div class="space-y-8">
     {#if grant !== null && grantMeta !== null}
-      {@const StatusIcon = grantMeta.icon}
+      {const StatusIcon = $derived(grantMeta.icon)}
       <div class="mx-auto max-w-3xl space-y-6">
         <div class="flex flex-wrap items-center justify-between gap-3">
           <div class="space-y-2">
@@ -1009,8 +1009,8 @@
 
             <div class="grid gap-4 sm:grid-cols-2 lg:grid-cols-1">
               {#each plans as plan (plan.id)}
-                {@const isSelected = selectedPlan?.planCode === plan.planCode}
-                {@const summary = priceSummaryForPlan(plan)}
+                {const isSelected = $derived(selectedPlan?.planCode === plan.planCode)}
+                {const summary = $derived(priceSummaryForPlan(plan))}
                 <button
                   type="button"
                   aria-pressed={isSelected}
@@ -1082,7 +1082,7 @@
                   class="flex flex-wrap gap-2"
                 >
                   {#each selectedPlanActivePrices as price (price.id)}
-                    {@const active = selectedPrice?.id === price.id}
+                    {const active = $derived(selectedPrice?.id === price.id)}
                     <button
                       type="button"
                       aria-pressed={active}
@@ -1175,9 +1175,10 @@
                               class="flex flex-wrap gap-2"
                             >
                               {#each pwywPresets as preset (preset)}
-                                {@const presetSelected = parsedAmountMinor === preset}
-                                {@const isSuggested =
-                                  preset > 0 && preset === selectedPrice.amount.minorUnits}
+                                {const presetSelected = $derived(parsedAmountMinor === preset)}
+                                {const isSuggested = $derived(
+                                  preset > 0 && preset === selectedPrice.amount.minorUnits,
+                                )}
                                 <button
                                   type="button"
                                   aria-pressed={presetSelected}
@@ -1314,7 +1315,7 @@
                             class="grid grid-cols-2 gap-2"
                           >
                             {#each availableProviders as providerId (providerId)}
-                              {@const active = effectiveProvider === providerId}
+                              {const active = $derived(effectiveProvider === providerId)}
                               <button
                                 type="button"
                                 aria-pressed={active}

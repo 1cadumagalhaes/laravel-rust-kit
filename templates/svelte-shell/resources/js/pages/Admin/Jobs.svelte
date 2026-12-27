@@ -160,7 +160,6 @@
       retryTarget = null;
       router.reload({
         only: ['jobs', 'failedJobs', 'jobsPagination', 'failedJobsPagination'],
-        preserveScroll: true,
       });
     } catch {
       retryFeedback = {
