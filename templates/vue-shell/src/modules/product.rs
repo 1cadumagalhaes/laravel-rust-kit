@@ -18,9 +18,7 @@ pub struct AppProductServiceProvider;
 impl ServiceProvider for AppProductServiceProvider {
     fn providers(&self, providers: &mut Providers) {
         providers.add(KitCoreServiceProvider);
-        if crate::config::kit::FRONTEND == "vue" {
-            providers.add(crate::modules::chat::ChatServiceProvider);
-        }
+        providers.add(crate::modules::chat::ChatServiceProvider);
         providers.add(crate::modules::projects::ProjectsServiceProvider);
     }
 

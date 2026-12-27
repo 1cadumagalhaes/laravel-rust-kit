@@ -681,6 +681,7 @@ const ALL_PAGE_PATHS: &[&str] = &[
     "Billing/Payments",
     "Billing/Plans",
     "Billing/Subscription",
+    "Chat/Index",
     "Dashboard",
     "Error",
     "Notifications/Index",
@@ -955,6 +956,93 @@ fn assert_pages_present(app_dir: &Path, frontend: &str) {
             "{frontend}: page with wrong extension: {rel}"
         );
     }
+}
+
+fn assert_chat_contract(app_dir: &Path, frontend: &str) {
+    let ext = match frontend {
+        "vue" => "vue",
+        "react" => "tsx",
+        "svelte" => "svelte",
+        other => panic!("unexpected frontend `{other}`"),
+    };
+    assert!(
+        ALL_PAGE_PATHS.contains(&"Chat/Index"),
+        "ALL_PAGE_PATHS must list Chat/Index"
+    );
+    let page = format!("resources/js/pages/Chat/Index.{ext}");
+    assert!(
+        app_dir.join(&page).is_file(),
+        "{frontend}: missing `{page}`"
+    );
+
+    let package_json: Value = serde_json::from_str(
+        &fs::read_to_string(app_dir.join("package.json")).expect("read package.json"),
+    )
+    .expect("parse package.json");
+    let echarts = package_json["dependencies"]["echarts"]
+        .as_str()
+        .unwrap_or_else(|| {
+            panic!("{frontend}: package.json must depend on echarts: {package_json}")
+        });
+    assert!(
+        echarts.starts_with("^6."),
+        "{frontend}: echarts must pin ^6.x, got `{echarts}`"
+    );
+    let lock_json: Value = serde_json::from_str(
+        &fs::read_to_string(app_dir.join("package-lock.json")).expect("read package-lock.json"),
+    )
+    .expect("parse package-lock.json");
+    assert!(
+        package_lock_names(&lock_json)
+            .iter()
+            .any(|name| name == "echarts"),
+        "{frontend}: package-lock.json must lock echarts"
+    );
+
+    // The Rust shell is shared by all three frontends, so chat must be wired
+    // unconditionally instead of behind a `FRONTEND == "vue"` gate.
+    for (rel, needle) in [
+        (
+            "src/modules/product.rs",
+            "providers.add(crate::modules::chat::ChatServiceProvider);",
+        ),
+        (
+            "src/routes/web.rs",
+            "crate::modules::chat::register_web_routes(route);",
+        ),
+    ] {
+        let source = fs::read_to_string(app_dir.join(rel))
+            .unwrap_or_else(|err| panic!("{frontend}: read {rel}: {err}"));
+        assert!(
+            source.contains(needle),
+            "{frontend}: {rel} must contain `{needle}`: {source}"
+        );
+        assert!(
+            !source.contains("FRONTEND == \"vue\""),
+            "{frontend}: {rel} must not gate chat on `FRONTEND == \"vue\"`: {source}"
+        );
+    }
+    let chat_module = fs::read_to_string(app_dir.join("src/modules/chat.rs"))
+        .expect("read src/modules/chat.rs");
+    for needle in [
+        "pub const COMPONENT_INDEX: &str = \"Chat/Index\";",
+        "pub const ROUTE_PREFIX: &str = \"/chat\";",
+        "pub fn register_web_routes",
+    ] {
+        assert!(
+            chat_module.contains(needle),
+            "{frontend}: src/modules/chat.rs must contain `{needle}`"
+        );
+    }
+
+    // `FRONTEND` stays behind as product metadata on every shell.
+    let kit_config =
+        fs::read_to_string(app_dir.join("src/config/kit.rs")).expect("read src/config/kit.rs");
+    let expected = format!("pub const FRONTEND: &str = \"{frontend}\";");
+    assert!(
+        kit_config.contains(&expected),
+        "{frontend}: src/config/kit.rs must keep `{expected}`: {kit_config}"
+    );
 }
 
 fn assert_no_cross_frontend_contamination(app_dir: &Path, frontend: &str) {
@@ -1263,6 +1351,7 @@ fn smoke_6_matrix_lean_all_three_frontends() {
             );
         }
         assert_no_cross_frontend_contamination(&personal_dir, frontend);
+        assert_chat_contract(&personal_dir, frontend);
         assert_package_slug(&personal_dir, &personal_name);
         let status = stdout_json(&run_cli(&[
             "status",
@@ -1350,6 +1439,7 @@ fn smoke_6_matrix_lean_all_three_frontends() {
             );
         }
         assert_no_cross_frontend_contamination(&orgs_dir, frontend);
+        assert_chat_contract(&orgs_dir, frontend);
         assert_package_slug(&orgs_dir, &orgs_name);
         let orgs_status = stdout_json(&run_cli(&[
             "status",
@@ -1476,6 +1566,7 @@ fn smoke_7_matrix_incremental_add_all_three_frontends() {
 
         assert_no_cross_frontend_contamination(&app_dir, frontend);
         assert_pages_present(&app_dir, frontend);
+        assert_chat_contract(&app_dir, frontend);
         assert_package_slug(&app_dir, &app_name);
 
         let status = stdout_json(&run_cli(&["status", "--app", app, "--json"]));
@@ -1540,6 +1631,7 @@ fn smoke_8_matrix_full_saas_all_three_frontends() {
         );
 
         assert_pages_present(&app_dir, frontend);
+        assert_chat_contract(&app_dir, frontend);
         let generated_dir = app_dir.join("resources/js/types/generated");
         let mut generated_ts = 0usize;
         for entry in fs::read_dir(&generated_dir).expect("read generated types") {
@@ -1548,7 +1640,9 @@ fn smoke_8_matrix_full_saas_all_three_frontends() {
                 generated_ts += 1;
             }
         }
-        assert_eq!(generated_ts, 124, "{frontend}: generated DTO count");
+        // Every shell ships the same generated TS surface; 125 mirrors
+        // `templates/*/resources/js/types/generated/*.ts`.
+        assert_eq!(generated_ts, 125, "{frontend}: generated DTO count");
         for required in [
             "index.ts",
             "admin.ts",
@@ -1812,6 +1906,7 @@ fn landing_opt_in_all_three_frontends() {
         assert!(inertia_mw.contains("lp_root_attrs"));
 
         assert_no_cross_frontend_contamination(&app_dir, frontend);
+        assert_chat_contract(&app_dir, frontend);
         assert_package_slug(&app_dir, &app_name);
 
         let status = stdout_json(&run_cli(&["status", "--app", app_arg, "--json"]));

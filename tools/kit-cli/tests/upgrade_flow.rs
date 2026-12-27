@@ -361,6 +361,53 @@ fn npm_check(app: &Path, label: &str, install_dependencies: bool) {
     );
 }
 
+/// Chat is core, not a Vue-only feature: the generated shell must wire the
+/// chat provider and its routes unconditionally on every frontend, and the
+/// `Chat/Index` page plus the ECharts dependency must be present.
+fn assert_chat_wired(app: &Path, frontend: &str) {
+    let ext = match frontend {
+        "vue" => "vue",
+        "react" => "tsx",
+        "svelte" => "svelte",
+        other => panic!("unexpected frontend `{other}`"),
+    };
+    let page = format!("resources/js/pages/Chat/Index.{ext}");
+    assert!(
+        app.join(&page).is_file(),
+        "{frontend}: missing `{page}` after upgrade"
+    );
+    for (rel, needle) in [
+        (
+            "src/modules/product.rs",
+            "providers.add(crate::modules::chat::ChatServiceProvider);",
+        ),
+        (
+            "src/routes/web.rs",
+            "crate::modules::chat::register_web_routes(route);",
+        ),
+    ] {
+        let source = String::from_utf8(read_file(&app.join(rel)))
+            .unwrap_or_else(|err| panic!("{frontend}: {rel} is not utf-8: {err}"));
+        assert!(
+            source.contains(needle),
+            "{frontend}: {rel} must keep `{needle}` after upgrade"
+        );
+        assert!(
+            !source.contains("FRONTEND == \"vue\""),
+            "{frontend}: {rel} must not gate chat on `FRONTEND == \"vue\"` after upgrade"
+        );
+    }
+    let package_json: Value =
+        serde_json::from_slice(&read_file(&app.join("package.json"))).expect("parse package.json");
+    let echarts = package_json["dependencies"]["echarts"]
+        .as_str()
+        .unwrap_or_else(|| panic!("{frontend}: package.json must depend on echarts after upgrade"));
+    assert!(
+        echarts.starts_with("^6."),
+        "{frontend}: echarts must stay ^6.x after upgrade, got `{echarts}`"
+    );
+}
+
 /// Apply warning-free user customizations and return the touched paths.
 ///
 /// Vue and Svelte take an HTML comment after the closing block (an SFC stays
@@ -521,6 +568,7 @@ fn upgrade_preserving_customizations(
     );
     assert_eq!(applied["filesToCreate"], json!([]));
     assert_files_match(app, &record);
+    assert_chat_wired(app, frontend);
     assert_healthy(app);
     cargo_check_all_targets(app, target_dir, &format!("{frontend} post-upgrade"));
     npm_check(app, frontend, true);

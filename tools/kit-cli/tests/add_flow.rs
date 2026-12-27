@@ -2539,6 +2539,76 @@ fn new_with_templates_emits_frontend_constant_in_kit_config() {
 }
 
 #[test]
+fn new_with_templates_wires_chat_for_every_frontend() {
+    for (frontend, ext) in [("vue", "vue"), ("react", "tsx"), ("svelte", "svelte")] {
+        let templates =
+            ops::embedded_templates_for_frontend(frontend).expect("embedded frontend templates");
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join(format!("{frontend}-chat-app"));
+        let opts = NewOptions {
+            name: Some("Chat Check".to_owned()),
+            account_mode: "both".to_owned(),
+            modules: vec!["auth".to_owned()],
+            billing_providers: vec![],
+            mail_driver: "log".to_owned(),
+            frontend: frontend.to_owned(),
+            landing: false,
+            kit_path: None,
+            dry_run: false,
+        };
+        ops::new_with_templates(&target, &opts, &templates)
+            .unwrap_or_else(|err| panic!("{frontend}: {err}"));
+
+        // Chat is core, so the page ships with every frontend shell.
+        let page = target.join(format!("resources/js/pages/Chat/Index.{ext}"));
+        assert!(page.is_file(), "{frontend}: missing {}", page.display());
+
+        // The shared Rust shell wires chat unconditionally: no vue-only gate.
+        for (rel, needle) in [
+            (
+                "src/modules/product.rs",
+                "providers.add(crate::modules::chat::ChatServiceProvider);",
+            ),
+            (
+                "src/routes/web.rs",
+                "crate::modules::chat::register_web_routes(route);",
+            ),
+        ] {
+            let source = fs::read_to_string(target.join(rel)).unwrap();
+            assert!(
+                source.contains(needle),
+                "{frontend}: {rel} must contain `{needle}`:\n{source}"
+            );
+            assert!(
+                !source.contains("FRONTEND == \"vue\""),
+                "{frontend}: {rel} must not gate chat on `FRONTEND == \"vue\"`:\n{source}"
+            );
+        }
+
+        let chat = fs::read_to_string(target.join("src/modules/chat.rs")).unwrap();
+        assert!(
+            chat.contains("pub const COMPONENT_INDEX: &str = \"Chat/Index\";"),
+            "{frontend}: chat module must render the Chat/Index page"
+        );
+        assert!(
+            chat.contains("pub const ROUTE_PREFIX: &str = \"/chat\";"),
+            "{frontend}: chat module must serve the /chat route prefix"
+        );
+
+        let package_json: Value =
+            serde_json::from_str(&fs::read_to_string(target.join("package.json")).unwrap())
+                .expect("parse package.json");
+        let echarts = package_json["dependencies"]["echarts"]
+            .as_str()
+            .unwrap_or_else(|| panic!("{frontend}: package.json must depend on echarts"));
+        assert!(
+            echarts.starts_with("^6."),
+            "{frontend}: echarts must pin ^6.x, got `{echarts}`"
+        );
+    }
+}
+
+#[test]
 fn manifest_parse_rejects_invalid_frontend() {
     let invalid = auth_manifest().replace("\"frontend\": \"vue\"", "\"frontend\": \"angular\"");
     let err = kit_cli::manifest::Manifest::parse(&invalid).unwrap_err();
