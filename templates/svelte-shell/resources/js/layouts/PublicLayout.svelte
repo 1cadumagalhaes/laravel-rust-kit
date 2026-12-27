@@ -1,20 +1,24 @@
 <script lang="ts">
   import { Link } from '@inertiajs/svelte';
-  import { Moon, Sun } from '@lucide/svelte';
+  import { Lock, Moon, Sun } from '@lucide/svelte';
   import type { Snippet } from 'svelte';
   import ConsentBanner from '@/components/privacy/ConsentBanner.svelte';
   import FlashBanner from '@/components/shell/FlashBanner.svelte';
   import PublicFooter from '@/components/shell/PublicFooter.svelte';
+  import PullToRefresh from '@/components/shell/PullToRefresh.svelte';
   import Button from '@/components/ui/Button.svelte';
   import { setLocaleOverride, useI18n } from '@/lib/i18n.svelte';
   import { useShell } from '@/lib/shell.svelte';
   import { useTheme } from '@/lib/theme.svelte';
   import { cn } from '@/lib/utils';
 
+  type PublicMaxWidth = 'md' | '3xl' | '5xl' | '6xl';
+
   interface Props {
     children?: Snippet;
-    maxWidth?: 'md' | '3xl' | '5xl';
+    maxWidth?: PublicMaxWidth;
     showAuthActions?: boolean;
+    checkoutMode?: boolean;
     onLocaleChange?: (locale: string) => void;
   }
 
@@ -22,6 +26,7 @@
     children,
     maxWidth = '5xl',
     showAuthActions = true,
+    checkoutMode = false,
     onLocaleChange = undefined,
   }: Props = $props();
 
@@ -47,7 +52,13 @@
   );
 
   const containerMaxClass = $derived(
-    maxWidth === 'md' ? 'max-w-md' : maxWidth === '3xl' ? 'max-w-3xl' : 'max-w-5xl',
+    maxWidth === 'md'
+      ? 'max-w-md'
+      : maxWidth === '3xl'
+        ? 'max-w-3xl'
+        : maxWidth === '6xl'
+          ? 'max-w-6xl'
+          : 'max-w-5xl',
   );
 
   const primaryActionClass =
@@ -57,10 +68,11 @@
 </script>
 
 <div class="flex min-h-dvh flex-col bg-background text-foreground">
+  <PullToRefresh />
   <a class="skip-link" href="#main-content">{t('app.skipToContent')}</a>
 
   <header class="border-b border-border/60 bg-background/95 px-4 py-3 backdrop-blur sm:px-6">
-    <div class="mx-auto flex w-full max-w-5xl flex-wrap items-center justify-between gap-3">
+    <div class={cn('mx-auto flex w-full flex-wrap items-center justify-between gap-3', containerMaxClass)}>
       <Link
         href="/"
         class="inline-flex min-h-10 items-center gap-2 rounded-md px-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
@@ -78,6 +90,15 @@
         aria-label={t('public.layout.navigationLabel')}
         class="flex flex-wrap items-center gap-2"
       >
+        {#if checkoutMode}
+          <span
+            class="inline-flex min-h-8 items-center gap-1.5 rounded-full border border-border/80 bg-muted/50 px-2.5 text-xs font-medium text-muted-foreground"
+          >
+            <Lock class="size-3.5 shrink-0 text-success" aria-hidden="true" />
+            <span>{t('public.checkout.v2.secureHeaderBadge')}</span>
+          </span>
+        {/if}
+
         <div
           role="group"
           aria-label={t('public.layout.localeLabel')}
@@ -125,7 +146,7 @@
           {/if}
         </Button>
 
-        {#if showAuthActions}
+        {#if showAuthActions && !checkoutMode}
           {#if shell.user !== null}
             <Link href="/dashboard" class={primaryActionClass}>
               {t('public.layout.dashboard')}
@@ -157,7 +178,7 @@
     </div>
   </main>
 
-  <PublicFooter />
+  <PublicFooter {checkoutMode} {maxWidth} />
 </div>
 
 <ConsentBanner />

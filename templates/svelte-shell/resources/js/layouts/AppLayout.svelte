@@ -6,14 +6,28 @@
   import ConsentBanner from '@/components/privacy/ConsentBanner.svelte';
   import AppSidebar from '@/components/shell/AppSidebar.svelte';
   import FlashBanner from '@/components/shell/FlashBanner.svelte';
+  import PullToRefresh from '@/components/shell/PullToRefresh.svelte';
   import { useI18n } from '@/lib/i18n.svelte';
   import { useShell } from '@/lib/shell.svelte';
+  import { cn } from '@/lib/utils';
+
+  type AppMaxWidth = '5xl' | '6xl' | '7xl' | 'full';
+
+  const MAX_WIDTH_CLASS: Record<AppMaxWidth, string> = {
+    '5xl': 'max-w-5xl',
+    '6xl': 'max-w-6xl',
+    '7xl': 'max-w-[1440px]',
+    full: 'max-w-none',
+  };
 
   interface Props {
+    maxWidth?: AppMaxWidth;
     children?: Snippet;
   }
 
-  let { children }: Props = $props();
+  let { maxWidth = '5xl', children }: Props = $props();
+
+  const maxWidthClass = $derived(MAX_WIDTH_CLASS[maxWidth]);
 
   const i18n = useI18n();
   const t = i18n.t;
@@ -98,6 +112,7 @@
     <div
       class="flex min-h-0 flex-1 flex-col bg-background md:rounded-xl md:border md:border-sidebar-border/80 md:shadow-2xs"
     >
+      <PullToRefresh />
       <FlashBanner class="mx-4 mt-4 sm:mx-6" />
 
       <main
@@ -105,7 +120,7 @@
         tabindex="-1"
         class="flex-1 px-4 py-6 focus-visible:outline-none sm:px-6 lg:px-8"
       >
-        <div class="mx-auto w-full max-w-5xl">
+        <div class={cn('mx-auto w-full', maxWidthClass)}>
           {@render children?.()}
         </div>
       </main>

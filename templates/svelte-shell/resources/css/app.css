@@ -1086,6 +1086,8 @@ svg.lucide {
   html {
     -webkit-text-size-adjust: 100%;
     background-color: var(--color-background);
+    color: var(--color-foreground);
+    overscroll-behavior-y: contain;
   }
 
   body {
@@ -1096,6 +1098,7 @@ svg.lucide {
     font-family: var(--font-sans);
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
+    overscroll-behavior-y: contain;
   }
 
   :where(a, button, input, select, textarea, summary, [tabindex]):focus-visible {

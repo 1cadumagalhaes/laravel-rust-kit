@@ -6,10 +6,26 @@
   import { cn } from '@/lib/utils';
 
   interface Props {
+    checkoutMode?: boolean;
+    maxWidth?: 'md' | '3xl' | '5xl' | '6xl';
     class?: string;
   }
 
-  let { class: className = undefined }: Props = $props();
+  let {
+    checkoutMode = false,
+    maxWidth = '5xl',
+    class: className = undefined,
+  }: Props = $props();
+
+  const maxWidthClass = $derived(
+    maxWidth === 'md'
+      ? 'max-w-md'
+      : maxWidth === '3xl'
+        ? 'max-w-3xl'
+        : maxWidth === '6xl'
+          ? 'max-w-6xl'
+          : 'max-w-5xl',
+  );
 
   const shell = useShell();
   const i18n = useI18n();
@@ -25,7 +41,10 @@
   class={cn('border-t border-border/70 bg-background/80 px-4 py-6 sm:px-6', className)}
 >
   <div
-    class="mx-auto flex w-full max-w-5xl flex-col items-center justify-between gap-3 sm:flex-row"
+    class={cn(
+      'mx-auto flex w-full flex-col items-center justify-between gap-3 sm:flex-row',
+      maxWidthClass,
+    )}
   >
     <p class="text-sm text-muted-foreground">
       {t('footer.copyright', { year, app: shell.props.appName })}
@@ -41,19 +60,21 @@
       <Link href="/privacy" class={footerItemClass}>
         {t('footer.privacy')}
       </Link>
-      <Link href="/contact" class={footerItemClass}>
-        {t('footer.contact')}
-      </Link>
-      <Link href="/status" class={footerItemClass}>
-        {t('footer.status')}
-      </Link>
-      <button
-        type="button"
-        class={footerItemClass}
-        onclick={() => openConsentBanner()}
-      >
-        {t('footer.privacyPreferences')}
-      </button>
+      {#if !checkoutMode}
+        <Link href="/contact" class={footerItemClass}>
+          {t('footer.contact')}
+        </Link>
+        <Link href="/status" class={footerItemClass}>
+          {t('footer.status')}
+        </Link>
+        <button
+          type="button"
+          class={footerItemClass}
+          onclick={() => openConsentBanner()}
+        >
+          {t('footer.privacyPreferences')}
+        </button>
+      {/if}
     </nav>
   </div>
 </footer>

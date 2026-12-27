@@ -1,38 +1,33 @@
 <script lang="ts">
-  import { untrack } from 'svelte';
+  import { tick, untrack } from 'svelte';
   import { Link, router } from '@inertiajs/svelte';
   import {
-    ArrowLeft,
     Check,
     CheckCircle2,
     CircleAlert,
-    CircleCheck,
-    CircleX,
-    Clock,
-    Copy,
-    CreditCard,
-    Gift,
     LoaderCircle,
-    QrCode,
+    Lock,
     ShieldCheck,
+    UserPlus,
   } from '@lucide/svelte';
-  import type { LucideIcon } from '@lucide/svelte';
+  import CheckoutAmountControl from '@/components/checkout/CheckoutAmountControl.svelte';
+  import CheckoutReceipt, {
+    type PixReceiptOutcome,
+  } from '@/components/checkout/CheckoutReceipt.svelte';
+  import CheckoutVitrine from '@/components/checkout/CheckoutVitrine.svelte';
   import Alert from '@/components/ui/Alert.svelte';
   import AlertDescription from '@/components/ui/AlertDescription.svelte';
   import AlertTitle from '@/components/ui/AlertTitle.svelte';
   import Badge from '@/components/ui/Badge.svelte';
   import Button from '@/components/ui/Button.svelte';
-  import Card from '@/components/ui/Card.svelte';
-  import CardContent from '@/components/ui/CardContent.svelte';
-  import CardDescription from '@/components/ui/CardDescription.svelte';
-  import CardFooter from '@/components/ui/CardFooter.svelte';
-  import CardHeader from '@/components/ui/CardHeader.svelte';
-  import CardTitle from '@/components/ui/CardTitle.svelte';
   import Input from '@/components/ui/Input.svelte';
   import Label from '@/components/ui/Label.svelte';
+  import Select from '@/components/ui/Select.svelte';
   import Separator from '@/components/ui/Separator.svelte';
+  import type { SelectOption } from '@/components/ui/types';
   import PublicLayout from '@/layouts/PublicLayout.svelte';
-  import { minorUnitExponent } from '@/lib/i18n';
+  import { minorUnitExponent, registerMessages } from '@/lib/i18n';
+  import { checkoutEnMessages, checkoutPtBrMessages } from '@/lib/i18n-checkout';
   import { useI18n } from '@/lib/i18n.svelte';
   import { useShell } from '@/lib/shell.svelte';
   import { cn } from '@/lib/utils';
@@ -40,40 +35,20 @@
   import { csrfHeaders, extractErrorMessage } from '@/lib/webauthn';
   import type {
     BillingProviderId,
+    PaymentMethodKindDto,
     PlanPriceDto,
-    PricingModeDto,
+    ProviderCapabilities,
     ProviderCapabilityDto,
     PublicCheckoutPageProps,
     PublicCheckoutPlanDto,
   } from '@/types/billing';
 
-  interface PublicCheckoutOutcomePayload {
-    leadId: string;
-    status: string;
-    thanksUrl: string;
-    checkoutUrl: string | null;
-    qrCode: string | null;
-    provider: BillingProviderId | null;
-  }
-
-  interface QrPaymentState {
-    leadId: string;
-    code: string;
-    thanksUrl: string | null;
-    provider: BillingProviderId | null;
-  }
-
-  const PROVIDER_LABEL_KEYS: Record<BillingProviderId, string> = {
-    stripe: 'public.checkout.providerStripe',
-    polar: 'public.checkout.providerPolar',
-    abacate_pay: 'public.checkout.providerAbacatePay',
-    woovi: 'public.checkout.providerWoovi',
-  };
+  registerMessages('en', { ...checkoutEnMessages });
+  registerMessages('pt-BR', { ...checkoutPtBrMessages });
 
   let {
     plans,
     defaultCurrency,
-    availableProviders,
     providers,
     grant,
   }: PublicCheckoutPageProps = $props();
@@ -82,7 +57,60 @@
   const i18n = useI18n();
   const t = i18n.t;
   const formatMoney = i18n.formatMoney;
-  const formatDate = i18n.formatDate;
+
+  const displayAppName = $derived(shell.props.appName?.trim() || 'App');
+
+  function providerLabel(id: BillingProviderId): string {
+    switch (id) {
+      case 'stripe':
+        return t('public.checkout.providerStripe');
+      case 'polar':
+        return t('public.checkout.providerPolar');
+      case 'abacate_pay':
+        return t('public.checkout.providerAbacatePay');
+      case 'woovi':
+        return t('public.checkout.providerWoovi');
+      default:
+        return id;
+    }
+  }
+
+  function paymentMethodLabel(kind: PaymentMethodKindDto): string {
+    switch (kind) {
+      case 'card':
+        return t('billing.common.card');
+      case 'pix_automatico':
+        return t('billing.common.pixAutomatico');
+      case 'pix_manual':
+        return t('billing.common.pixManual');
+      case 'boleto':
+        return t('billing.common.boleto');
+      case 'other':
+      default:
+        return t('billing.common.other');
+    }
+  }
+
+  function supportedMethods(capabilities: ProviderCapabilities): PaymentMethodKindDto[] {
+    const methods: PaymentMethodKindDto[] = [];
+    if (
+      capabilities.recurringCard ||
+      (capabilities.oneTimeCheckout && !capabilities.pixOneTime && !capabilities.pixAutomatico)
+    ) {
+      methods.push('card');
+    }
+    if (capabilities.pixAutomatico) {
+      methods.push('pix_automatico');
+    }
+    if (capabilities.pixOneTime || capabilities.pixManualRebilling) {
+      methods.push('pix_manual');
+    }
+    return methods;
+  }
+
+  function providerKey(entry: ProviderCapabilityDto): string {
+    return `${entry.provider}:${entry.environment}`;
+  }
 
   function decimalSeparatorForLocale(localeTag: string): string {
     try {
@@ -92,16 +120,12 @@
         return decimal;
       }
     } catch {
-      // Fall back to the primary subtag below.
+      // Fall back to primary subtag below.
     }
     return localeTag.trim().toLowerCase().startsWith('pt') ? ',' : '.';
   }
 
-  function formatMinorToInput(
-    minorUnits: number,
-    currency: string,
-    localeTag: string,
-  ): string {
+  function formatMinorToInput(minorUnits: number, currency: string, localeTag: string): string {
     const exponent = minorUnitExponent(currency);
     const safeMinor = Math.max(0, Math.trunc(minorUnits));
     if (exponent === 0) {
@@ -125,13 +149,13 @@
         return symbol;
       }
     } catch {
-      // Fall back to the ISO currency code below.
+      // Fall back to ISO currency code below.
     }
     return code;
   }
 
-  function isValidThousandsGrouping(wholeRaw: string, thousandSeparator: string): boolean {
-    const groups = wholeRaw.split(thousandSeparator);
+  function isValidThousandsGrouping(wholeRaw: string, thouSep: string): boolean {
+    const groups = wholeRaw.split(thouSep);
     if (groups.length < 2) {
       return false;
     }
@@ -175,37 +199,37 @@
     if (dotCount > 0 && commaCount > 0) {
       const lastDot = cleaned.lastIndexOf('.');
       const lastComma = cleaned.lastIndexOf(',');
-      const decimalSeparator = lastDot > lastComma ? '.' : ',';
-      const thousandSeparator = decimalSeparator === '.' ? ',' : '.';
-      const decimalCount = decimalSeparator === '.' ? dotCount : commaCount;
-      if (decimalCount !== 1) {
+      const decSep = lastDot > lastComma ? '.' : ',';
+      const thouSep = decSep === '.' ? ',' : '.';
+      const decCount = decSep === '.' ? dotCount : commaCount;
+      if (decCount !== 1) {
         return null;
       }
-      const splitIndex = cleaned.lastIndexOf(decimalSeparator);
+      const splitIndex = cleaned.lastIndexOf(decSep);
       const wholeRaw = cleaned.slice(0, splitIndex);
       fracRaw = cleaned.slice(splitIndex + 1);
       if (fracRaw === '' || !/^\d+$/.test(fracRaw)) {
         return null;
       }
       if (wholeRaw !== '' && !/^\d+$/.test(wholeRaw)) {
-        if (!isValidThousandsGrouping(wholeRaw, thousandSeparator)) {
+        if (!isValidThousandsGrouping(wholeRaw, thouSep)) {
           return null;
         }
-        wholeDigits = wholeRaw.split(thousandSeparator).join('');
+        wholeDigits = wholeRaw.split(thouSep).join('');
       } else {
         wholeDigits = wholeRaw;
       }
     } else if (dotCount > 0 || commaCount > 0) {
-      const separator = dotCount > 0 ? '.' : ',';
-      const separatorCount = dotCount > 0 ? dotCount : commaCount;
-      if (separatorCount > 1) {
-        if (!isValidThousandsGrouping(cleaned, separator)) {
+      const sep = dotCount > 0 ? '.' : ',';
+      const sepCount = dotCount > 0 ? dotCount : commaCount;
+      if (sepCount > 1) {
+        if (!isValidThousandsGrouping(cleaned, sep)) {
           return null;
         }
-        wholeDigits = cleaned.split(separator).join('');
+        wholeDigits = cleaned.split(sep).join('');
         fracRaw = '';
       } else {
-        const splitIndex = cleaned.indexOf(separator);
+        const splitIndex = cleaned.indexOf(sep);
         const wholeRaw = cleaned.slice(0, splitIndex);
         fracRaw = cleaned.slice(splitIndex + 1);
         if (fracRaw === '' || !/^\d+$/.test(fracRaw)) {
@@ -242,245 +266,231 @@
     return Number(minorBig);
   }
 
-  function minPayableFloor(currency: string): number {
-    return currency.trim().toUpperCase() === 'BRL' ? 100 : 50;
-  }
-
-  function pickInitialPrice(plan: PublicCheckoutPlanDto | null): PlanPriceDto | null {
-    if (!plan) {
-      return null;
+  function isSafeLocalPath(raw: unknown): raw is string {
+    if (typeof raw !== 'string') {
+      return false;
     }
-    return plan.prices.find((price) => price.active) ?? plan.prices[0] ?? null;
-  }
-
-  function initialAmountText(price: PlanPriceDto | null, localeTag: string): string {
-    if (!price) {
-      return '';
-    }
-    const suggested = price.amount.minorUnits > 0 ? price.amount.minorUnits : 0;
-    return formatMinorToInput(suggested, price.amount.currency, localeTag);
-  }
-
-  function pickInitialProvider(
-    price: PlanPriceDto | null,
-    providerList: BillingProviderId[],
-  ): BillingProviderId | null {
-    if (price && providerList.includes(price.provider)) {
-      return price.provider;
-    }
-    return providerList[0] ?? null;
-  }
-
-  function providerLabel(id: BillingProviderId): string {
-    return t(PROVIDER_LABEL_KEYS[id]);
-  }
-
-  function pricingModeLabel(mode: PricingModeDto): string {
-    return mode === 'pay_what_you_want'
-      ? t('public.checkout.pricingModePwyw')
-      : t('public.checkout.pricingModeFixed');
-  }
-
-  function isBillingProviderId(value: unknown): value is BillingProviderId {
-    return (
-      value === 'stripe' ||
-      value === 'polar' ||
-      value === 'abacate_pay' ||
-      value === 'woovi'
-    );
-  }
-
-  function safeExternalRedirectUrl(raw: string): string | null {
     const trimmed = raw.trim();
-    if (trimmed === '' || trimmed.includes('\\')) {
-      return null;
+    if (
+      trimmed === '' ||
+      !trimmed.startsWith('/') ||
+      trimmed.startsWith('//') ||
+      trimmed.includes('\\') ||
+      /[\u0000-\u001f\u007f]/.test(trimmed)
+    ) {
+      return false;
+    }
+    return true;
+  }
+
+  function isSafeExternalOrLocalUrl(raw: unknown): raw is string {
+    if (typeof raw !== 'string') {
+      return false;
+    }
+    const trimmed = raw.trim();
+    if (trimmed === '' || trimmed.includes('\\') || /[\u0000-\u001f\u007f]/.test(trimmed)) {
+      return false;
+    }
+    if (trimmed.startsWith('/')) {
+      return isSafeLocalPath(trimmed);
     }
     try {
       const parsed = new URL(trimmed);
-      if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
-        return parsed.toString();
-      }
+      return parsed.protocol === 'https:' || parsed.protocol === 'http:';
     } catch {
-      return null;
+      return false;
     }
-    return null;
   }
 
-  function safeRelativeThanksUrl(raw: string | null | undefined): string | null {
-    if (typeof raw !== 'string') {
-      return null;
-    }
-    const trimmed = raw.trim();
-    if (!trimmed.startsWith('/') || trimmed.startsWith('//') || trimmed.includes('\\')) {
-      return null;
-    }
-    return trimmed;
+  function hasActivePrice(plan: PublicCheckoutPlanDto): boolean {
+    return plan.prices.some((price) => price.active);
   }
 
-  function extractOutcome(payload: unknown): PublicCheckoutOutcomePayload | null {
-    if (typeof payload !== 'object' || payload === null) {
-      return null;
-    }
-    const record = payload as Record<string, unknown>;
-    const leadId = typeof record.leadId === 'string' ? record.leadId : '';
-    const status = typeof record.status === 'string' ? record.status : '';
-    const thanksUrl = typeof record.thanksUrl === 'string' ? record.thanksUrl : '';
-    const checkoutUrl =
-      typeof record.checkoutUrl === 'string' && record.checkoutUrl.trim() !== ''
-        ? record.checkoutUrl
-        : null;
-    const qrCode =
-      typeof record.qrCode === 'string' && record.qrCode.trim() !== '' ? record.qrCode : null;
-    const provider = isBillingProviderId(record.provider) ? record.provider : null;
-    return { leadId, status, thanksUrl, checkoutUrl, qrCode, provider };
+  function activePricesFor(plan: PublicCheckoutPlanDto): PlanPriceDto[] {
+    return plan.prices.filter((price) => price.active);
   }
 
-  function grantStatusMeta(status: string): {
-    badgeVariant: 'success' | 'warning' | 'destructive' | 'outline';
-    alertVariant: 'success' | 'warning' | 'destructive' | 'default';
-    icon: LucideIcon;
+  function primaryPriceFor(plan: PublicCheckoutPlanDto): PlanPriceDto | null {
+    return activePricesFor(plan)[0] ?? plan.prices[0] ?? null;
+  }
+
+  /* ------------------------------------------------------------------------ */
+  /* State A — Thank-you / Grant view                                         */
+  /* ------------------------------------------------------------------------ */
+
+  const grantStatusMeta = $derived.by<{
+    variant: 'success' | 'warning' | 'destructive' | 'secondary';
     label: string;
-    notice: string;
-  } {
-    switch (status.trim().toLowerCase()) {
+    subtitle: string;
+  }>(() => {
+    const status = grant?.status ?? '';
+    switch (status) {
       case 'granted':
         return {
-          badgeVariant: 'success',
-          alertVariant: 'success',
-          icon: CheckCircle2,
+          variant: 'success',
           label: t('public.checkout.grantStatusGranted'),
-          notice: t('public.checkout.grantNoticeFree'),
+          subtitle: t('public.checkout.grantNoticeFree'),
         };
       case 'paid':
         return {
-          badgeVariant: 'success',
-          alertVariant: 'success',
-          icon: CircleCheck,
+          variant: 'success',
           label: t('public.checkout.grantStatusPaid'),
-          notice: t('public.checkout.grantNoticePaid'),
+          subtitle: t('public.checkout.grantNoticePaid'),
         };
       case 'pending':
         return {
-          badgeVariant: 'warning',
-          alertVariant: 'warning',
-          icon: Clock,
+          variant: 'warning',
           label: t('public.checkout.grantStatusPending'),
-          notice: t('public.checkout.grantNoticePending'),
+          subtitle: t('public.checkout.grantNoticePending'),
         };
       case 'failed':
         return {
-          badgeVariant: 'destructive',
-          alertVariant: 'destructive',
-          icon: CircleX,
+          variant: 'destructive',
           label: t('public.checkout.grantStatusFailed'),
-          notice: t('public.checkout.grantNoticeFailed'),
+          subtitle: t('public.checkout.grantNoticeFailed'),
         };
       default:
         return {
-          badgeVariant: 'outline',
-          alertVariant: 'default',
-          icon: CircleAlert,
+          variant: 'secondary',
           label: status,
-          notice: t('public.checkout.grantSubtitle'),
+          subtitle: t('public.checkout.grantSubtitle'),
         };
     }
-  }
-
-  function planDisplayName(planCode: string): string {
-    const matched = plans.find((plan) => plan.planCode === planCode);
-    return matched ? matched.name : planCode;
-  }
-
-  function focusElement(id: string): void {
-    if (typeof document === 'undefined') {
-      return;
-    }
-    const element = document.getElementById(id);
-    if (element instanceof HTMLElement) {
-      element.focus();
-    }
-  }
-
-  const initialPlan = untrack(() => plans[0] ?? null);
-  const initialPrice = untrack(() => pickInitialPrice(initialPlan));
-
-  let selectedPlanCode = $state<string>(untrack(() => initialPlan?.planCode ?? ''));
-  let selectedPriceId = $state<string>(untrack(() => initialPrice?.id ?? ''));
-  let amountInput = $state<string>(
-    untrack(() => initialAmountText(initialPrice, i18n.locale.locale)),
-  );
-  let selectedProvider = $state<BillingProviderId | null>(
-    untrack(() => pickInitialProvider(initialPrice, availableProviders)),
-  );
-  let email = $state('');
-  let name = $state('');
-  let marketingConsent = $state(false);
-  let amountTouched = $state(false);
-  let emailTouched = $state(false);
-  let submitAttempted = $state(false);
-  let submitting = $state(false);
-  let planError = $state<string | null>(null);
-  let submitError = $state<string | null>(null);
-  let qrOutcome = $state<QrPaymentState | null>(null);
-  let qrCopied = $state(false);
-
-  const providerCapabilitiesMap = $derived.by<Map<BillingProviderId, ProviderCapabilityDto>>(() => {
-    const map = new Map<BillingProviderId, ProviderCapabilityDto>();
-    for (const entry of providers) {
-      if (!map.has(entry.provider)) {
-        map.set(entry.provider, entry);
-      }
-    }
-    return map;
   });
 
+  /* ------------------------------------------------------------------------ */
+  /* State B — Guest checkout state                                           */
+  /* ------------------------------------------------------------------------ */
+
+  const initialPlan = untrack(() => plans.find((plan) => hasActivePrice(plan)) ?? plans[0] ?? null);
+
+  let selectedPlanId = $state<string>(untrack(() => initialPlan?.id ?? ''));
+  let selectedPriceId = $state<string>(
+    untrack(() => (initialPlan ? (primaryPriceFor(initialPlan)?.id ?? '') : '')),
+  );
+  let selectedProviderValue = $state<string>('');
+  let selectedPaymentMethod = $state<string>('');
+  let pwywAmountInput = $state<string>('');
+  let email = $state<string>('');
+  let name = $state<string>('');
+  let marketingConsent = $state<boolean>(false);
+
+  let emailDirty = $state(false);
+  let amountDirty = $state(false);
+  let submitAttempted = $state(false);
+  let submitting = $state(false);
+  let submitError = $state<string | null>(null);
+  let pixOutcome = $state<PixReceiptOutcome | null>(null);
+  let optionalNameExpanded = $state(false);
+
   const selectedPlan = $derived<PublicCheckoutPlanDto | null>(
-    plans.find((plan) => plan.planCode === selectedPlanCode) ?? plans[0] ?? null,
+    plans.find((plan) => plan.id === selectedPlanId) ?? null,
   );
 
-  const selectedPlanActivePrices = $derived<PlanPriceDto[]>(
-    selectedPlan ? selectedPlan.prices.filter((price) => price.active) : [],
-  );
+  const availablePrices = $derived.by<PlanPriceDto[]>(() => {
+    if (!selectedPlan) {
+      return [];
+    }
+    const active = activePricesFor(selectedPlan);
+    return active.length > 0 ? active : selectedPlan.prices;
+  });
 
   const selectedPrice = $derived<PlanPriceDto | null>(
-    selectedPlan
-      ? (selectedPlan.prices.find((price) => price.id === selectedPriceId) ??
-          pickInitialPrice(selectedPlan))
-      : null,
+    availablePrices.find((price) => price.id === selectedPriceId) ?? availablePrices[0] ?? null,
   );
 
-  const activeCurrency = $derived<string>(
-    selectedPrice?.amount.currency ?? defaultCurrency,
+  const priceOptions = $derived<SelectOption[]>(
+    availablePrices.map((price) => ({
+      value: price.id,
+      label: `${price.amount.currency} · ${formatMoney(price.amount)} · ${providerLabel(price.provider)} (${price.environment})`,
+    })),
   );
 
-  const isPwyw = $derived<boolean>(
-    selectedPrice !== null && selectedPrice.pricingMode === 'pay_what_you_want',
+  const isPwyw = $derived(selectedPrice?.pricingMode === 'pay_what_you_want');
+
+  const activeCurrency = $derived(
+    selectedPrice?.amount.currency ?? defaultCurrency ?? 'USD',
   );
 
-  const payableFloor = $derived<number>(minPayableFloor(activeCurrency));
-
-  const parsedAmountMinor = $derived<number | null>(
-    isPwyw ? parseDecimalToMinor(amountInput, activeCurrency) : null,
+  const pricingModeLabel = $derived(
+    isPwyw ? t('public.checkout.pricingModePwyw') : t('public.checkout.pricingModeFixed'),
   );
+
+  const formattedZero = $derived(formatMoney({ minorUnits: 0, currency: activeCurrency }));
+
+  const minPayableFloor = $derived(activeCurrency.trim().toUpperCase() === 'BRL' ? 100 : 50);
+
+  const parsedPwywMinor = $derived.by<number | null>(() => {
+    if (!isPwyw) {
+      return null;
+    }
+    return parseDecimalToMinor(pwywAmountInput, activeCurrency);
+  });
+
+  const effectiveAmountMinor = $derived.by<number | null>(() => {
+    if (!selectedPrice) {
+      return null;
+    }
+    if (isPwyw) {
+      return parsedPwywMinor;
+    }
+    return selectedPrice.amount.minorUnits;
+  });
+
+  const formattedTotal = $derived.by(() => {
+    if (effectiveAmountMinor === null) {
+      return '';
+    }
+    return formatMoney({
+      minorUnits: effectiveAmountMinor,
+      currency: activeCurrency,
+    });
+  });
+
+  const isFreeAccess = $derived(
+    isPwyw &&
+      selectedPrice !== null &&
+      selectedPrice.minAmountMinor === 0 &&
+      parsedPwywMinor === 0,
+  );
+
+  const showOptionalName = $derived(
+    !isFreeAccess || optionalNameExpanded || name.trim() !== '',
+  );
+
+  $effect(() => {
+    if (!isFreeAccess) {
+      optionalNameExpanded = true;
+    }
+  });
+
+  function expandOptionalName(): void {
+    optionalNameExpanded = true;
+    void tick().then(() => {
+      document.getElementById('public-checkout-name')?.focus();
+    });
+  }
+
+  const canSwitchToFree = $derived(
+    isPwyw && selectedPrice !== null && selectedPrice.minAmountMinor === 0,
+  );
+
+  const isPaid = $derived(effectiveAmountMinor !== null && effectiveAmountMinor > 0);
 
   const pwywPresets = $derived.by<number[]>(() => {
     const price = selectedPrice;
     if (!price || price.pricingMode !== 'pay_what_you_want') {
       return [];
     }
-    const floor = minPayableFloor(price.amount.currency);
-    const candidates: number[] = [];
-    if (price.minAmountMinor === 0) {
-      candidates.push(0);
-    }
-    for (const preset of price.presetAmountsMinor) {
-      candidates.push(preset);
-    }
-    candidates.push(price.amount.minorUnits);
-
+    const suggested = price.amount.minorUnits;
+    const floor = minPayableFloor;
+    const raw =
+      price.presetAmountsMinor.length > 0
+        ? price.presetAmountsMinor
+        : [0, Math.round(suggested / 2), suggested, suggested * 2];
     const seen = new Set<number>();
-    const valid: number[] = [];
-    for (const candidate of candidates) {
+    const filtered: number[] = [];
+    for (const candidate of raw) {
       if (!Number.isSafeInteger(candidate) || candidate < price.minAmountMinor) {
         continue;
       }
@@ -494,40 +504,66 @@
         continue;
       }
       seen.add(candidate);
-      valid.push(candidate);
+      filtered.push(candidate);
     }
-    return valid.sort((left, right) => left - right);
+    return filtered.sort((left, right) => left - right);
   });
 
-  const amountRangeHint = $derived.by<string | null>(() => {
-    const price = selectedPrice;
-    if (!price || price.pricingMode !== 'pay_what_you_want') {
-      return null;
+  function formatPricePill(price: PlanPriceDto): string {
+    return `${price.amount.currency.toUpperCase()} · ${formatMoney(price.amount)}`;
+  }
+
+  function formatPriceMeta(price: PlanPriceDto): string {
+    return providerLabel(price.provider);
+  }
+
+  function presetLabel(minorUnits: number): string {
+    const amount = formatMoney({ minorUnits, currency: activeCurrency });
+    if (minorUnits === 0) {
+      return t('public.checkout.v2.amountFreeShort');
     }
-    const currency = price.amount.currency;
-    const minFormatted =
-      price.minAmountMinor === 0
-        ? t('public.checkout.presetFree')
-        : formatMoney({ minorUnits: price.minAmountMinor, currency });
+    if (
+      selectedPrice &&
+      minorUnits === selectedPrice.amount.minorUnits &&
+      minorUnits > 0
+    ) {
+      return `${amount} · ${t('public.checkout.presetSuggested')}`;
+    }
+    return amount;
+  }
+
+  const amountHint = $derived.by(() => {
+    const price = selectedPrice;
+    if (!price || !isPwyw) {
+      return '';
+    }
+    const minFormatted = formatMoney({
+      minorUnits: price.minAmountMinor,
+      currency: activeCurrency,
+    });
     if (price.maxAmountMinor !== null) {
+      const maxFormatted = formatMoney({
+        minorUnits: price.maxAmountMinor,
+        currency: activeCurrency,
+      });
       return t('public.checkout.amountRangeWithMax', {
         min: minFormatted,
-        max: formatMoney({ minorUnits: price.maxAmountMinor, currency }),
+        max: maxFormatted,
       });
     }
     return t('public.checkout.amountRangeNoMax', { min: minFormatted });
   });
 
-  const amountError = $derived.by<string | null>(() => {
+  const rawAmountError = $derived.by<string | null>(() => {
     const price = selectedPrice;
-    if (!price || price.pricingMode !== 'pay_what_you_want') {
+    if (!price || !isPwyw) {
       return null;
     }
-    const parsed = parsedAmountMinor;
+    const parsed = parsedPwywMinor;
     if (parsed === null) {
       return t('public.checkout.validationInvalidAmount');
     }
-    const currency = price.amount.currency;
+    const currency = activeCurrency;
     if (parsed < price.minAmountMinor) {
       return t('public.checkout.validationBelowMin', {
         min: formatMoney({ minorUnits: price.minAmountMinor, currency }),
@@ -538,7 +574,7 @@
         max: formatMoney({ minorUnits: price.maxAmountMinor, currency }),
       });
     }
-    const floor = minPayableFloor(currency);
+    const floor = minPayableFloor;
     if (parsed >= 1 && parsed < floor) {
       return t('public.checkout.validationBelowFloor', {
         floor: formatMoney({ minorUnits: floor, currency }),
@@ -548,34 +584,9 @@
     return null;
   });
 
-  const effectiveAmountMinor = $derived.by<number | null>(() => {
-    const price = selectedPrice;
-    if (!price) {
-      return null;
-    }
-    if (price.pricingMode === 'fixed') {
-      return price.amount.minorUnits;
-    }
-    return parsedAmountMinor;
-  });
+  const amountError = $derived(amountDirty || submitAttempted ? rawAmountError : null);
 
-  const isFreeSelected = $derived<boolean>(
-    selectedPrice !== null &&
-      ((isPwyw && selectedPrice.minAmountMinor === 0 && parsedAmountMinor === 0) ||
-        (selectedPrice.pricingMode === 'fixed' && selectedPrice.amount.minorUnits === 0)),
-  );
-
-  const isPaidAmount = $derived<boolean>(
-    effectiveAmountMinor !== null && effectiveAmountMinor > 0,
-  );
-
-  const effectiveProvider = $derived<BillingProviderId | null>(
-    selectedProvider !== null && availableProviders.includes(selectedProvider)
-      ? selectedProvider
-      : pickInitialProvider(selectedPrice, availableProviders),
-  );
-
-  const emailError = $derived.by<string | null>(() => {
+  const rawEmailError = $derived.by<string | null>(() => {
     const trimmed = email.trim();
     if (trimmed === '') {
       return t('public.checkout.validationEmailRequired');
@@ -586,159 +597,232 @@
     return null;
   });
 
-  const showAmountError = $derived((amountTouched || submitAttempted) && amountError !== null);
-  const showEmailError = $derived((emailTouched || submitAttempted) && emailError !== null);
+  const emailError = $derived(emailDirty || submitAttempted ? rawEmailError : null);
 
-  const paidBlockedByProviders = $derived(isPaidAmount && availableProviders.length === 0);
+  const providerOptions = $derived<SelectOption[]>(
+    providers.map((entry) => ({
+      value: providerKey(entry),
+      label: `${providerLabel(entry.provider)} · ${entry.environment}`,
+    })),
+  );
 
-  const submitLabel = $derived.by<string>(() => {
+  const selectedProvider = $derived<ProviderCapabilityDto | null>(
+    providers.find((entry) => providerKey(entry) === selectedProviderValue) ?? null,
+  );
+
+  const paymentMethodOptions = $derived.by<SelectOption[]>(() => {
+    if (!selectedProvider) {
+      return [];
+    }
+    return supportedMethods(selectedProvider.capabilities).map((kind) => ({
+      value: kind,
+      label: paymentMethodLabel(kind),
+    }));
+  });
+
+  const providerError = $derived.by<string | null>(() => {
+    if (!submitAttempted || !isPaid || providers.length === 0) {
+      return null;
+    }
+    return selectedProvider === null ? t('public.checkout.noProvidersNotice') : null;
+  });
+
+  const paymentMethodError = $derived.by<string | null>(() => {
+    if (
+      !submitAttempted ||
+      !isPaid ||
+      providers.length === 0 ||
+      paymentMethodOptions.length === 0
+    ) {
+      return null;
+    }
+    return selectedPaymentMethod === '' ? t('billing.plans.paymentMethodPlaceholder') : null;
+  });
+
+  const submitDisabled = $derived(
+    submitting || !selectedPlan || !selectedPrice || (isPaid && providers.length === 0),
+  );
+
+  const submitCtaLabel = $derived.by(() => {
     if (submitting) {
       return t('public.checkout.submitting');
     }
-    if (isFreeSelected) {
-      return t('public.checkout.submitFree');
+    if (isFreeAccess) {
+      return t('public.checkout.v2.submitFree');
     }
-    if (selectedPrice !== null && effectiveAmountMinor !== null && effectiveAmountMinor > 0) {
-      if (selectedPrice.pricingMode === 'fixed' || amountError === null) {
-        return t('public.checkout.submitFixed', {
-          amount: formatMoney({ minorUnits: effectiveAmountMinor, currency: activeCurrency }),
-        });
-      }
+    if (formattedTotal && effectiveAmountMinor !== null && effectiveAmountMinor > 0) {
+      return t('public.checkout.v2.submitPaidWithAmount', { amount: formattedTotal });
     }
     return t('public.checkout.submitPaid');
   });
 
-  function selectPlan(plan: PublicCheckoutPlanDto): void {
-    const nextPrice = pickInitialPrice(plan);
-    selectedPlanCode = plan.planCode;
-    selectedPriceId = nextPrice?.id ?? '';
-    amountInput = initialAmountText(nextPrice, i18n.locale.locale);
-    selectedProvider = pickInitialProvider(nextPrice, availableProviders);
-    planError = null;
-    amountTouched = false;
-    submitError = null;
-    qrOutcome = null;
-    qrCopied = false;
+  const amountDescribedBy = $derived.by(() => {
+    const ids = ['public-checkout-amount-hint'];
+    if (amountError) {
+      ids.unshift('public-checkout-amount-error');
+    }
+    return ids.join(' ');
+  });
+
+  function syncProviderForPrice(price: PlanPriceDto | null): void {
+    if (providers.length === 0) {
+      selectedProviderValue = '';
+      return;
+    }
+    const exactMatch = price
+      ? providers.find(
+          (entry) =>
+            entry.provider === price.provider && entry.environment === price.environment,
+        )
+      : undefined;
+    const providerMatch = price
+      ? providers.find((entry) => entry.provider === price.provider)
+      : undefined;
+    const chosen = exactMatch ?? providerMatch ?? providers[0];
+    selectedProviderValue = chosen ? providerKey(chosen) : '';
   }
 
-  function selectPrice(price: PlanPriceDto): void {
-    selectedPriceId = price.id;
-    amountInput = initialAmountText(price, i18n.locale.locale);
-    selectedProvider = pickInitialProvider(price, availableProviders);
-    amountTouched = false;
+  function syncAmountInputForPrice(price: PlanPriceDto | null): void {
+    if (price && price.pricingMode === 'pay_what_you_want') {
+      pwywAmountInput = formatMinorToInput(
+        price.amount.minorUnits,
+        price.amount.currency,
+        i18n.locale.locale,
+      );
+    } else {
+      pwywAmountInput = '';
+    }
+    amountDirty = false;
+  }
+
+  $effect(() => {
+    const price = selectedPrice;
+    untrack(() => {
+      syncProviderForPrice(price);
+      syncAmountInputForPrice(price);
+    });
+  });
+
+  $effect(() => {
+    const options = paymentMethodOptions;
+    untrack(() => {
+      if (options.length === 0) {
+        selectedPaymentMethod = '';
+        return;
+      }
+      if (!options.some((option) => option.value === selectedPaymentMethod)) {
+        selectedPaymentMethod = options[0]?.value ?? '';
+      }
+    });
+  });
+
+  function handleLocaleChange(newLocale: string): void {
+    if (isPwyw && selectedPrice && parsedPwywMinor !== null) {
+      pwywAmountInput = formatMinorToInput(parsedPwywMinor, activeCurrency, newLocale);
+    }
+  }
+
+  function selectPlan(plan: PublicCheckoutPlanDto): void {
+    selectedPlanId = plan.id;
+    const nextPrice = primaryPriceFor(plan);
+    selectedPriceId = nextPrice?.id ?? '';
     submitError = null;
-    qrOutcome = null;
-    qrCopied = false;
+    pixOutcome = null;
   }
 
   function selectPreset(minorUnits: number): void {
-    const price = selectedPrice;
-    if (!price) {
-      return;
-    }
-    amountInput = formatMinorToInput(minorUnits, price.amount.currency, i18n.locale.locale);
-    amountTouched = true;
+    pwywAmountInput = formatMinorToInput(minorUnits, activeCurrency, i18n.locale.locale);
+    amountDirty = true;
     submitError = null;
   }
 
-  function handleLocaleChange(nextLocale: string): void {
-    const price = selectedPrice;
-    if (!price || price.pricingMode !== 'pay_what_you_want') {
-      return;
-    }
-    const parsed = parseDecimalToMinor(amountInput, price.amount.currency);
-    if (parsed !== null) {
-      amountInput = formatMinorToInput(parsed, price.amount.currency, nextLocale);
-    }
+  function focusFirstInvalidField(): void {
+    void tick().then(() => {
+      if (isPwyw && rawAmountError) {
+        document.getElementById('public-checkout-amount')?.focus();
+        return;
+      }
+      if (isPaid && providers.length > 1 && selectedProvider === null) {
+        document.getElementById('public-checkout-provider')?.focus();
+        return;
+      }
+      if (isPaid && paymentMethodOptions.length > 0 && selectedPaymentMethod === '') {
+        document.getElementById('public-checkout-payment-method')?.focus();
+        return;
+      }
+      if (rawEmailError) {
+        document.getElementById('public-checkout-email')?.focus();
+      }
+    });
   }
 
-  function priceSummaryForPlan(plan: PublicCheckoutPlanDto): {
-    label: string;
-    mode: PricingModeDto;
-  } | null {
-    const price = pickInitialPrice(plan);
-    if (!price) {
-      return null;
-    }
-    const isFreeDefault =
-      price.pricingMode === 'pay_what_you_want' &&
-      price.minAmountMinor === 0 &&
-      price.amount.minorUnits === 0;
-    return {
-      label: isFreeDefault ? t('public.checkout.presetFree') : formatMoney(price.amount),
-      mode: price.pricingMode,
-    };
-  }
-
-  function isPixOnlyProvider(id: BillingProviderId): boolean {
-    const entry = providerCapabilitiesMap.get(id);
-    if (!entry) {
-      return id === 'abacate_pay' || id === 'woovi';
-    }
-    return entry.capabilities.pixOneTime && !entry.capabilities.recurringCard;
-  }
-
-  async function copyQrCode(): Promise<void> {
-    if (!qrOutcome || typeof navigator === 'undefined' || !navigator.clipboard?.writeText) {
-      return;
-    }
-    try {
-      await navigator.clipboard.writeText(qrOutcome.code);
-      qrCopied = true;
-    } catch {
-      qrCopied = false;
-    }
-  }
-
-  async function handleSubmit(event: SubmitEvent): Promise<void> {
+  async function submitCheckout(event: SubmitEvent): Promise<void> {
     event.preventDefault();
+    if (submitting) {
+      return;
+    }
     submitAttempted = true;
+    emailDirty = true;
+    amountDirty = true;
     submitError = null;
-    planError = null;
 
     if (!selectedPlan || !selectedPrice) {
-      planError = t('public.checkout.validationSelectPlan');
-      focusElement('checkout-plans-section');
+      submitError = t('public.checkout.validationSelectPlan');
       return;
     }
 
-    if (isPwyw && (amountError !== null || effectiveAmountMinor === null)) {
-      amountTouched = true;
-      focusElement('checkout-amount');
+    if (isPwyw && rawAmountError !== null) {
+      focusFirstInvalidField();
       return;
     }
 
-    if (effectiveAmountMinor === null) {
-      submitError = t('public.checkout.validationInvalidAmount');
+    const amountMinor = effectiveAmountMinor;
+    if (amountMinor === null) {
+      focusFirstInvalidField();
       return;
     }
 
-    if (emailError !== null) {
-      emailTouched = true;
-      focusElement('checkout-email');
+    const paid = amountMinor > 0;
+    if (paid) {
+      if (providers.length === 0) {
+        submitError = t('public.checkout.noProvidersNotice');
+        return;
+      }
+      if (selectedProvider === null) {
+        focusFirstInvalidField();
+        return;
+      }
+      if (paymentMethodOptions.length > 0 && selectedPaymentMethod === '') {
+        focusFirstInvalidField();
+        return;
+      }
+    }
+
+    if (rawEmailError !== null) {
+      focusFirstInvalidField();
       return;
     }
 
-    if (effectiveAmountMinor > 0 && (availableProviders.length === 0 || effectiveProvider === null)) {
-      submitError = t('public.checkout.noProvidersNotice');
-      return;
-    }
-
+    const trimmedName = name.trim();
     const payload: Record<string, unknown> = {
       email: email.trim(),
-      name: name.trim() === '' ? null : name.trim(),
+      ...(trimmedName !== '' ? { name: trimmedName } : {}),
       priceId: selectedPrice.id,
       planCode: selectedPlan.planCode,
-      amountMinor: effectiveAmountMinor,
+      amountMinor,
+      ...(paid
+        ? {
+            provider: selectedProvider?.provider,
+            environment: selectedProvider?.environment,
+            ...(selectedPaymentMethod !== ''
+              ? { paymentMethod: selectedPaymentMethod }
+              : {}),
+          }
+        : {}),
       marketingConsent,
     };
-    if (effectiveAmountMinor > 0 && effectiveProvider !== null) {
-      payload.provider = effectiveProvider;
-    }
 
-    let redirecting = false;
     submitting = true;
-
     try {
       const response = await fetch('/checkout/public', {
         method: 'POST',
@@ -746,55 +830,43 @@
         headers: csrfHeaders(),
         body: JSON.stringify(payload),
       });
-
-      let responseBody: unknown = null;
-      try {
-        responseBody = await response.json();
-      } catch {
-        responseBody = null;
-      }
-
+      const body: unknown = await response.json().catch(() => null);
       if (!response.ok) {
-        if (response.status === 429) {
-          submitError = t('public.checkout.errorRateLimit');
-        } else {
-          submitError = extractErrorMessage(responseBody, t('public.checkout.errorGeneric'));
-        }
+        submitError =
+          response.status === 429
+            ? t('public.checkout.errorRateLimit')
+            : extractErrorMessage(body, t('public.checkout.errorGeneric'));
         return;
       }
 
-      const outcome = extractOutcome(responseBody);
-      if (!outcome) {
+      if (typeof body !== 'object' || body === null) {
         submitError = t('public.checkout.errorGeneric');
         return;
       }
 
-      if (outcome.checkoutUrl !== null) {
-        const safeUrl = safeExternalRedirectUrl(outcome.checkoutUrl);
-        if (safeUrl === null) {
-          submitError = t('public.checkout.errorRedirectUnsafe');
-          return;
-        }
-        redirecting = true;
-        window.location.assign(safeUrl);
+      const record = body as Record<string, unknown>;
+      const checkoutUrl = record.checkoutUrl;
+      const qrCode = record.qrCode;
+      const thanksUrl = record.thanksUrl;
+
+      if (isSafeExternalOrLocalUrl(checkoutUrl)) {
+        window.location.assign(checkoutUrl.trim());
         return;
       }
 
-      if (outcome.qrCode !== null) {
-        qrOutcome = {
-          leadId: outcome.leadId,
-          code: outcome.qrCode,
-          thanksUrl: safeRelativeThanksUrl(outcome.thanksUrl),
-          provider: outcome.provider,
+      if (typeof qrCode === 'string' && qrCode.trim() !== '') {
+        pixOutcome = {
+          leadId: typeof record.leadId === 'string' ? record.leadId : '',
+          status: typeof record.status === 'string' ? record.status : 'pending',
+          thanksUrl: isSafeLocalPath(thanksUrl) ? thanksUrl.trim() : null,
+          qrCode: qrCode.trim(),
+          amountFormatted: formattedTotal || undefined,
         };
-        qrCopied = false;
         return;
       }
 
-      const thanksUrl = safeRelativeThanksUrl(outcome.thanksUrl);
-      if (thanksUrl !== null) {
-        redirecting = true;
-        router.visit(thanksUrl);
+      if (isSafeLocalPath(thanksUrl)) {
+        router.visit(thanksUrl.trim());
         return;
       }
 
@@ -802,666 +874,491 @@
     } catch {
       submitError = t('public.checkout.errorGeneric');
     } finally {
-      if (!redirecting) {
-        submitting = false;
-      }
+      submitting = false;
     }
   }
 
-  const grantMeta = $derived(grant ? grantStatusMeta(grant.status) : null);
-
-  const linkOutlineClass =
-    'inline-flex min-h-10 items-center justify-center gap-2 rounded-md border border-input bg-background px-4 py-2 text-sm font-medium text-foreground transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background';
-  const linkPrimaryClass =
-    'inline-flex min-h-10 items-center justify-center gap-2 rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground transition-colors hover:bg-primary/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background';
+  const primaryLinkClass =
+    'inline-flex min-h-11 items-center justify-center gap-2 rounded-lg bg-primary px-4 py-2 text-sm font-medium text-primary-foreground transition-colors hover:bg-primary/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background sm:min-h-10';
+  const outlineLinkClass =
+    'inline-flex min-h-11 items-center justify-center gap-2 rounded-lg border border-input bg-background px-4 py-2 text-sm font-medium text-foreground transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background sm:min-h-10';
 </script>
 
 <svelte:head>
-  <title>{t('public.checkout.title')} — {shell.props.appName}</title>
+  <title>
+    {grant !== null ? t('public.checkout.grantTitle') : t('public.checkout.title')}
+  </title>
 </svelte:head>
 
-<PublicLayout maxWidth="5xl" onLocaleChange={handleLocaleChange}>
-  <div class="space-y-8">
-    {#if grant !== null && grantMeta !== null}
-      {const StatusIcon = $derived(grantMeta.icon)}
-      <div class="mx-auto max-w-3xl space-y-6">
-        <div class="flex flex-wrap items-center justify-between gap-3">
-          <div class="space-y-2">
-            <Badge variant="secondary">{t('public.checkout.guestBadge')}</Badge>
-            <h1 class="text-2xl font-semibold tracking-tight sm:text-3xl">
-              {t('public.checkout.grantTitle')}
-            </h1>
-            <p class="text-sm text-muted-foreground sm:text-base">
-              {t('public.checkout.grantSubtitle')}
+<PublicLayout maxWidth="6xl" checkoutMode={true} onLocaleChange={handleLocaleChange}>
+  <!-- State A: Thank-you / Grant view -->
+  {#if grant !== null}
+    <CheckoutReceipt {grant} {grantStatusMeta} {providerLabel} />
+  {:else}
+    <!-- State B: Guest PWYW / One-time checkout -->
+    <div class="grid gap-6">
+      <div class="grid gap-1.5">
+        <h1 class="text-2xl font-semibold tracking-tight text-foreground sm:text-3xl">
+          {t('public.checkout.title')}
+        </h1>
+        <p class="max-w-2xl text-sm text-muted-foreground sm:text-base">
+          {t('public.checkout.description')}
+        </p>
+      </div>
+
+      <!-- Empty plans state -->
+      {#if plans.length === 0}
+        <section class="grid max-w-xl gap-4 rounded-xl border border-border/80 bg-card p-6">
+          <div class="grid gap-1.5">
+            <h2 class="text-lg font-semibold text-foreground">
+              {t('public.checkout.noPlansTitle')}
+            </h2>
+            <p class="text-sm text-muted-foreground">
+              {t('public.checkout.noPlansDescription')}
             </p>
           </div>
-          <Badge variant={grantMeta.badgeVariant} class="px-3 py-1.5 text-sm">
-            <StatusIcon class="size-4 shrink-0" aria-hidden="true" />
-            <span>{grantMeta.label}</span>
-          </Badge>
-        </div>
-
-        <Alert variant={grantMeta.alertVariant} role="status">
-          <StatusIcon class="mt-0.5 size-5 shrink-0" aria-hidden="true" />
-          <div class="space-y-1">
-            <AlertTitle>{grantMeta.label}</AlertTitle>
-            <AlertDescription>{grantMeta.notice}</AlertDescription>
+          <div class="flex flex-wrap gap-3">
+            <Link href="/contact" class={outlineLinkClass}>
+              {t('footer.contact')}
+            </Link>
+            <Link href="/" class={primaryLinkClass}>
+              {t('public.checkout.backToHome')}
+            </Link>
           </div>
-        </Alert>
-
-        <Card>
-          <CardHeader>
-            <CardTitle as="h2" class="text-lg">{t('public.checkout.grantTitle')}</CardTitle>
-            <CardDescription>{t('public.checkout.grantSubtitle')}</CardDescription>
-          </CardHeader>
-          <CardContent>
-            <dl class="divide-y divide-border text-sm">
-              <div class="grid grid-cols-1 gap-1 py-3 sm:grid-cols-3 sm:gap-4">
-                <dt class="font-medium text-muted-foreground">
-                  {t('public.checkout.grantLeadId')}
-                </dt>
-                <dd class="font-mono text-xs break-all text-foreground sm:col-span-2">
-                  {grant.leadId}
-                </dd>
-              </div>
-
-              <div class="grid grid-cols-1 gap-1 py-3 sm:grid-cols-3 sm:gap-4">
-                <dt class="font-medium text-muted-foreground">
-                  {t('public.checkout.grantPlan')}
-                </dt>
-                <dd class="font-medium text-foreground sm:col-span-2">
-                  {planDisplayName(grant.planCode)}
-                </dd>
-              </div>
-
-              <div class="grid grid-cols-1 gap-1 py-3 sm:grid-cols-3 sm:gap-4">
-                <dt class="font-medium text-muted-foreground">
-                  {t('public.checkout.grantAmount')}
-                </dt>
-                <dd class="tabular-nums text-foreground sm:col-span-2">
-                  {#if grant.amountMinor === 0}
-                    <Badge variant="success">{t('public.checkout.presetFree')}</Badge>
-                  {:else}
-                    <span class="font-medium">
-                      {formatMoney({ minorUnits: grant.amountMinor, currency: grant.currency })}
-                    </span>
-                  {/if}
-                </dd>
-              </div>
-
-              <div class="grid grid-cols-1 gap-1 py-3 sm:grid-cols-3 sm:gap-4">
-                <dt class="font-medium text-muted-foreground">
-                  {t('public.checkout.grantMode')}
-                </dt>
-                <dd class="text-foreground sm:col-span-2">
-                  {pricingModeLabel(grant.pricingMode)}
-                </dd>
-              </div>
-
-              <div class="grid grid-cols-1 gap-1 py-3 sm:grid-cols-3 sm:gap-4">
-                <dt class="font-medium text-muted-foreground">
-                  {t('public.checkout.grantEmail')}
-                </dt>
-                <dd class="break-all text-foreground sm:col-span-2">{grant.email}</dd>
-              </div>
-
-              {#if grant.name !== null && grant.name.trim() !== ''}
-                <div class="grid grid-cols-1 gap-1 py-3 sm:grid-cols-3 sm:gap-4">
-                  <dt class="font-medium text-muted-foreground">
-                    {t('public.checkout.grantName')}
-                  </dt>
-                  <dd class="text-foreground sm:col-span-2">{grant.name}</dd>
-                </div>
-              {/if}
-
-              {#if grant.provider !== null}
-                <div class="grid grid-cols-1 gap-1 py-3 sm:grid-cols-3 sm:gap-4">
-                  <dt class="font-medium text-muted-foreground">
-                    {t('public.checkout.grantProvider')}
-                  </dt>
-                  <dd class="text-foreground sm:col-span-2">
-                    {providerLabel(grant.provider)}
-                  </dd>
-                </div>
-              {/if}
-
-              <div class="grid grid-cols-1 gap-1 py-3 sm:grid-cols-3 sm:gap-4">
-                <dt class="font-medium text-muted-foreground">
-                  {t('public.checkout.marketingConsentLabel')}
-                </dt>
-                <dd class="text-foreground sm:col-span-2">
-                  {grant.marketingConsent
-                    ? t('public.checkout.grantMarketingOptIn')
-                    : t('public.checkout.grantMarketingOptOut')}
-                </dd>
-              </div>
-
-              <div class="grid grid-cols-1 gap-1 py-3 sm:grid-cols-3 sm:gap-4">
-                <dt class="font-medium text-muted-foreground">
-                  {t('public.checkout.grantCreatedAt')}
-                </dt>
-                <dd class="tabular-nums text-foreground sm:col-span-2">
-                  {formatDate(grant.createdAt)}
-                </dd>
-              </div>
-            </dl>
-          </CardContent>
-          <CardFooter class="flex flex-wrap gap-3">
-            <Link href="/checkout/public" class={linkPrimaryClass}>
-              {t('public.checkout.grantNewCheckout')}
-            </Link>
-            <Link href="/" class={linkOutlineClass}>
-              <ArrowLeft class="size-4 shrink-0" aria-hidden="true" />
-              <span>{t('public.checkout.backToHome')}</span>
-            </Link>
-          </CardFooter>
-        </Card>
-      </div>
-    {:else}
-      <div class="flex flex-wrap items-end justify-between gap-4">
-        <div class="space-y-2">
-          <Badge variant="secondary">{t('public.checkout.guestBadge')}</Badge>
-          <h1 class="text-2xl font-semibold tracking-tight sm:text-3xl">
-            {t('public.checkout.title')}
-          </h1>
-          <p class="max-w-2xl text-sm text-muted-foreground sm:text-base">
-            {t('public.checkout.description')}
-          </p>
-        </div>
-        <Link href="/" class={linkOutlineClass}>
-          <ArrowLeft class="size-4 shrink-0" aria-hidden="true" />
-          <span>{t('public.checkout.backToHome')}</span>
-        </Link>
-      </div>
-
-      {#if plans.length === 0}
-        <Card class="mx-auto max-w-xl">
-          <CardHeader>
-            <CardTitle as="h2">{t('public.checkout.noPlansTitle')}</CardTitle>
-            <CardDescription>{t('public.checkout.noPlansDescription')}</CardDescription>
-          </CardHeader>
-          <CardFooter>
-            <Link href="/" class={linkOutlineClass}>
-              <ArrowLeft class="size-4 shrink-0" aria-hidden="true" />
-              <span>{t('public.checkout.backToHome')}</span>
-            </Link>
-          </CardFooter>
-        </Card>
+        </section>
+      {:else if pixOutcome !== null}
+        <!-- Inline PIX QR code outcome -->
+        <CheckoutReceipt
+          pix={pixOutcome}
+          {providerLabel}
+          onBackToCheckout={() => {
+            pixOutcome = null;
+          }}
+        />
       {:else}
-        <div class="grid gap-6 lg:grid-cols-12 lg:items-start">
-          <section
-            id="checkout-plans-section"
-            tabindex="-1"
-            aria-labelledby="checkout-plans-heading"
-            class="space-y-4 lg:col-span-7"
-          >
-            <h2 id="checkout-plans-heading" class="text-lg font-semibold tracking-tight">
-              {t('public.checkout.plansHeading')}
-            </h2>
-
-            {#if planError !== null}
-              <Alert variant="destructive" role="alert">
-                <CircleAlert class="mt-0.5 size-4 shrink-0" aria-hidden="true" />
-                <AlertDescription>{planError}</AlertDescription>
-              </Alert>
-            {/if}
-
-            <div class="grid gap-4 sm:grid-cols-2 lg:grid-cols-1">
+        <!-- Split Vitrine + Balcão checkout form -->
+        <form class="grid gap-6" novalidate onsubmit={(e) => void submitCheckout(e)}>
+          <!-- Multi-plan selector (no numbered step headings) -->
+          {#if plans.length > 1}
+            <div
+              role="group"
+              aria-label={t('public.checkout.v2.planSelectorLabel')}
+              class="grid gap-3 sm:grid-cols-2 lg:grid-cols-3"
+            >
               {#each plans as plan (plan.id)}
-                {const isSelected = $derived(selectedPlan?.planCode === plan.planCode)}
-                {const summary = $derived(priceSummaryForPlan(plan))}
+                {const isSelected = $derived(selectedPlanId === plan.id)}
+                {const planPrice = $derived(primaryPriceFor(plan))}
                 <button
                   type="button"
                   aria-pressed={isSelected}
-                  onclick={() => selectPlan(plan)}
                   class={cn(
-                    'flex min-h-10 w-full flex-col gap-4 rounded-xl border p-5 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background',
+                    'flex flex-col justify-between gap-3 rounded-xl border p-4 text-start transition-[border-color,background-color] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background',
                     isSelected
-                      ? 'border-primary bg-primary/5 ring-1 ring-primary'
-                      : 'border-border bg-card hover:border-primary/50 hover:bg-accent/40',
+                      ? 'border-primary bg-primary/5'
+                      : 'border-border/80 bg-card hover:border-primary/50',
                   )}
+                  onclick={() => selectPlan(plan)}
                 >
-                  <div class="flex w-full flex-wrap items-start justify-between gap-3">
-                    <div class="space-y-1">
-                      <div class="flex flex-wrap items-center gap-2">
-                        <span class="text-base font-semibold text-foreground">{plan.name}</span>
-                        {#if summary !== null}
-                          <Badge variant="outline">{pricingModeLabel(summary.mode)}</Badge>
-                        {/if}
-                      </div>
-                      {#if plan.description !== null && plan.description.trim() !== ''}
-                        <p class="text-sm text-muted-foreground">{plan.description}</p>
+                  <div class="grid gap-2">
+                    <div class="flex flex-wrap items-start justify-between gap-2">
+                      <span class="text-sm font-semibold text-foreground">{plan.name}</span>
+                      {#if planPrice}
+                        <Badge
+                          variant={planPrice.pricingMode === 'pay_what_you_want'
+                            ? 'info'
+                            : 'secondary'}
+                        >
+                          {planPrice.pricingMode === 'pay_what_you_want'
+                            ? t('public.checkout.pricingModePwyw')
+                            : t('public.checkout.pricingModeFixed')}
+                        </Badge>
                       {/if}
                     </div>
-
-                    <div class="flex flex-col items-end gap-1.5">
-                      {#if summary !== null}
-                        <span class="text-lg font-semibold tabular-nums text-foreground">
-                          {summary.label}
-                        </span>
-                      {/if}
-                      <Badge variant={isSelected ? 'default' : 'secondary'}>
-                        {#if isSelected}
-                          <Check class="size-3.5 shrink-0" aria-hidden="true" />
-                          <span>{t('public.checkout.selectedPlan')}</span>
-                        {:else}
-                          <span>{t('public.checkout.selectPlan')}</span>
-                        {/if}
-                      </Badge>
-                    </div>
+                    {#if planPrice}
+                      <p class="text-lg font-semibold tabular-nums text-foreground">
+                        {formatMoney(planPrice.amount)}
+                      </p>
+                    {/if}
+                    {#if plan.description}
+                      <p class="line-clamp-2 text-xs text-muted-foreground">
+                        {plan.description}
+                      </p>
+                    {/if}
                   </div>
 
-                  {#if plan.features.length > 0}
-                    <div class="w-full space-y-2 border-t border-border/60 pt-3">
-                      <p class="text-xs font-medium tracking-wide text-muted-foreground uppercase">
-                        {t('public.checkout.includedFeatures')}
-                      </p>
-                      <ul class="grid gap-1.5 text-sm text-foreground sm:grid-cols-2">
-                        {#each plan.features as feature (feature)}
-                          <li class="flex items-start gap-2">
-                            <Check
-                              class="mt-0.5 size-4 shrink-0 text-primary"
-                              aria-hidden="true"
-                            />
-                            <span>{feature}</span>
-                          </li>
-                        {/each}
-                      </ul>
-                    </div>
-                  {/if}
+                  <div class="flex items-center justify-between border-t border-border/60 pt-2.5">
+                    <span
+                      class={cn(
+                        'text-xs font-medium',
+                        isSelected ? 'text-primary' : 'text-muted-foreground',
+                      )}
+                    >
+                      {isSelected
+                        ? t('public.checkout.selectedPlan')
+                        : t('public.checkout.selectPlan')}
+                    </span>
+                    {#if isSelected}
+                      <CheckCircle2 class="size-4 text-primary" aria-hidden="true" />
+                    {:else}
+                      <Check class="size-4 text-transparent" aria-hidden="true" />
+                    {/if}
+                  </div>
                 </button>
               {/each}
             </div>
+          {/if}
 
-            {#if selectedPlanActivePrices.length > 1}
-              <div class="space-y-2 pt-2">
-                <div
-                  role="group"
-                  aria-label={t('public.checkout.amountLabel')}
-                  class="flex flex-wrap gap-2"
-                >
-                  {#each selectedPlanActivePrices as price (price.id)}
-                    {const active = $derived(selectedPrice?.id === price.id)}
-                    <button
-                      type="button"
-                      aria-pressed={active}
-                      onclick={() => selectPrice(price)}
-                      class={cn(
-                        'inline-flex min-h-10 items-center gap-2 rounded-md border px-3 py-2 text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background',
-                        active
-                          ? 'border-primary bg-primary text-primary-foreground'
-                          : 'border-input bg-background text-foreground hover:bg-accent hover:text-accent-foreground',
-                      )}
-                    >
-                      <span class="tabular-nums">{formatMoney(price.amount)}</span>
-                      <span class="opacity-80">·</span>
-                      <span>{providerLabel(price.provider)}</span>
-                      <span class="opacity-80">·</span>
-                      <span>{pricingModeLabel(price.pricingMode)}</span>
-                    </button>
-                  {/each}
-                </div>
+          <!-- Asymmetric 5/7 split: Vitrine (left) + Conversion Corridor (right) -->
+          {#if selectedPlan && selectedPrice}
+            <div class="grid gap-5 lg:grid-cols-12 lg:items-start lg:gap-8">
+              <div class="lg:col-span-5">
+                <CheckoutVitrine
+                  plan={selectedPlan}
+                  price={selectedPrice}
+                  currency={activeCurrency}
+                  {effectiveAmountMinor}
+                  appName={displayAppName}
+                  {pricingModeLabel}
+                  {formattedZero}
+                  {formattedTotal}
+                />
               </div>
-            {/if}
-          </section>
 
-          <div class="lg:col-span-5 lg:sticky lg:top-6">
-            {#if qrOutcome !== null}
-              <Card>
-                <CardHeader>
-                  <div class="flex items-center gap-2">
-                    <QrCode class="size-5 shrink-0 text-primary" aria-hidden="true" />
-                    <CardTitle as="h2">{t('public.checkout.qrTitle')}</CardTitle>
-                  </div>
-                  <CardDescription>{t('public.checkout.qrDescription')}</CardDescription>
-                </CardHeader>
-                <CardContent class="space-y-4">
-                  <div class="rounded-lg border border-border bg-muted/50 p-3">
-                    <pre
-                      class="select-all break-all whitespace-pre-wrap font-mono text-xs text-foreground"
-                    >{qrOutcome.code}</pre>
-                  </div>
+              <section
+                aria-label={t('public.checkout.v2.detailsHeading')}
+                class="grid gap-6 rounded-xl border border-border/80 bg-card p-5 sm:p-7 lg:col-span-7"
+              >
+                {#if submitError}
+                  <Alert variant="destructive" role="alert">
+                    <CircleAlert
+                      class="mt-0.5 size-5 shrink-0 text-destructive"
+                      aria-hidden="true"
+                    />
+                    <AlertDescription class="text-foreground/90">
+                      {submitError}
+                    </AlertDescription>
+                  </Alert>
+                {/if}
 
-                  <div class="flex flex-wrap gap-2">
-                    <Button variant="default" onclick={copyQrCode}>
-                      {#if qrCopied}
-                        <Check class="size-4 shrink-0" aria-hidden="true" />
-                        <span>{t('public.checkout.qrCopied')}</span>
-                      {:else}
-                        <Copy class="size-4 shrink-0" aria-hidden="true" />
-                        <span>{t('public.checkout.qrCopy')}</span>
-                      {/if}
-                    </Button>
-                    {#if qrOutcome.thanksUrl !== null}
-                      <Link href={qrOutcome.thanksUrl} class={linkOutlineClass}>
-                        {t('public.checkout.qrViewConfirmation')}
-                      </Link>
-                    {/if}
-                  </div>
-                </CardContent>
-                <CardFooter>
-                  <p class="font-mono text-xs text-muted-foreground">
-                    {t('public.checkout.grantLeadId')}: {qrOutcome.leadId}
-                  </p>
-                </CardFooter>
-              </Card>
-            {:else}
-              <Card>
-                <CardHeader>
-                  <CardTitle as="h2">
-                    {selectedPlan ? selectedPlan.name : t('public.checkout.title')}
-                  </CardTitle>
-                  {#if selectedPrice !== null}
-                    <CardDescription>
-                      {pricingModeLabel(selectedPrice.pricingMode)}
-                    </CardDescription>
-                  {/if}
-                </CardHeader>
+                <CheckoutAmountControl
+                  bind:amountInput={pwywAmountInput}
+                  prices={availablePrices}
+                  {selectedPriceId}
+                  {priceOptions}
+                  {isPwyw}
+                  {activeCurrency}
+                  currencySymbol={currencyPrefix(activeCurrency)}
+                  fixedAmountFormatted={formatMoney(selectedPrice.amount)}
+                  {pricingModeLabel}
+                  presets={pwywPresets}
+                  {parsedPwywMinor}
+                  {amountHint}
+                  {amountError}
+                  {amountDescribedBy}
+                  {formatPricePill}
+                  {formatPriceMeta}
+                  formatPresetLabel={presetLabel}
+                  onSelectPriceId={(id) => {
+                    selectedPriceId = id;
+                  }}
+                  onSelectPreset={selectPreset}
+                  onBlurAmount={() => {
+                    amountDirty = true;
+                  }}
+                />
 
-                <CardContent>
-                  <form class="space-y-6" novalidate onsubmit={handleSubmit}>
-                    {#if selectedPrice !== null}
-                      {#if selectedPrice.pricingMode === 'pay_what_you_want'}
-                        <div class="space-y-3">
-                          <Label for="checkout-amount">
-                            {t('public.checkout.amountLabel')}
-                          </Label>
-
-                          {#if pwywPresets.length > 0}
-                            <div
-                              role="group"
-                              aria-label={t('public.checkout.presetGroupLabel')}
-                              class="flex flex-wrap gap-2"
+                <!-- Smart Free vs Paid state -->
+                {#if isFreeAccess}
+                  <Alert variant="success" role="status" aria-live="polite">
+                    <ShieldCheck
+                      class="mt-0.5 size-5 shrink-0 text-success"
+                      aria-hidden="true"
+                    />
+                    <div class="grid gap-0.5">
+                      <AlertTitle>{t('public.checkout.freeCalloutTitle')}</AlertTitle>
+                      <AlertDescription class="text-foreground/90">
+                        {t('public.checkout.v2.freeAccessNotice')}
+                      </AlertDescription>
+                    </div>
+                  </Alert>
+                {:else if isPaid}
+                  {#if providers.length === 0}
+                    <Alert variant="warning" role="alert">
+                      <CircleAlert
+                        class="mt-0.5 size-5 shrink-0 text-warning"
+                        aria-hidden="true"
+                      />
+                      <div class="grid gap-3">
+                        <div class="grid gap-1">
+                          <AlertTitle>{t('public.checkout.v2.noProvidersTitle')}</AlertTitle>
+                          <AlertDescription class="text-foreground/90">
+                            {t('public.checkout.noProvidersNotice')}
+                          </AlertDescription>
+                        </div>
+                        {#if canSwitchToFree}
+                          <div>
+                            <Button
+                              type="button"
+                              variant="outline"
+                              size="sm"
+                              class="min-h-11 border-warning/50 bg-background text-foreground hover:bg-warning/10 sm:min-h-10"
+                              onclick={() => selectPreset(0)}
                             >
-                              {#each pwywPresets as preset (preset)}
-                                {const presetSelected = $derived(parsedAmountMinor === preset)}
-                                {const isSuggested = $derived(
-                                  preset > 0 && preset === selectedPrice.amount.minorUnits,
-                                )}
+                              {t('public.checkout.v2.noProvidersActionFree', {
+                                amount: formattedZero,
+                              })}
+                            </Button>
+                          </div>
+                        {/if}
+                      </div>
+                    </Alert>
+                  {:else}
+                    <div class="grid gap-4">
+                      <!-- Provider selection: pills for <=5, <select> for >5 -->
+                      {#if providers.length > 1}
+                        <div class="grid gap-2">
+                          {#if providers.length <= 5}
+                            <span class="text-sm font-medium leading-none text-foreground">
+                              {t('public.checkout.providerHeading')}
+                            </span>
+                            <div
+                              id="public-checkout-provider"
+                              role="group"
+                              tabindex="-1"
+                              aria-label={t('public.checkout.providerHeading')}
+                              class="flex flex-wrap gap-2 focus-visible:outline-none"
+                            >
+                              {#each providerOptions as option (option.value)}
+                                {const isSelected = $derived(selectedProviderValue === option.value)}
                                 <button
                                   type="button"
-                                  aria-pressed={presetSelected}
-                                  onclick={() => selectPreset(preset)}
+                                  aria-pressed={isSelected}
                                   class={cn(
-                                    'inline-flex min-h-10 items-center gap-1.5 rounded-md border px-3 py-1.5 text-sm font-medium tabular-nums transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background',
-                                    presetSelected
+                                    'inline-flex min-h-11 items-center justify-center rounded-lg border px-3.5 text-sm font-medium transition-[border-color,background-color,color] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background sm:min-h-10',
+                                    isSelected
                                       ? 'border-primary bg-primary text-primary-foreground'
-                                      : 'border-input bg-background text-foreground hover:bg-accent hover:text-accent-foreground',
+                                      : 'border-border bg-background text-foreground hover:border-primary/50 hover:bg-muted/50',
                                   )}
+                                  onclick={() => {
+                                    selectedProviderValue = String(option.value);
+                                  }}
                                 >
-                                  <span>
-                                    {preset === 0
-                                      ? t('public.checkout.presetFree')
-                                      : formatMoney({
-                                          minorUnits: preset,
-                                          currency: selectedPrice.amount.currency,
-                                        })}
-                                  </span>
-                                  {#if isSuggested}
-                                    <span
-                                      class={cn(
-                                        'text-xs font-normal',
-                                        presetSelected
-                                          ? 'text-primary-foreground/85'
-                                          : 'text-muted-foreground',
-                                      )}
-                                    >
-                                      ({t('public.checkout.presetSuggested')})
-                                    </span>
-                                  {/if}
+                                  {option.label}
                                 </button>
                               {/each}
                             </div>
-                          {/if}
-
-                          <div
-                            class="flex min-h-10 items-center rounded-md border border-input bg-background shadow-sm focus-within:ring-2 focus-within:ring-ring focus-within:ring-offset-2 focus-within:ring-offset-background has-[[aria-invalid=true]]:border-destructive"
-                          >
-                            <span
-                              aria-hidden="true"
-                              class="select-none border-e border-input px-3 text-sm font-medium text-muted-foreground"
-                            >
-                              {currencyPrefix(selectedPrice.amount.currency)}
-                            </span>
-                            <Input
-                              id="checkout-amount"
-                              type="text"
-                              inputmode="decimal"
-                              autocomplete="off"
-                              spellcheck="false"
-                              class="border-0 bg-transparent tabular-nums shadow-none focus-visible:ring-0 focus-visible:ring-offset-0"
-                              bind:value={amountInput}
-                              aria-invalid={showAmountError ? 'true' : undefined}
-                              aria-describedby={showAmountError
-                                ? 'checkout-amount-error checkout-amount-hint'
-                                : 'checkout-amount-hint'}
-                              oninput={() => {
-                                submitError = null;
-                              }}
-                              onblur={() => {
-                                amountTouched = true;
-                              }}
+                          {:else}
+                            <Label for="public-checkout-provider">
+                              {t('public.checkout.providerHeading')}
+                            </Label>
+                            <Select
+                              id="public-checkout-provider"
+                              bind:value={selectedProviderValue}
+                              options={providerOptions}
+                              aria-invalid={providerError ? 'true' : undefined}
+                              aria-describedby={providerError
+                                ? 'public-checkout-provider-error'
+                                : undefined}
                             />
-                          </div>
-
-                          <p
-                            id="checkout-amount-hint"
-                            class="text-xs text-muted-foreground tabular-nums"
-                          >
-                            {#if amountRangeHint !== null}
-                              {amountRangeHint}
-                            {/if}
-                            {t('public.checkout.customAmountHint')}
-                            {#if selectedPrice.minAmountMinor === 0 && payableFloor > 0}
-                              ({formatMoney({
-                                minorUnits: payableFloor,
-                                currency: selectedPrice.amount.currency,
-                              })}+)
-                            {/if}
-                          </p>
-
-                          {#if showAmountError && amountError !== null}
+                          {/if}
+                          {#if providerError}
                             <p
-                              id="checkout-amount-error"
+                              id="public-checkout-provider-error"
                               role="alert"
-                              class="text-xs font-medium text-destructive"
+                              class="flex items-center gap-1.5 text-sm font-medium text-destructive"
                             >
-                              {amountError}
+                              <CircleAlert class="size-4 shrink-0" aria-hidden="true" />
+                              <span>{providerError}</span>
                             </p>
                           {/if}
+                        </div>
+                      {/if}
 
-                          {#if isFreeSelected}
-                            <Alert variant="success">
-                              <Gift class="mt-0.5 size-4 shrink-0" aria-hidden="true" />
-                              <div class="space-y-1">
-                                <AlertTitle>{t('public.checkout.freeCalloutTitle')}</AlertTitle>
-                                <AlertDescription>
-                                  {t('public.checkout.freeCalloutBody')}
-                                </AlertDescription>
-                              </div>
-                            </Alert>
+                      <!-- Payment method selection: pills for <=5, <select> for >5 -->
+                      {#if paymentMethodOptions.length > 0}
+                        <div class="grid gap-2">
+                          {#if paymentMethodOptions.length <= 5}
+                            <span class="text-sm font-medium leading-none text-foreground">
+                              {t('billing.plans.paymentMethodLabel')}
+                            </span>
+                            <div
+                              id="public-checkout-payment-method"
+                              role="group"
+                              tabindex="-1"
+                              aria-label={t('billing.plans.paymentMethodLabel')}
+                              class="flex flex-wrap gap-2 focus-visible:outline-none"
+                            >
+                              {#each paymentMethodOptions as option (option.value)}
+                                {const isSelected = $derived(selectedPaymentMethod === option.value)}
+                                <button
+                                  type="button"
+                                  aria-pressed={isSelected}
+                                  class={cn(
+                                    'inline-flex min-h-11 items-center justify-center rounded-lg border px-3.5 text-sm font-medium transition-[border-color,background-color,color] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background sm:min-h-10',
+                                    isSelected
+                                      ? 'border-primary bg-primary text-primary-foreground'
+                                      : 'border-border bg-background text-foreground hover:border-primary/50 hover:bg-muted/50',
+                                  )}
+                                  onclick={() => {
+                                    selectedPaymentMethod = String(option.value);
+                                  }}
+                                >
+                                  {option.label}
+                                </button>
+                              {/each}
+                            </div>
+                          {:else}
+                            <Label for="public-checkout-payment-method">
+                              {t('billing.plans.paymentMethodLabel')}
+                            </Label>
+                            <Select
+                              id="public-checkout-payment-method"
+                              bind:value={selectedPaymentMethod}
+                              options={paymentMethodOptions}
+                              aria-invalid={paymentMethodError ? 'true' : undefined}
+                              aria-describedby={paymentMethodError
+                                ? 'public-checkout-payment-method-error'
+                                : undefined}
+                            />
+                          {/if}
+                          {#if paymentMethodError}
+                            <p
+                              id="public-checkout-payment-method-error"
+                              role="alert"
+                              class="flex items-center gap-1.5 text-sm font-medium text-destructive"
+                            >
+                              <CircleAlert class="size-4 shrink-0" aria-hidden="true" />
+                              <span>{paymentMethodError}</span>
+                            </p>
                           {/if}
                         </div>
-                      {:else}
-                        <div class="flex items-center justify-between gap-4 rounded-lg border border-border bg-muted/40 p-4">
-                          <span class="text-sm font-medium text-muted-foreground">
-                            {t('public.checkout.fixedAmountLabel')}
-                          </span>
-                          <span class="text-xl font-semibold tabular-nums text-foreground">
-                            {formatMoney(selectedPrice.amount)}
-                          </span>
-                        </div>
                       {/if}
-                    {/if}
+                    </div>
+                  {/if}
+                {/if}
 
-                    {#if isPaidAmount}
-                      <div class="space-y-2">
-                        <p class="text-sm font-medium text-foreground">
-                          {t('public.checkout.providerHeading')}
+                <Separator />
+
+                <!-- Minimal customer details -->
+                <div class="grid gap-4">
+                  <div class="grid gap-1">
+                    <h2 class="text-base font-semibold tracking-tight text-foreground">
+                      {t('public.checkout.v2.detailsHeading')}
+                    </h2>
+                    <p class="text-xs text-muted-foreground">
+                      {t('public.checkout.v2.detailsHint')}
+                    </p>
+                  </div>
+
+                  <div class={cn('grid gap-4', showOptionalName && 'sm:grid-cols-2')}>
+                    <div class="grid gap-2">
+                      <Label for="public-checkout-email">
+                        {t('public.checkout.emailLabel')}
+                      </Label>
+                      <Input
+                        id="public-checkout-email"
+                        bind:value={email}
+                        type="email"
+                        inputmode="email"
+                        autocomplete="email"
+                        name="email"
+                        required
+                        class="min-h-11 shadow-none sm:min-h-10"
+                        placeholder={t('public.checkout.emailPlaceholder')}
+                        aria-invalid={emailError ? 'true' : undefined}
+                        aria-describedby={emailError ? 'public-checkout-email-error' : undefined}
+                        onblur={() => {
+                          emailDirty = true;
+                        }}
+                      />
+                      {#if emailError}
+                        <p
+                          id="public-checkout-email-error"
+                          role="alert"
+                          class="flex items-center gap-1.5 text-sm font-medium text-destructive"
+                        >
+                          <CircleAlert class="size-4 shrink-0" aria-hidden="true" />
+                          <span>{emailError}</span>
                         </p>
-
-                        {#if availableProviders.length === 0}
-                          <Alert variant="warning">
-                            <CircleAlert class="mt-0.5 size-4 shrink-0" aria-hidden="true" />
-                            <AlertDescription>
-                              {t('public.checkout.noProvidersNotice')}
-                            </AlertDescription>
-                          </Alert>
-                        {:else if availableProviders.length > 1}
-                          <div
-                            role="group"
-                            aria-label={t('public.checkout.providerHeading')}
-                            class="grid grid-cols-2 gap-2"
-                          >
-                            {#each availableProviders as providerId (providerId)}
-                              {const active = $derived(effectiveProvider === providerId)}
-                              <button
-                                type="button"
-                                aria-pressed={active}
-                                onclick={() => {
-                                  selectedProvider = providerId;
-                                  submitError = null;
-                                }}
-                                class={cn(
-                                  'inline-flex min-h-10 items-center justify-center gap-2 rounded-md border px-3 py-2 text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background',
-                                  active
-                                    ? 'border-primary bg-primary text-primary-foreground'
-                                    : 'border-input bg-background text-foreground hover:bg-accent hover:text-accent-foreground',
-                                )}
-                              >
-                                {#if isPixOnlyProvider(providerId)}
-                                  <QrCode class="size-4 shrink-0" aria-hidden="true" />
-                                {:else}
-                                  <CreditCard class="size-4 shrink-0" aria-hidden="true" />
-                                {/if}
-                                <span>{providerLabel(providerId)}</span>
-                              </button>
-                            {/each}
-                          </div>
-                        {:else if effectiveProvider !== null}
-                          <div class="flex items-center gap-2 rounded-md border border-border bg-muted/40 px-3 py-2 text-sm text-foreground">
-                            {#if isPixOnlyProvider(effectiveProvider)}
-                              <QrCode class="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
-                            {:else}
-                              <CreditCard class="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
-                            {/if}
-                            <span>{providerLabel(effectiveProvider)}</span>
-                          </div>
-                        {/if}
-                      </div>
-                    {/if}
-
-                    <Separator />
-
-                    <div class="space-y-4">
-                      <h3 class="text-sm font-semibold text-foreground">
-                        {t('public.checkout.contactHeading')}
-                      </h3>
-
-                      <div class="space-y-1.5">
-                        <Label for="checkout-email">{t('public.checkout.emailLabel')}</Label>
-                        <Input
-                          id="checkout-email"
-                          type="email"
-                          inputmode="email"
-                          autocomplete="email"
-                          required
-                          placeholder={t('public.checkout.emailPlaceholder')}
-                          bind:value={email}
-                          aria-invalid={showEmailError ? 'true' : undefined}
-                          aria-describedby={showEmailError
-                            ? 'checkout-email-error checkout-email-hint'
-                            : 'checkout-email-hint'}
-                          oninput={() => {
-                            submitError = null;
-                          }}
-                          onblur={() => {
-                            emailTouched = true;
-                          }}
-                        />
-                        <p id="checkout-email-hint" class="text-xs text-muted-foreground">
-                          {t('public.checkout.emailHint')}
-                        </p>
-                        {#if showEmailError && emailError !== null}
-                          <p
-                            id="checkout-email-error"
-                            role="alert"
-                            class="text-xs font-medium text-destructive"
-                          >
-                            {emailError}
-                          </p>
-                        {/if}
-                      </div>
-
-                      <div class="space-y-1.5">
-                        <Label for="checkout-name">{t('public.checkout.nameLabel')}</Label>
-                        <Input
-                          id="checkout-name"
-                          type="text"
-                          autocomplete="name"
-                          placeholder={t('public.checkout.namePlaceholder')}
-                          bind:value={name}
-                        />
-                      </div>
-
-                      <label
-                        for="checkout-marketing"
-                        class="flex min-h-10 cursor-pointer items-start gap-3 rounded-md border border-border/70 p-3 transition-colors hover:bg-accent/40"
-                      >
-                        <input
-                          id="checkout-marketing"
-                          type="checkbox"
-                          bind:checked={marketingConsent}
-                          aria-describedby="checkout-marketing-hint"
-                          class="mt-0.5 size-4 shrink-0 rounded border-input accent-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
-                        />
-                        <span class="space-y-0.5 text-sm">
-                          <span class="block font-medium text-foreground">
-                            {t('public.checkout.marketingConsentLabel')}
-                          </span>
-                          <span
-                            id="checkout-marketing-hint"
-                            class="block text-xs text-muted-foreground"
-                          >
-                            {t('public.checkout.marketingConsentHint')}
-                          </span>
-                        </span>
-                      </label>
+                      {/if}
                     </div>
 
-                    {#if submitError !== null}
-                      <Alert variant="destructive" role="alert">
-                        <CircleAlert class="mt-0.5 size-4 shrink-0" aria-hidden="true" />
-                        <AlertDescription>{submitError}</AlertDescription>
-                      </Alert>
+                    {#if showOptionalName}
+                      <div class="grid gap-2">
+                        <Label for="public-checkout-name">
+                          {t('public.checkout.nameLabel')}
+                        </Label>
+                        <Input
+                          id="public-checkout-name"
+                          bind:value={name}
+                          type="text"
+                          autocomplete="name"
+                          name="name"
+                          class="min-h-11 shadow-none sm:min-h-10"
+                          placeholder={t('public.checkout.namePlaceholder')}
+                        />
+                      </div>
                     {/if}
+                  </div>
 
-                    <Button
-                      type="submit"
-                      size="lg"
-                      class="w-full"
-                      disabled={submitting || paidBlockedByProviders}
-                    >
-                      {#if submitting}
-                        <LoaderCircle class="size-4 shrink-0 animate-spin" aria-hidden="true" />
-                      {:else if isFreeSelected}
-                        <Gift class="size-4 shrink-0" aria-hidden="true" />
-                      {:else}
-                        <ShieldCheck class="size-4 shrink-0" aria-hidden="true" />
-                      {/if}
-                      <span>{submitLabel}</span>
-                    </Button>
+                  {#if !showOptionalName}
+                    <div>
+                      <button
+                        type="button"
+                        class="inline-flex min-h-11 items-center gap-1.5 rounded-md px-2 text-sm font-medium text-muted-foreground transition-colors hover:bg-muted/60 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background sm:min-h-10"
+                        onclick={expandOptionalName}
+                      >
+                        <UserPlus class="size-4 shrink-0" aria-hidden="true" />
+                        <span>{t('public.checkout.v2.addOptionalName')}</span>
+                      </button>
+                    </div>
+                  {/if}
 
-                    <p class="text-center text-xs text-muted-foreground">
-                      {t('public.checkout.privacyNote')}
-                    </p>
-                  </form>
-                </CardContent>
-              </Card>
-            {/if}
-          </div>
-        </div>
+                  <label
+                    for="public-checkout-marketing"
+                    class="flex min-h-11 w-fit cursor-pointer items-center gap-2.5 text-sm text-foreground sm:min-h-10"
+                  >
+                    <input
+                      id="public-checkout-marketing"
+                      bind:checked={marketingConsent}
+                      type="checkbox"
+                      name="marketingConsent"
+                      class="size-4 shrink-0 rounded border-input accent-primary"
+                    />
+                    <span>{t('public.checkout.marketingConsentLabel')}</span>
+                  </label>
+                </div>
+
+                <!-- Flat full-width primary CTA -->
+                <div class="grid gap-3 pt-1">
+                  <Button
+                    type="submit"
+                    size="lg"
+                    disabled={submitDisabled}
+                    class="min-h-12 w-full rounded-lg text-base font-semibold tabular-nums"
+                  >
+                    {#if submitting}
+                      <LoaderCircle class="size-4 animate-spin" aria-hidden="true" />
+                    {/if}
+                    <span>{submitCtaLabel}</span>
+                  </Button>
+
+                  <p
+                    class="flex flex-wrap items-center justify-center gap-1.5 text-center text-xs text-muted-foreground"
+                  >
+                    <Lock class="size-3.5 shrink-0" aria-hidden="true" />
+                    <span>
+                      {isFreeAccess
+                        ? t('public.checkout.v2.ctaClickTriggerFree', { amount: formattedZero })
+                        : t('public.checkout.v2.ctaClickTriggerPaid')}
+                    </span>
+                  </p>
+                </div>
+              </section>
+            </div>
+          {/if}
+        </form>
       {/if}
-    {/if}
-  </div>
+    </div>
+  {/if}
 </PublicLayout>

@@ -12,6 +12,8 @@
     securityUrl?: string;
     appearanceUrl?: string;
     logoutUrl?: string;
+    /** Render compact circular avatar trigger for collapsed desktop sidebar rail. */
+    collapsed?: boolean;
     class?: string;
   }
 
@@ -20,6 +22,7 @@
     securityUrl = '/settings/security',
     appearanceUrl = '/settings/appearance',
     logoutUrl = '/logout',
+    collapsed = false,
     class: className = undefined,
   }: Props = $props();
 
@@ -75,8 +78,8 @@
 {#if user}
   <DropdownMenu
     items={actions}
-    side="top"
-    align="start"
+    side={collapsed ? 'right' : 'top'}
+    align={collapsed ? 'end' : 'start'}
     contentClass={className}
     onSelect={onSelect}
   >
@@ -84,7 +87,10 @@
       <button
         {...props}
         type="button"
-        class="flex min-h-11 w-full min-w-0 items-center gap-2.5 rounded-lg px-2 py-1.5 text-start transition-colors hover:bg-sidebar-accent/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        class={collapsed
+          ? 'mx-auto flex size-10 shrink-0 items-center justify-center rounded-lg transition-colors hover:bg-sidebar-accent/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring'
+          : 'flex min-h-11 w-full min-w-0 items-center gap-2.5 rounded-lg px-2 py-1.5 text-start transition-colors hover:bg-sidebar-accent/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring'}
+        title={collapsed ? `${user.name} (${user.email})` : undefined}
         aria-label={t('user.menuLabel')}
       >
         <span
@@ -93,15 +99,17 @@
         >
           {initials}
         </span>
-        <span class="flex min-w-0 flex-1 flex-col text-start leading-tight">
-          <span class="truncate text-sm font-medium text-sidebar-foreground">
-            {user.name}
+        {#if !collapsed}
+          <span class="flex min-w-0 flex-1 flex-col text-start leading-tight">
+            <span class="truncate text-sm font-medium text-sidebar-foreground">
+              {user.name}
+            </span>
+            <span class="truncate text-xs text-muted-foreground">
+              {user.email}
+            </span>
           </span>
-          <span class="truncate text-xs text-muted-foreground">
-            {user.email}
-          </span>
-        </span>
-        <MoreHorizontal class="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+          <MoreHorizontal class="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+        {/if}
       </button>
     {/snippet}
 

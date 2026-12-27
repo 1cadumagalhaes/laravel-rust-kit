@@ -24,6 +24,7 @@
   import CardContent from '@/components/ui/CardContent.svelte';
   import CardDescription from '@/components/ui/CardDescription.svelte';
   import CardHeader from '@/components/ui/CardHeader.svelte';
+  import BillingSubNav from '@/components/billing/BillingSubNav.svelte';
   import CardTitle from '@/components/ui/CardTitle.svelte';
   import AppLayout from '@/layouts/AppLayout.svelte';
   import { useI18n } from '@/lib/i18n.svelte';
@@ -145,6 +146,8 @@
         <Badge variant="secondary">{defaultEnvironment}</Badge>
       </div>
     </header>
+
+    <BillingSubNav />
 
     {#if providers.length === 0}
       <div role="status">

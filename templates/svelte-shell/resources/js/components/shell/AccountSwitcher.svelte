@@ -19,12 +19,15 @@
     switchUrl?: string;
     /** POST endpoint that creates a new organization workspace. */
     createUrl?: string;
+    /** Render compact icon-only trigger for collapsed desktop sidebar rail. */
+    collapsed?: boolean;
     class?: string;
   }
 
   let {
     switchUrl = '/account/switch',
     createUrl = '/organizations',
+    collapsed = false,
     class: className = undefined,
   }: Props = $props();
 
@@ -155,7 +158,7 @@
     <DropdownMenu
       items={items}
       label={t('workspace.switchLabel')}
-      side="bottom"
+      side={collapsed ? 'right' : 'bottom'}
       align="start"
       contentClass="min-w-64"
       onSelect={onSelect}
@@ -164,7 +167,10 @@
         <button
           {...props}
           type="button"
-          class="flex min-h-10 w-full min-w-0 items-center gap-2.5 rounded-lg border border-sidebar-border/80 bg-background/60 px-2.5 py-1.5 text-start transition-colors hover:bg-sidebar-accent/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          class={collapsed
+            ? 'mx-auto flex size-10 shrink-0 items-center justify-center rounded-lg border border-sidebar-border/80 bg-background/60 transition-colors hover:bg-sidebar-accent/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring'
+            : 'flex min-h-10 w-full min-w-0 items-center gap-2.5 rounded-lg border border-sidebar-border/80 bg-background/60 px-2.5 py-1.5 text-start transition-colors hover:bg-sidebar-accent/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring'}
+          title={collapsed ? activeAccount.name : undefined}
           aria-label={t('workspace.switcherAria', { name: activeAccount.name })}
         >
           <span
@@ -178,10 +184,12 @@
           >
             {workspaceInitials(activeAccount.name)}
           </span>
-          <span class="min-w-0 flex-1 truncate text-sm font-semibold text-sidebar-foreground">
-            {activeAccount.name}
-          </span>
-          <ChevronsUpDown class="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+          {#if !collapsed}
+            <span class="min-w-0 flex-1 truncate text-sm font-semibold text-sidebar-foreground">
+              {activeAccount.name}
+            </span>
+            <ChevronsUpDown class="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+          {/if}
         </button>
       {/snippet}
 
