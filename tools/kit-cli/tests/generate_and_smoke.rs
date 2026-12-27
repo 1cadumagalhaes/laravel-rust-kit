@@ -98,6 +98,19 @@ fn smoke_1_lean_internal_tool_personal_only_log_mail() {
     assert!(!app_dir.join("resources/js/pages/Organizations").exists());
     assert!(!app_dir.join("resources/js/pages/Billing").exists());
 
+    // Brazilian Portuguese ships with the shell and reaches the runtime image.
+    let pt_br = fs::read_to_string(app_dir.join("lang/pt_BR.json"))
+        .expect("read lang/pt_BR.json");
+    assert!(
+        pt_br.contains("\"Appearance preferences updated.\""),
+        "lang/pt_BR.json must translate the auth statuses: {pt_br}"
+    );
+    let dockerfile = fs::read_to_string(app_dir.join("Dockerfile")).expect("read Dockerfile");
+    assert!(
+        dockerfile.contains("COPY lang ./lang"),
+        "Dockerfile must copy lang/ into the runtime image: {dockerfile}"
+    );
+
     let status = stdout_json(&run_cli(&[
         "status",
         "--app",
