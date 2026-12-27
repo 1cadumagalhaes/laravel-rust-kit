@@ -511,6 +511,9 @@ async fn test_p2_01_unified_migrations_and_rls_all_modules() {
             "api_key_rate_limits",
             // sample product module
             "projects",
+            // chat / AI (v1.2)
+            "chat_conversations",
+            "chat_messages",
         ] {
             assert!(
                 rls_names.iter().any(|name| name == required),
@@ -519,8 +522,8 @@ async fn test_p2_01_unified_migrations_and_rls_all_modules() {
         }
         assert_eq!(
             rls_names.len(),
-            21,
-            "expected 21 ENABLE+FORCE RLS tables, got {rls_names:?}"
+            23,
+            "expected 23 ENABLE+FORCE RLS tables, got {rls_names:?}"
         );
 
         // 4. app_user is NOSUPERUSER NOBYPASSRLS NOINHERIT with DML-only grants.
