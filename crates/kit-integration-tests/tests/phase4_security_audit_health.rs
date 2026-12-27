@@ -42,7 +42,7 @@ const NO_APP_KEY_PORT: u16 = 18020;
 const OAUTH_ENCRYPTION_KEY: &str = "MzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzM=";
 const STORAGE_LOCAL_SIGNING_SECRET: &str = "phase4-sec-local-storage-signing-secret";
 
-const ALL_21_RLS_TABLES: [&str; 21] = [
+const ALL_RLS_TABLES: [&str; 23] = [
     "account_memberships",
     "account_invitations",
     "roles",
@@ -64,6 +64,8 @@ const ALL_21_RLS_TABLES: [&str; 21] = [
     "api_keys",
     "api_key_rate_limits",
     "projects",
+    "chat_conversations",
+    "chat_messages",
 ];
 
 // ---------------------------------------------------------------------------
@@ -519,9 +521,9 @@ async fn spawn_for_probe(
     }
 }
 
-/// Seed >= 1 real row for `account_id` in every one of the 21 RLS tables.
+/// Seed >= 1 real row for `account_id` in every one of the 23 RLS tables.
 /// Returns `(role_id, project_id)` created for this tenant.
-async fn seed_all_21_rls_tables(
+async fn seed_all_rls_tables(
     app: &Application,
     label: &str,
     account_id: &str,
@@ -544,6 +546,8 @@ async fn seed_all_21_rls_tables(
     let oauth_state_id = Uuid::now_v7().to_string();
     let api_key_id = Uuid::now_v7().to_string();
     let project_id = Uuid::now_v7().to_string();
+    let conv_id = Uuid::now_v7().to_string();
+    let msg_id = Uuid::now_v7().to_string();
 
     let token_hash = sha256_hex(format!("inv-{label}").as_bytes());
     let state_hash = sha256_hex(format!("oauth-state-{label}").as_bytes());
@@ -651,6 +655,14 @@ async fn seed_all_21_rls_tables(
             "INSERT INTO projects (id, account_id, created_by_user_id, name, description) \
              VALUES ('{project_id}', '{account_id}', '{user_id}', 'P4 Project {label}', 'RLS isolation seed')"
         ),
+        format!(
+            "INSERT INTO chat_conversations (id, account_id, user_id, title) \
+             VALUES ('{conv_id}', '{account_id}', '{user_id}', 'P4 chat {label}')"
+        ),
+        format!(
+            "INSERT INTO chat_messages (id, account_id, conversation_id, role, content) \
+             VALUES ('{msg_id}', '{account_id}', '{conv_id}', 'user', 'RLS isolation seed')"
+        ),
     ];
 
     for sql in sqls {
@@ -660,7 +672,7 @@ async fn seed_all_21_rls_tables(
     (role_id, project_id)
 }
 
-async fn assert_tenant_isolation_all_21(
+async fn assert_tenant_isolation(
     app_user: &Application,
     tenant_id: AccountId,
     other_tenant_uuid: &str,
@@ -673,7 +685,7 @@ async fn assert_tenant_isolation_all_21(
     app_user
         .scope(async move || -> laravel::Result<()> {
             with_tenant_tx(tenant_id, async move |tx| {
-                for table in ALL_21_RLS_TABLES {
+                for table in ALL_RLS_TABLES {
                     let total = tx
                         .query(AssertSqlSafe(format!("SELECT count(*) FROM \"{table}\"")))
                         .scalar::<i64>()
@@ -711,11 +723,13 @@ async fn assert_tenant_isolation_all_21(
             .await
         })
         .await
-        .expect("tenant isolation across all 21 tables");
+        .expect("tenant isolation across all RLS tables");
 }
 
 // ---------------------------------------------------------------------------
-// Test 1: RLS (all 21 tables), pool stress, privileges, CSRF, MCP, APP_URL
+// Test 1: RLS (all 23 tables), pool stress, privileges, CSRF, MCP, APP_URL
+// (the function name keeps its original `all_21` wording because Phase 4 docs
+// reference it; the schema has 23 `ENABLE + FORCE` RLS tables since v1.2.)
 // ---------------------------------------------------------------------------
 
 #[tokio::test]
@@ -804,7 +818,7 @@ async fn test_p4_sec_01_rls_all_21_tables_pool_interleaving_privileges_csrf_mcp_
         "app_user DELETE on public.migrations must fail with 42501"
     );
 
-    // 2. Verify ENABLE + FORCE RLS on all 21 tables and seed Tenant A + Tenant B.
+    // 2. Verify ENABLE + FORCE RLS on all 23 tables and seed Tenant A + Tenant B.
     let rls_table_count = scalar_i64(
         &app,
         "admin",
@@ -814,7 +828,7 @@ async fn test_p4_sec_01_rls_all_21_tables_pool_interleaving_privileges_csrf_mcp_
            AND c.relrowsecurity AND c.relforcerowsecurity",
     )
     .await;
-    assert_eq!(rls_table_count, 21, "expected 21 ENABLE+FORCE RLS tables");
+    assert_eq!(rls_table_count, 23, "expected 23 ENABLE+FORCE RLS tables");
 
     let password = "Password123!";
     let alice_user_id = register_user(&alice, "Alice Sec", "alice.sec@example.test", password).await;
@@ -826,8 +840,8 @@ async fn test_p4_sec_01_rls_all_21_tables_pool_interleaving_privileges_csrf_mcp_
     let tenant_a: AccountId = tenant_a_str.parse().expect("tenant_a AccountId");
     let tenant_b: AccountId = tenant_b_str.parse().expect("tenant_b AccountId");
 
-    let (_role_a, _project_a) = seed_all_21_rls_tables(&app, "a", &tenant_a_str, &alice_user_id).await;
-    let (_role_b, project_b) = seed_all_21_rls_tables(&app, "b", &tenant_b_str, &bob_user_id).await;
+    let (_role_a, _project_a) = seed_all_rls_tables(&app, "a", &tenant_a_str, &alice_user_id).await;
+    let (_role_b, project_b) = seed_all_rls_tables(&app, "b", &tenant_b_str, &bob_user_id).await;
 
     let fetch_role_ids_sql = |acct: &str| {
         let acct_owned = acct.to_owned();
@@ -859,9 +873,9 @@ async fn test_p4_sec_01_rls_all_21_tables_pool_interleaving_privileges_csrf_mcp_
     let tenant_a_role_ids_sql = fetch_role_ids_sql(&tenant_a_str).await;
     let tenant_b_role_ids_sql = fetch_role_ids_sql(&tenant_b_str).await;
 
-    // 2a. Unscoped app_user reads 0 rows from all 21 tables.
+    // 2a. Unscoped app_user reads 0 rows from all 23 tables.
     let app_user = db_app_as_app_user(db_name, 4);
-    for table in ALL_21_RLS_TABLES {
+    for table in ALL_RLS_TABLES {
         let count = scalar_i64(
             &app_user,
             "app",
@@ -871,11 +885,23 @@ async fn test_p4_sec_01_rls_all_21_tables_pool_interleaving_privileges_csrf_mcp_
         assert_eq!(count, 0, "unscoped app_user must read 0 rows from {table}");
     }
 
-    // 2b. Scoped Tenant A & Tenant B isolation on all 21 tables.
-    assert_tenant_isolation_all_21(&app_user, tenant_a, &tenant_b_str, &tenant_b_role_ids_sql, "tenant_a")
-        .await;
-    assert_tenant_isolation_all_21(&app_user, tenant_b, &tenant_a_str, &tenant_a_role_ids_sql, "tenant_b")
-        .await;
+    // 2b. Scoped Tenant A & Tenant B isolation on all 23 tables.
+    assert_tenant_isolation(
+        &app_user,
+        tenant_a,
+        &tenant_b_str,
+        &tenant_b_role_ids_sql,
+        "tenant_a",
+    )
+    .await;
+    assert_tenant_isolation(
+        &app_user,
+        tenant_b,
+        &tenant_a_str,
+        &tenant_a_role_ids_sql,
+        "tenant_b",
+    )
+    .await;
 
     // 2c. Cross-tenant write denial & nested tx guard inside with_tenant_tx(tenant_a).
     let tenant_b_clone = tenant_b_str.clone();
@@ -1247,7 +1273,7 @@ async fn test_p4_sec_01_rls_all_21_tables_pool_interleaving_privileges_csrf_mcp_
     }
 
     println!(
-        "PROOF phase4_sec_01_rls_pool_csrf_mcp_app_url: app_user_privs=ok migrations_42501=4/4 rls_tables=21 cross_tenant_writes=denied nested_tx=blocked pool_stress=640tx/4conn/0leaks csrf=403 sec_headers=ok mcp_evil_origin=5x403(-32003)/0rows mcp_allowed=2x200+429 prod_loopback_urls=4/4_rejected"
+        "PROOF phase4_sec_01_rls_pool_csrf_mcp_app_url: app_user_privs=ok migrations_42501=4/4 rls_tables=23 cross_tenant_writes=denied nested_tx=blocked pool_stress=640tx/4conn/0leaks csrf=403 sec_headers=ok mcp_evil_origin=5x403(-32003)/0rows mcp_allowed=2x200+429 prod_loopback_urls=4/4_rejected"
     );
 }
 
