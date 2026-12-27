@@ -19,6 +19,7 @@
   import Separator from '@/components/ui/Separator.svelte';
   import { useI18n } from '@/lib/i18n.svelte';
   import { useShell } from '@/lib/shell.svelte';
+  import { trackEvent } from '@/lib/telemetry';
   import { evaluatePasswordStrength, isValidEmail } from '@/lib/validation';
   import type { RegisterPageProps } from '@/types/auth';
 
@@ -238,6 +239,7 @@
       focusFirstInvalidField();
       return;
     }
+    trackEvent('auth_signup_submitted', { method: 'password' });
     form.post('/register', {
       preserveScroll: true,
       onError: () => focusFirstInvalidField(),

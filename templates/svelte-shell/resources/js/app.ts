@@ -1,6 +1,7 @@
-import { createInertiaApp, type ResolvedComponent } from '@inertiajs/svelte';
+import { createInertiaApp, router, type ResolvedComponent } from '@inertiajs/svelte';
 import { mount, type Component } from 'svelte';
 import ShellRoot from '@/ShellRoot.svelte';
+import { trackPageView } from '@/lib/telemetry';
 import { initTheme } from '@/lib/theme.svelte';
 import '../css/app.css';
 
@@ -24,6 +25,9 @@ void createInertiaApp({
     }
 
     initTheme();
+    router.on('navigate', () => {
+      trackPageView();
+    });
 
     mount(ShellRoot, { target: el, props });
   },

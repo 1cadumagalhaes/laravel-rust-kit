@@ -33,6 +33,7 @@
   import Table from '@/components/ui/Table.svelte';
   import AppLayout from '@/layouts/AppLayout.svelte';
   import { useI18n } from '@/lib/i18n.svelte';
+  import { trackEvent } from '@/lib/telemetry';
   import { csrfHeaders, extractErrorMessage } from '@/lib/webauthn';
   import type {
     BillingIntervalDto,
@@ -214,6 +215,10 @@
         cancelError = extractErrorMessage(payload, t('billing.subscription.cancelError'));
         return;
       }
+      trackEvent('billing_subscription_canceled', {
+        plan_key: current.planKey ?? null,
+        has_reason: trimmedReason !== '',
+      });
       cancelOpen = false;
       router.reload();
     } catch {

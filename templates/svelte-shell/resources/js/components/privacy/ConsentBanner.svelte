@@ -8,7 +8,9 @@
   import {
     OPEN_CONSENT_BANNER_EVENT,
     applyTelemetryIfConsented,
+    identifyAnalyticsUser,
     readStoredConsent,
+    resetAnalyticsUser,
     syncConsentWithServer,
     writeStoredConsent,
     type TelemetryConsentChoice,
@@ -42,7 +44,7 @@
     } else {
       analyticsEnabled = false;
       errorReportingEnabled = false;
-      open = true;
+      open = shell.telemetry?.configured !== false;
     }
 
     const handleOpen = () => {
@@ -63,8 +65,26 @@
   $effect(() => {
     const telemetry = shell.telemetry;
     const choice = storedChoice;
-    if (telemetry && choice) {
-      applyTelemetryIfConsented(telemetry, choice);
+    applyTelemetryIfConsented(telemetry, choice);
+  });
+
+  $effect(() => {
+    const user = shell.user;
+    const choice = storedChoice;
+    const telemetry = shell.telemetry;
+    const locale = i18n.locale.locale;
+
+    if (!user) {
+      resetAnalyticsUser();
+      return;
+    }
+
+    if (
+      choice?.analytics &&
+      telemetry?.enabled &&
+      choice.policyVersion === telemetry.consentPolicyVersion
+    ) {
+      identifyAnalyticsUser(user.id, { locale });
     }
   });
 
@@ -88,9 +108,7 @@
       void syncConsentWithServer(choice);
     }
 
-    if (shell.telemetry?.enabled) {
-      applyTelemetryIfConsented(shell.telemetry, choice);
-    }
+    applyTelemetryIfConsented(shell.telemetry, choice);
 
     const nextGranted = Boolean(choice.analytics || choice.errorReporting);
     if (nextGranted !== previousGranted) {

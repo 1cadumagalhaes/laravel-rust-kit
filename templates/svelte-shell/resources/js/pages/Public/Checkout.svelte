@@ -30,6 +30,7 @@
   import { checkoutEnMessages, checkoutPtBrMessages } from '@/lib/i18n-checkout';
   import { useI18n } from '@/lib/i18n.svelte';
   import { useShell } from '@/lib/shell.svelte';
+  import { trackEvent } from '@/lib/telemetry';
   import { cn } from '@/lib/utils';
   import { isValidEmail } from '@/lib/validation';
   import { csrfHeaders, extractErrorMessage } from '@/lib/webauthn';
@@ -356,6 +357,24 @@
           subtitle: t('public.checkout.grantSubtitle'),
         };
     }
+  });
+
+  let lastTrackedGrantKey: string | null = null;
+
+  $effect(() => {
+    if (!grant) {
+      lastTrackedGrantKey = null;
+      return;
+    }
+    const key = `${grant.leadId}:${grant.status}`;
+    if (key === lastTrackedGrantKey) {
+      return;
+    }
+    lastTrackedGrantKey = key;
+    trackEvent('checkout_public_completed', {
+      mode: grant.amountMinor > 0 ? 'paid' : 'free',
+      status: grant.status,
+    });
   });
 
   /* ------------------------------------------------------------------------ */
@@ -823,6 +842,13 @@
     };
 
     submitting = true;
+    trackEvent('checkout_public_started', {
+      mode: paid ? 'paid' : 'free',
+      currency: activeCurrency,
+      amount_minor: amountMinor,
+      interval: selectedPrice.interval,
+      provider: paid ? (selectedProvider?.provider ?? null) : null,
+    });
     try {
       const response = await fetch('/checkout/public', {
         method: 'POST',

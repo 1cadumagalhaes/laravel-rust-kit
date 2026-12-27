@@ -19,6 +19,7 @@
   import Separator from '@/components/ui/Separator.svelte';
   import { useI18n } from '@/lib/i18n.svelte';
   import { useShell } from '@/lib/shell.svelte';
+  import { trackEvent } from '@/lib/telemetry';
   import { isValidEmail } from '@/lib/validation';
   import {
     csrfHeaders,
@@ -187,6 +188,7 @@
       focusFirstLoginError();
       return;
     }
+    trackEvent('auth_login_submitted', { method: 'password' });
     form.post('/login', {
       preserveScroll: true,
       onError: () => focusFirstLoginError(),
@@ -201,6 +203,7 @@
     }
 
     passkeyProcessing = true;
+    trackEvent('auth_login_submitted', { method: 'passkey' });
     try {
       const optionsResponse = await fetch('/passkeys/login/options', {
         method: 'POST',
@@ -266,6 +269,7 @@
       document.getElementById('magic-link-email')?.focus();
       return;
     }
+    trackEvent('auth_login_submitted', { method: 'magic_link' });
     magicForm.post('/auth/magic-link', {
       preserveScroll: true,
       onSuccess: () => {
@@ -440,7 +444,15 @@
 
         <div class="grid gap-2">
           {#each socialProviders as provider (provider.id)}
-            <a href={socialRedirectHref(provider.id)} class={providerLinkClass}>
+            <a
+              href={socialRedirectHref(provider.id)}
+              class={providerLinkClass}
+              onclick={() =>
+                trackEvent('auth_login_submitted', {
+                  method: 'social',
+                  provider: provider.id,
+                })}
+            >
               <SocialProviderIcon providerId={provider.id} />
               <span>
                 {t('auth.continueWith', {

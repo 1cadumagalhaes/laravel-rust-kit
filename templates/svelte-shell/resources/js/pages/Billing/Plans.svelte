@@ -30,6 +30,7 @@
   import { usePwywI18n } from '@/lib/i18n-pwyw';
   import { useI18n } from '@/lib/i18n.svelte';
   import { useShell } from '@/lib/shell.svelte';
+  import { trackEvent } from '@/lib/telemetry';
   import { csrfHeaders, extractErrorMessage } from '@/lib/webauthn';
   import type {
     BillingIntervalDto,
@@ -890,6 +891,11 @@
     if (plan.planKey === experimentPlanKey) {
       trackCheckoutStarted();
     }
+    trackEvent('billing_plan_checkout_opened', {
+      plan_key: plan.planKey,
+      interval: price.interval,
+      is_pwyw: isPwywPrice(price),
+    });
     const baseUrl = typeof window !== 'undefined' ? window.location.origin : '';
     selectedPlan = plan;
     checkoutError = null;
@@ -948,6 +954,14 @@
         : checkoutForm.amount.minorUnits;
     checkoutError = null;
     checkoutProcessing = true;
+    trackEvent('billing_checkout_submitted', {
+      plan_key: checkoutForm.planKey,
+      interval: checkoutForm.interval,
+      mode: zeroPwyw || amountMinorUnits === 0 ? 'free' : 'paid',
+      currency: checkoutForm.amount.currency,
+      amount_minor: amountMinorUnits,
+      provider: checkoutForm.provider,
+    });
     try {
       const response = await fetch('/billing/checkout', {
         method: 'POST',

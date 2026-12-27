@@ -22,6 +22,7 @@
   import Input from '@/components/ui/Input.svelte';
   import { useI18n } from '@/lib/i18n.svelte';
   import { useShell } from '@/lib/shell.svelte';
+  import { trackEvent } from '@/lib/telemetry';
   import { isValidEmail } from '@/lib/validation';
   import type { ContactPageProps } from '@/types/pages';
 
@@ -207,6 +208,7 @@
     }
 
     const trapName = honeypotField.trim();
+    trackEvent('contact_form_submitted', { source: 'public_contact' });
     form
       .transform((data) => {
         if (trapName !== '' && trapName !== 'website') {
