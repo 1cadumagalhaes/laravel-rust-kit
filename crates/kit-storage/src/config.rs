@@ -141,23 +141,7 @@ pub fn build_driver_from_env(env: &Env) -> StorageResult<SharedStorageDriver> {
             Ok(SharedStorageDriver::from_local(driver))
         }
         StorageDriverKind::S3 => {
-            let bucket = required(env, "STORAGE_S3_BUCKET")?;
-            let region =
-                env_str(env, "STORAGE_S3_REGION").unwrap_or_else(|| "us-east-1".to_owned());
-            let access_key_id = required(env, "STORAGE_S3_ACCESS_KEY_ID")?;
-            let secret_access_key = required(env, "STORAGE_S3_SECRET_ACCESS_KEY")?;
-            let path_style = match env_str(env, "STORAGE_S3_PATH_STYLE") {
-                Some(raw) => parse_bool(env, "STORAGE_S3_PATH_STYLE", &raw)?,
-                None => false,
-            };
-            let mut s3 = S3Config::new(bucket, region, access_key_id, secret_access_key)
-                .with_path_style(path_style);
-            if let Some(endpoint) = env_str(env, "STORAGE_S3_ENDPOINT") {
-                s3 = s3.with_endpoint(endpoint);
-            }
-            if let Some(token) = env_str(env, "STORAGE_S3_SESSION_TOKEN") {
-                s3 = s3.with_session_token(token);
-            }
+            let s3 = s3_config_from_env(env)?;
             Ok(SharedStorageDriver::new(S3StorageDriver::new(s3)?))
         }
         StorageDriverKind::Gcs => {
@@ -229,6 +213,47 @@ pub fn build_driver_from_env(env: &Env) -> StorageResult<SharedStorageDriver> {
     }
 }
 
+/// Build the S3 driver configuration from `STORAGE_S3_*` variables.
+///
+/// Encryption and storage-class settings are optional: when their variables are
+/// unset the config keeps its backwards-compatible defaults, so an existing
+/// deployment sends exactly the same requests it sent before.
+///
+/// # Errors
+///
+/// Fails when a required setting is missing or a boolean is malformed.
+fn s3_config_from_env(env: &Env) -> StorageResult<S3Config> {
+    let bucket = required(env, "STORAGE_S3_BUCKET")?;
+    let region = env_str(env, "STORAGE_S3_REGION").unwrap_or_else(|| "us-east-1".to_owned());
+    let access_key_id = required(env, "STORAGE_S3_ACCESS_KEY_ID")?;
+    let secret_access_key = required(env, "STORAGE_S3_SECRET_ACCESS_KEY")?;
+    let path_style = match env_str(env, "STORAGE_S3_PATH_STYLE") {
+        Some(raw) => parse_bool(env, "STORAGE_S3_PATH_STYLE", &raw)?,
+        None => false,
+    };
+    let mut s3 = S3Config::new(bucket, region, access_key_id, secret_access_key)
+        .with_path_style(path_style);
+    if let Some(endpoint) = env_str(env, "STORAGE_S3_ENDPOINT") {
+        s3 = s3.with_endpoint(endpoint);
+    }
+    if let Some(token) = env_str(env, "STORAGE_S3_SESSION_TOKEN") {
+        s3 = s3.with_session_token(token);
+    }
+    if let Some(algorithm) = env_str(env, "STORAGE_S3_SSE") {
+        s3 = s3.with_server_side_encryption(algorithm);
+    }
+    if let Some(key_id) = env_str(env, "STORAGE_S3_KMS_KEY_ID") {
+        s3 = s3.with_kms_key_id(key_id);
+    }
+    if let Some(raw) = env_str(env, "STORAGE_S3_BUCKET_KEY") {
+        s3 = s3.with_bucket_key_enabled(parse_bool(env, "STORAGE_S3_BUCKET_KEY", &raw)?);
+    }
+    if let Some(storage_class) = env_str(env, "STORAGE_S3_STORAGE_CLASS") {
+        s3 = s3.with_storage_class(storage_class);
+    }
+    Ok(s3)
+}
+
 /// Read a non-empty environment string.
 fn env_str(env: &Env, key: &str) -> Option<String> {
     env.get::<String>(key)
@@ -263,4 +288,96 @@ fn parse_bool(env: &Env, key: &str, raw: &str) -> StorageResult<bool> {
 #[must_use]
 pub fn configured_storage(config: &Config) -> StorageConfig {
     config.section::<StorageConfig>().clone()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn env_from(pairs: &[(&str, &str)]) -> Env {
+        pairs.iter().copied().collect()
+    }
+
+    fn s3_env(extra: &[(&str, &str)]) -> Env {
+        let mut pairs = vec![
+            ("STORAGE_DRIVER", "s3"),
+            ("STORAGE_S3_BUCKET", "kit-bucket"),
+            ("STORAGE_S3_ACCESS_KEY_ID", "AKIA"),
+            ("STORAGE_S3_SECRET_ACCESS_KEY", "secret"),
+        ];
+        pairs.extend_from_slice(extra);
+        env_from(&pairs)
+    }
+
+    #[test]
+    fn s3_encryption_defaults_stay_unset() {
+        let config = s3_config_from_env(&s3_env(&[])).expect("config");
+        assert_eq!(config.bucket, "kit-bucket");
+        assert_eq!(config.region, "us-east-1");
+        assert!(!config.path_style);
+        assert_eq!(config.server_side_encryption, None);
+        assert_eq!(config.kms_key_id, None);
+        assert!(!config.bucket_key_enabled);
+        assert_eq!(config.storage_class, None);
+        assert!(
+            S3StorageDriver::new(config).is_ok(),
+            "unset encryption settings must keep working"
+        );
+    }
+
+    #[test]
+    fn s3_env_reads_sse_kms_bucket_key_and_storage_class() {
+        let env = s3_env(&[
+            ("STORAGE_S3_SSE", " aws:kms "),
+            ("STORAGE_S3_KMS_KEY_ID", "arn:aws:kms:us-east-1:1:key/abc"),
+            ("STORAGE_S3_BUCKET_KEY", "true"),
+            ("STORAGE_S3_STORAGE_CLASS", "INTELLIGENT_TIERING"),
+        ]);
+        let config = s3_config_from_env(&env).expect("config");
+        assert_eq!(config.server_side_encryption.as_deref(), Some("aws:kms"));
+        assert_eq!(
+            config.kms_key_id.as_deref(),
+            Some("arn:aws:kms:us-east-1:1:key/abc")
+        );
+        assert!(config.bucket_key_enabled);
+        assert_eq!(config.storage_class.as_deref(), Some("INTELLIGENT_TIERING"));
+        assert!(S3StorageDriver::new(config).is_ok());
+    }
+
+    #[test]
+    fn s3_env_rejects_malformed_kms_combinations_and_booleans() {
+        let kms_without_sse = s3_env(&[("STORAGE_S3_KMS_KEY_ID", "key-1")]);
+        let config = s3_config_from_env(&kms_without_sse).expect("parses");
+        assert!(
+            S3StorageDriver::new(config).is_err(),
+            "a KMS key id without aws:kms must fail closed"
+        );
+
+        let aes_with_bucket_key =
+            s3_env(&[("STORAGE_S3_SSE", "AES256"), ("STORAGE_S3_BUCKET_KEY", "1")]);
+        let config = s3_config_from_env(&aes_with_bucket_key).expect("parses");
+        assert!(
+            S3StorageDriver::new(config).is_err(),
+            "bucket keys require aws:kms"
+        );
+
+        let bad_bool = s3_env(&[("STORAGE_S3_BUCKET_KEY", "maybe")]);
+        assert!(matches!(
+            s3_config_from_env(&bad_bool),
+            Err(StorageError::Config(_))
+        ));
+
+        let unknown_algorithm = s3_env(&[("STORAGE_S3_SSE", "rot13")]);
+        let config = s3_config_from_env(&unknown_algorithm).expect("parses");
+        assert!(S3StorageDriver::new(config).is_err());
+    }
+
+    #[test]
+    fn driver_build_from_env_wires_the_s3_configuration() {
+        let env = s3_env(&[("STORAGE_S3_SSE", "AES256")]);
+        assert!(build_driver_from_env(&env).is_ok());
+
+        let missing_credentials = env_from(&[("STORAGE_DRIVER", "s3")]);
+        assert!(build_driver_from_env(&missing_credentials).is_err());
+    }
 }

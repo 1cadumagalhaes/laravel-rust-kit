@@ -109,6 +109,10 @@ pub fn shared_e2e_target_dir(root: &Path) -> PathBuf {
 }
 
 /// Build (if needed) and return the path to the workspace `kit-cli` binary.
+///
+/// The returned path honours `CARGO_TARGET_DIR` so a build that lands in a
+/// shared or incremental target directory never resolves to a stale
+/// `target/debug/kit-cli` left behind by an earlier run.
 #[must_use]
 pub fn kit_cli_bin(root: &Path) -> PathBuf {
     let status = StdCommand::new("cargo")
@@ -122,7 +126,18 @@ pub fn kit_cli_bin(root: &Path) -> PathBuf {
         .status()
         .expect("build kit-cli");
     assert!(status.success(), "cargo build --bin kit-cli failed");
-    root.join("target/debug/kit-cli")
+    cargo_target_dir(root).join("debug/kit-cli")
+}
+
+/// The cargo target directory, resolving a relative `CARGO_TARGET_DIR` against `root`.
+fn cargo_target_dir(root: &Path) -> PathBuf {
+    match std::env::var_os("CARGO_TARGET_DIR") {
+        Some(dir) if !dir.is_empty() => {
+            let dir = PathBuf::from(dir);
+            if dir.is_absolute() { dir } else { root.join(dir) }
+        }
+        _ => root.join("target"),
+    }
 }
 
 /// Run `kit-cli` and assert JSON success.
