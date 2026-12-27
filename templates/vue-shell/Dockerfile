@@ -90,6 +90,8 @@ RUN mkdir -p /app/storage/app /app/storage/logs \
 COPY --from=builder /app/kit-app /usr/local/bin/kit-app
 # Views come from the build context, never from `builder`.
 COPY resources/views /app/resources/views
+# Translations: `APP_LOCALE` picks one of these files at boot.
+COPY lang ./lang
 COPY public /app/public
 COPY --from=frontend /app/public/build /app/public/build
 

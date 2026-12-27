@@ -505,7 +505,7 @@ pub async fn send_magic_link(request: Request) -> laravel::Result<Response> {
         Ok(Response::new(
             Redirect::to(format!("{prefix}/auth/magic-link"))
                 .status(StatusCode::SEE_OTHER)
-                .with("status", GENERIC_MAGIC_LINK_MESSAGE),
+                .with("status", laravel::lang::get!(GENERIC_MAGIC_LINK_MESSAGE)),
         ))
     }
 }

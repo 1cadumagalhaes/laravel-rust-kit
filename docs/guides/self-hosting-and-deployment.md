@@ -338,6 +338,51 @@ even mint a session. `compose.yaml` additionally enforces `${APP_KEY:?APP_KEY mu
 Compose deployment fails at container boot instead. Either way there is no path that ships a
 zero-byte secret.
 
+### 5.5 Language: `APP_LOCALE` and `APP_FALLBACK_LOCALE`
+
+The image ships its translations next to its views: the `Dockerfile` runtime stage copies the
+`lang` directory from the build context (`COPY lang ./lang`), and `APP_BASE_PATH` resolves to the
+image's `/app`, so the server reads `/app/lang`. `templates/vue-shell/lang/pt_BR.json` maps the
+English server strings to Brazilian Portuguese and is the file that makes `APP_LOCALE=pt_BR`
+meaningful.
+
+`templates/vue-shell/src/http/middleware/localize.rs` sets the language for each `web` request,
+right after `bridge_auth_middleware` (so the actor and the session exist) and before anything
+renders. The first non-empty source wins:
+
+1. `actor.locale.locale` — the locale saved in the signed-in user's row, changed on
+   `Settings/Appearance`.
+2. The session `locale` key — no kit code writes it; a deployment can pin a visitor's language
+   without asking them to sign in.
+3. `Accept-Language`, negotiated against the application's languages by
+   `Request::preferred_locale()`.
+4. `APP_LOCALE`.
+
+`pt-BR`, `pt-br` and `pt_br` all normalize to the `pt_BR` file. The chosen language reaches the
+server flashes (appearance and profile status, password-reset and magic-link status) through
+`laravel::lang::get!`, which returns the English text unchanged when the current language has no
+file or no line for it. `en` therefore stays byte-identical to the strings the pages and tests
+already assert, and `APP_FALLBACK_LOCALE` covers a text a `pt_BR` file does not translate yet.
+
+To add a language, drop `lang/<tag>.json` into the application, list the tag in
+`AVAILABLE_LOCALES` (`crates/kit-auth/src/provider.rs`) so it can be saved, and rebuild the image.
+
+### 5.6 Reverse proxies and the idle timeout
+
+Trusted proxies are opt-in, in `templates/vue-shell/src/app.rs`:
+
+| Variable | Default | Behaviour |
+|---|---|---|
+| `TRUSTED_PROXIES` | unset | Comma-separated IPs, CIDR networks, or `*`. Unset or empty trusts **nobody** and the kernel strips `X-Forwarded-*`, so `request.ip()` is the socket peer. |
+| `TRUSTED_FORWARDED_HEADERS` | `X-Forwarded-For`, `X-Forwarded-Proto` | Headers the trusted proxies may set. Empty uses the default; names outside `Forwarded`, `X-Forwarded-For/Host/Port/Prefix/Proto` are dropped with a warning, because the framework panics on them. |
+| `SERVER_IDLE_TIMEOUT` | `75` | Seconds the server waits for a request's next byte before closing the connection; `0` waits forever. Keep it above the idle timeout of the proxy in front of the application. |
+
+`TRUSTED_PROXIES` is parsed with `try_trust_proxies`, so a malformed entry logs
+`TRUSTED_PROXIES is invalid; trusting no proxies` and the application still boots, trusting nobody.
+The default forwarded-header set deliberately excludes `X-Forwarded-Host`, so a client behind the
+proxy cannot choose the host that signed URLs and `APP_URL` checks use. Add it explicitly only when
+the proxy overwrites it on every request.
+
 ---
 
 ## 6. Health probes
@@ -418,6 +463,7 @@ back to a default.
 | `STORAGE_S3_PATH_STYLE` | `false` | `true` for MinIO/R2-style endpoints |
 | `STORAGE_S3_ENDPOINT` | AWS default | |
 | `STORAGE_S3_SESSION_TOKEN` | none | temporary credentials |
+| `STORAGE_S3_SSE` / `STORAGE_S3_KMS_KEY_ID` / `STORAGE_S3_BUCKET_KEY` / `STORAGE_S3_STORAGE_CLASS` | none | **reserved**: listed in `[.env.example]` but not read by the `kit-storage` S3 driver today. `laravel-rust`'s own S3 disk supports server-side encryption, a KMS key, a bucket key and a storage class, but `kit-storage`'s `S3Config` does not forward them, so set encryption and the storage class on the bucket instead. |
 | `STORAGE_GCS_BUCKET` | — | required |
 | `STORAGE_GCS_ENDPOINT` | `https://storage.googleapis.com` | |
 | `STORAGE_GCS_URL_STYLE` | `path_style` | `path_style`, `virtual_hosted_style`, `custom_endpoint` |
@@ -763,6 +809,9 @@ header.
 **Configuration**
 
 - [ ] `APP_ENV=production`, `APP_DEBUG=false`.
+- [ ] `APP_LOCALE` and `APP_FALLBACK_LOCALE` chosen, and the image ships `lang/` (§5.5).
+- [ ] `TRUSTED_PROXIES` set when a load balancer or ingress fronts the application, and
+      `TRUSTED_FORWARDED_HEADERS` narrowed to the headers it actually sets (§5.6).
 - [ ] `APP_URL` is a real HTTPS origin (boot refuses loopback/unspecified hosts).
 - [ ] `LOG_CHANNEL=stderr`, `SESSION_DRIVER`/`CACHE_STORE`/`QUEUE_CONNECTION` point at
       persistent stores.
