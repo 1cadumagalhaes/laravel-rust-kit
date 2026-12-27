@@ -2910,6 +2910,14 @@ fn render_modules_registered_wires_the_postmark_driver() {
         "{rendered}"
     );
     assert!(
+        rendered.contains("Ok(()) => {\n                    config.mail.add_mailer("),
+        "{rendered}"
+    );
+    assert!(
+        rendered.contains("kit_core::mail_postmark::postmark_mailer_config(postmark),\n                    );"),
+        "{rendered}"
+    );
+    assert!(
         rendered.contains("kit_core::mail_postmark::POSTMARK_DRIVER_NAME"),
         "{rendered}"
     );
