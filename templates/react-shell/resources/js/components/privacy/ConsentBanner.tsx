@@ -8,7 +8,9 @@ import {
   DEFAULT_CONSENT_POLICY_VERSION,
   OPEN_CONSENT_BANNER_EVENT,
   applyTelemetry,
+  identifyAnalyticsUser,
   readConsentPreferences,
+  resetAnalyticsUser,
   syncConsentWithServer,
   writeConsentCookie,
   writeConsentPreferences,
@@ -17,7 +19,7 @@ import {
 
 export function ConsentBanner() {
   const { telemetry, user, hasModule } = useShell();
-  const { t } = useI18n();
+  const { locale, t } = useI18n();
 
   const policyVersion = telemetry?.consentPolicyVersion || DEFAULT_CONSENT_POLICY_VERSION;
 
@@ -45,6 +47,19 @@ export function ConsentBanner() {
     }
     applyTelemetry(telemetry, savedPrefs);
   }, [mounted, telemetry, savedPrefs]);
+
+  const hasAnalyticsConsent = savedPrefs?.analytics === true;
+
+  useEffect(() => {
+    if (!mounted) {
+      return;
+    }
+    if (user !== null && hasAnalyticsConsent) {
+      identifyAnalyticsUser(user.id, { locale: locale.locale });
+    } else if (user === null) {
+      resetAnalyticsUser();
+    }
+  }, [mounted, user, hasAnalyticsConsent, locale.locale]);
 
   useEffect(() => {
     if (typeof window === 'undefined') {
@@ -91,7 +106,9 @@ export function ConsentBanner() {
     }
   }
 
-  if (!mounted || (savedPrefs !== null && !open)) {
+  const shouldAutoShow = savedPrefs === null && telemetry?.configured !== false;
+
+  if (!mounted || (!shouldAutoShow && !open)) {
     return null;
   }
 

@@ -23,6 +23,7 @@ import {
 import { useI18n } from '@/hooks/useI18n';
 import { useShell } from '@/hooks/useShell';
 import AuthLayout from '@/layouts/AuthLayout';
+import { trackEvent } from '@/lib/telemetry';
 import { evaluatePasswordStrength, isValidEmail } from '@/lib/validation';
 import type { RegisterPageProps } from '@/types/auth';
 
@@ -254,6 +255,7 @@ export default function Register({
       document.getElementById('register-password-confirmation')?.focus();
       return;
     }
+    trackEvent('auth_signup_submitted', { method: 'password' });
     form.post('/register', {
       preserveScroll: true,
       onError: () => {

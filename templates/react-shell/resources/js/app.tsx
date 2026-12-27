@@ -4,6 +4,7 @@ import { useEffect, useState, type ComponentType } from 'react';
 import { createRoot } from 'react-dom/client';
 import { initTheme } from '@/hooks/useTheme';
 import { isRtlLocale } from '@/lib/i18n';
+import { trackPageView } from '@/lib/telemetry';
 import '../css/app.css';
 
 const pages = import.meta.glob<{ default: ComponentType<Record<string, unknown>> }>(
@@ -58,6 +59,7 @@ void createInertiaApp({
             localeTagFrom(props.initialPage.props) ??
             'en';
           setLocaleTag(next);
+          trackPageView();
         });
         return () => {
           unsubscribe();

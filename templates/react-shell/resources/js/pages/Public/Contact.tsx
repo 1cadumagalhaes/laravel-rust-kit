@@ -16,6 +16,7 @@ import {
 } from '@/components/ui';
 import { useI18n } from '@/hooks/useI18n';
 import { PublicLayout } from '@/layouts/PublicLayout';
+import { trackEvent } from '@/lib/telemetry';
 import { isValidEmail } from '@/lib/validation';
 import type { ContactPageProps } from '@/types/pages';
 
@@ -134,6 +135,7 @@ export default function Contact(props: ContactPageProps) {
       form.transform((data) => data);
     }
 
+    trackEvent('contact_form_submitted', { source: 'public_contact' });
     form.post('/contact', {
       preserveScroll: true,
       onSuccess: () => {

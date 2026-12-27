@@ -35,6 +35,7 @@ import {
 } from '@/components/ui';
 import AppLayout from '@/layouts/AppLayout';
 import { useI18n } from '@/hooks/useI18n';
+import { trackEvent } from '@/lib/telemetry';
 import { csrfHeaders, extractErrorMessage } from '@/lib/webauthn';
 import type {
   BillingIntervalDto,
@@ -229,6 +230,10 @@ export function BillingSubscription(props: BillingOverviewPageProps) {
         setCancelError(extractErrorMessage(payload, t('billing.subscription.cancelError')));
         return;
       }
+      trackEvent('billing_subscription_canceled', {
+        plan_key: current.planKey ?? null,
+        has_reason: trimmedReason !== '',
+      });
       setCancelOpen(false);
       router.reload();
     } catch {

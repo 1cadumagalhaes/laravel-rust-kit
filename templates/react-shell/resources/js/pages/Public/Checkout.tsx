@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { Head, Link, router } from '@inertiajs/react';
 import {
   Check,
@@ -32,6 +32,7 @@ import { useI18n } from '@/hooks/useI18n';
 import { useShell } from '@/hooks/useShell';
 import PublicLayout from '@/layouts/PublicLayout';
 import { minorUnitExponent } from '@/lib/i18n';
+import { trackEvent } from '@/lib/telemetry';
 import { cn } from '@/lib/utils';
 import { isValidEmail } from '@/lib/validation';
 import { csrfHeaders, extractErrorMessage } from '@/lib/webauthn';
@@ -366,6 +367,22 @@ export function Checkout(props: PublicCheckoutPageProps) {
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [pixOutcome, setPixOutcome] = useState<PixReceiptOutcome | null>(null);
   const [optionalNameExpanded, setOptionalNameExpanded] = useState(false);
+  const trackedGrantRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    if (!props.grant) {
+      return;
+    }
+    const key = `${props.grant.leadId}:${props.grant.status}`;
+    if (trackedGrantRef.current === key) {
+      return;
+    }
+    trackedGrantRef.current = key;
+    trackEvent('checkout_public_completed', {
+      mode: props.grant.amountMinor > 0 ? 'paid' : 'free',
+      status: props.grant.status,
+    });
+  }, [props.grant]);
 
   const selectedPlan = useMemo<PublicCheckoutPlanDto | null>(
     () => props.plans.find((plan) => plan.id === selectedPlanId) ?? props.plans[0] ?? null,
@@ -810,6 +827,13 @@ export function Checkout(props: PublicCheckoutPageProps) {
     };
 
     setSubmitting(true);
+    trackEvent('checkout_public_started', {
+      mode: paid ? 'paid' : 'free',
+      currency: activeCurrency,
+      amount_minor: amountMinor,
+      interval: selectedPrice.interval,
+      provider: paid ? (selectedProvider?.provider ?? selectedPrice.provider) : undefined,
+    });
     try {
       const response = await fetch('/checkout/public', {
         method: 'POST',

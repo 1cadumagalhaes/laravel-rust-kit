@@ -23,6 +23,7 @@ import {
 import { useI18n } from '@/hooks/useI18n';
 import { useShell } from '@/hooks/useShell';
 import AuthLayout from '@/layouts/AuthLayout';
+import { trackEvent } from '@/lib/telemetry';
 import { isValidEmail } from '@/lib/validation';
 import {
   csrfHeaders,
@@ -245,6 +246,7 @@ export default function Login({
       document.getElementById('login-password')?.focus();
       return;
     }
+    trackEvent('auth_login_submitted', { method: 'password' });
     form.post('/login', {
       preserveScroll: true,
       onError: () => {
@@ -261,6 +263,7 @@ export default function Login({
     }
 
     setPasskeyProcessing(true);
+    trackEvent('auth_login_submitted', { method: 'passkey' });
     try {
       const optionsResponse = await fetch('/passkeys/login/options', {
         method: 'POST',
@@ -323,6 +326,7 @@ export default function Login({
       document.getElementById('magic-link-email')?.focus();
       return;
     }
+    trackEvent('auth_login_submitted', { method: 'magic_link' });
     magicForm.post('/auth/magic-link', {
       preserveScroll: true,
       onSuccess: () => {
@@ -517,6 +521,12 @@ export default function Login({
                     key={provider.id}
                     href={socialRedirectHref(provider.id)}
                     className={providerLinkClass}
+                    onClick={() => {
+                      trackEvent('auth_login_submitted', {
+                        method: 'social',
+                        provider: provider.id,
+                      });
+                    }}
                   >
                     <SocialProviderIcon providerId={provider.id} />
                     <span>
