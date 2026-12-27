@@ -1,6 +1,6 @@
 # SaaS Starter — Implementation roadmap
 
-Date: 2026-12-27 | Status: Phases 0–6 complete on `main`; Phase 7 (`v1.3`) backend integrated on `feat/v1.3-integrate@9d7a46d`
+Date: 2026-12-27 | Status: Phases 0–6 complete on `main`; Phase 7 (`v1.3`) full 3-shell parity integrated on `feat/v1.3-integrate`
 
 See PRODUCT.md and ARCHITECTURE.md. These are dependency-ordered continuous delivery waves (`v0.1` → `v0.2` → `v1.0`) toward a full reusable starter kit, not release dates. Stabilize serial core contracts first so independent modules, billing adapters and frontends can be built in parallel without rework, rather than stopping at a minimal `v0.1`. Sequencing may change based on upstream support and implementation evidence.
 
@@ -86,9 +86,10 @@ Exit: completed and merged to `main` (`ea4df48`, `9a80c6a` — `23` `ENABLE + FO
 - [x] **Platform Admin operations:** `/admin/leads` & formula-safe `/admin/leads/export.csv` (`admin.leads.{read,export}`), `/admin/jobs` failed-job retry (`admin.jobs.manage`), and `AUTH_REGISTRATION_ENABLED` toggle (`AuthConfig::public_config()` / `registrationEnabled`).
 - [x] **Mail & templates:** pure-Rust `postmark` HTTP driver (`kit_core::mail_postmark`, `--mail-driver postmark`) and `kit_email_templates` (`FORCE ROW LEVEL SECURITY`, 5 keys × 2 locales = 10 defaults, XSS-proof markdown renderer, `/admin/mail*` routes & audit).
 - [x] **Landing, legal, status, SEO & telemetry:** LP `--mode pwyw` + billing interval toggle (`kit-cli --landing-mode`), parameterized `/terms` and `/privacy` (`LEGAL_*`), `/contact` (`contact_submissions` `FORCE ROW LEVEL SECURITY`, honeypot, salted IP hash), `/status` (Inertia/JSON always HTTP `200`), `/sitemap.xml` & `/robots.txt` (XML/CRLF-safe from `APP_URL`), and opt-in LGPD consent-gated `telemetry.rs` (`SENTRY_*`, `ANALYTICS_*`, `CONSENT_POLICY_VERSION`).
+- [x] **3-shell UI parity (`46` Inertia pages):** Vue, React, and Svelte shells ship all `46` pages (`10` `Admin/*` incl. `Admin/Leads` and `Admin/Mail`, plus `5` `Public/*`: `Checkout`, `Terms`, `Privacy`, `Contact`, and `Status`) and `ConsentBanner` LGPD opt-in UI (`AppLayout`, `AuthLayout`, `PublicLayout`).
 - [x] **Contracts & RLS gate:** `136` deterministic `ts-rs` `.ts` DTOs (`0` `bigint`, byte-for-byte identical across Vue/React/Svelte), `26` `ENABLE + FORCE` RLS tables (`23` tenant + `3` platform/public; `15` core), and v1.3 engineering/deploy playbooks ([PATTERNS.md](docs/PATTERNS.md), [deploy-docker-vps.md](docs/guides/deploy-docker-vps.md), [deploy-fly-and-cloud-run.md](docs/guides/deploy-fly-and-cloud-run.md)).
 
-> **Operator decision remaining:** `laravel-rust-kit` stays deliberately brand-agnostic (`APP_NAME`, `APP_URL`, `LEGAL_*`). Commercial product naming, domain-specific copy, live PSP/mail credentials, and public launch/publishing remain operator decisions.
+> **Operator decision remaining:** `laravel-rust-kit` stays deliberately brand-agnostic (`APP_NAME`, `APP_URL`, `LEGAL_*`). Commercial branding, domain-specific copy, live PSP/mail credentials, `git push`, and public launch/publishing remain operator decisions.
 
 ## Decisions still open
 

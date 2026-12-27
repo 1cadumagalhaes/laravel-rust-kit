@@ -153,7 +153,7 @@ The source-owned chat module (`templates/vue-shell/src/modules/chat.rs`) provide
 - Everything defaults **off** (`ANALYTICS_PROVIDER=none`, `SENTRY_DSN` empty, `SENTRY_TRACES_SAMPLE_RATE=0.0`, `CONSENT_POLICY_VERSION=2026-12`).
 - `TelemetryConfig::from_env()` strictly validates `SENTRY_DSN` (`https://` with userinfo and numeric/non-empty project path), clamps `SENTRY_TRACES_SAMPLE_RATE` to `0.0..=1.0` (rejecting `NaN`/`inf`), validates `ANALYTICS_SCRIPT_URL` (`https://` without userinfo), and accepts only `none`, `plausible`, `posthog`, or `umami` for `ANALYTICS_PROVIDER` (`plausible` and `umami` also require `ANALYTICS_SITE_ID`).
 - `HandleInertiaRequests` checks the `kit_consent` cookie (`granted`, `true`, or `1`) via `has_telemetry_consent_cookie`. Until **both** explicit consent is granted **and** a subsystem is validly configured, the shared `telemetry` prop returns `enabled: false` with every DSN, script URL, and site ID omitted (`null` / `none` / `0.0`).
-- Frontend consent UI reads the shared `telemetry` prop and sets the `kit_consent` cookie on explicit opt-in (note: UI consent banner components land separately on the v1.3 frontend branches; backend gating and cookie parsing are already live in `telemetry.rs`).
+- Frontend `ConsentBanner` LGPD opt-in UI is shipped across Vue, React, and Svelte (`templates/{vue,react,svelte}-shell/resources/js/components/privacy/ConsentBanner.*`), mounted in `AppLayout`, `AuthLayout`, and `PublicLayout`. It reads the shared `telemetry` prop and sets the `kit_consent` cookie on explicit opt-in.
 
 ---
 

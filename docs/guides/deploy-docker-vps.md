@@ -264,7 +264,7 @@ Use **expand-and-contract** for schema changes and never run migrations inside t
 4. **Roll `app`, then `queue:work`, then `schedule:work`:**
    ```bash
    docker compose --profile workers up -d --no-deps --wait app
-   docker compose --profile workers up -d --no-deps queue scheduler
+   docker compose --profile workers up -d --no-deps worker scheduler
    ```
    Old and new containers must remain compatible during the overlap window.
 5. **Smoke-check:** verify `GET /up` (`200`), `GET /ready` (`200`), `GET /status?format=json` (`overall: "operational"`), `GET /sitemap.xml`, and `GET /robots.txt`.

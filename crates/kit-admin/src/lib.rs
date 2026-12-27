@@ -2,8 +2,8 @@
 //! for `laravel-rust-kit`.
 //!
 //! Provides:
-//! - Ten native Inertia `/admin/*` pages (dashboard, users, accounts,
-//!   billing, flags, audit, jobs, leads, mail) with TypeScript-exported props
+//! - Ten native Inertia `/admin/*` pages (dashboard, users, user detail,
+//!   accounts, billing, flags, audit, jobs, leads, mail) with TypeScript-exported props
 //! - [`AdminService`] wrapping [`kit_flags::FlagsService`] plus platform-admin
 //!   guard rails and audit emission
 //! - An append-only PostgreSQL 17 `kit_audit_events` store with

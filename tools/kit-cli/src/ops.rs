@@ -2094,7 +2094,11 @@ fn is_module_page(rel: &str, module_id: &str, frontend: &str) -> bool {
             (rel.starts_with("resources/js/pages/Auth/") && rel.ends_with(ext))
                 || rel == format!("resources/js/pages/Settings/Security{ext}")
         }
-        "billing" => rel.starts_with("resources/js/pages/Billing/") && rel.ends_with(ext),
+        "billing" => {
+            (rel.starts_with("resources/js/pages/Billing/")
+                || rel == format!("resources/js/pages/Public/Checkout{ext}"))
+                && rel.ends_with(ext)
+        }
         "notifications" => {
             rel.starts_with("resources/js/pages/Notifications/") && rel.ends_with(ext)
         }

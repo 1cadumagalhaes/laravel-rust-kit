@@ -146,11 +146,11 @@ Incoming provider webhooks share one idempotency schema: `billing_webhook_events
 | `react` | React `^19.3.1` | `@inertiajs/react ^3.12.0` | Radix UI primitives + shadcn patterns | Tailwind v4 (`tailwindcss ^4.3.5`) | `tsc --noEmit` (TS `~7.1.2`) | `209.82 MiB` (`v1.0` benchmark) |
 | `svelte` | Svelte `^5.62.0` | `@inertiajs/svelte ^3.12.0` | `bits-ui ^2.24.3` / shadcn-svelte | Tailwind v4 (`tailwindcss ^4.3.5`) | `svelte-check --tsconfig ./tsconfig.json` (TS `~7.1.2`) | `209.89 MiB` (`v1.0` benchmark) |
 
-Parity across all three shells (`feat/v1.3-integrate@9d7a46d`):
+Parity across all three shells (`v1.3` on `feat/v1.3-integrate`):
 
-- `39/39` Inertia pages in each shell template (including `Analytics/Index`, `Onboarding/Index`, `Chat/Index`, and `8` `Admin/*` pages; backend routes/DTOs for `/admin/leads`, `/admin/mail`, and public/legal/contact/status pages are wired in `9d7a46d`).
+- `46/46` Inertia pages in each shell template (including `Analytics/Index`, `Onboarding/Index`, `Chat/Index`, `10` `Admin/*` pages including `Admin/Leads` and `Admin/Mail`, and `5` `Public/*` pages: `Checkout`, `Terms`, `Privacy`, `Contact`, and `Status`).
 - `136/136` generated TypeScript DTOs (`0` `bigint`; combined SHA-256 `15f595a52fbfe2f9788a46c63424cb1947eb6ca494c7ee49e732b1dc6680213e`).
-- ECharts `^6.1.0` chart suite, Dual-Mode SSE Chat + opt-in `LaravelAiChatResponder` (`--features ai`, `AI_CHAT_ENABLED=false` default), and Theme Studio (`6` style packs, `8` CSS token axes, LP `lrk-landing:scheme` bridge).
+- ECharts `^6.1.0` chart suite, Dual-Mode SSE Chat + opt-in `LaravelAiChatResponder` (`--features ai`, `AI_CHAT_ENABLED=false` default), `ConsentBanner` LGPD opt-in UI across Vue, React, and Svelte, and Theme Studio (`6` style packs, `8` CSS token axes, LP `lrk-landing:scheme` bridge).
 
 ## Verified Quality Baseline (`v1.0`, Phase 4 integrated)
 

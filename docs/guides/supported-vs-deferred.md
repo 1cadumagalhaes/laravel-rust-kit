@@ -1,6 +1,6 @@
 # Supported vs Deferred Capabilities
 
-Status: `v1.3` (Phases 0–7 backend integrated on `feat/v1.3-integrate@9d7a46d`; `laravel-rust = "=0.7.0"`, `mimalloc 3`) | 2026-12-27
+Status: `v1.3` (Phases 0–7 integrated on `feat/v1.3-integrate` with full 3-shell parity; `laravel-rust = "=0.7.0"`, `mimalloc 3`) | 2026-12-27
 
 This guide states honestly what `laravel-rust-kit` supports, how each capability was verified, what is explicitly **not** claimed as verified, and what is deliberately deferred. It complements [PRODUCT.md](../../PRODUCT.md), [ARCHITECTURE.md](../../ARCHITECTURE.md), [ROADMAP.md](../../ROADMAP.md), and [PATTERNS.md](../PATTERNS.md).
 
@@ -13,7 +13,7 @@ This guide states honestly what `laravel-rust-kit` supports, how each capability
 | Modules | `11` individually selectable modules | `admin`, `api`, `auth`, `billing`, `flags`, `mcp`, `notifications`, `oauth`, `privacy`, `storage`, `tenancy` |
 | Billing providers | `4` adapters: `stripe`, `polar`, `abacate_pay`, `woovi` | Individually selectable and combinable; one-time, recurring, authenticated PWYW (`$0` instant grant), and guest PWYW (`/checkout/public`); 20-field capability matrix below |
 | Frontends | `3`: `vue` (default), `react`, `svelte` | `--frontend vue|react|svelte`; Vue uses TypeScript `~6.0.3` (`vue-tsc`), React and Svelte use TypeScript `~7.1.2`; ECharts `^6.1.0` across all three shells |
-| Inertia pages | `39` pages in each shell (`templates/{vue,react,svelte}-shell/resources/js/pages`) | Includes `Analytics/Index`, `Onboarding/Index`, `Chat/Index`, and `8` `Admin/*` pages (`Admin/Leads`, `Admin/Mail`, and `Public/*` routes/DTOs are wired in `9d7a46d`) |
+| Inertia pages | `46` pages in each shell (`templates/{vue,react,svelte}-shell/resources/js/pages`) | Includes `Analytics/Index`, `Onboarding/Index`, `Chat/Index`, `10` `Admin/*` pages (incl. `Admin/Leads`, `Admin/Mail`), and `5` `Public/*` pages (`Checkout`, `Terms`, `Privacy`, `Contact`, `Status`) |
 | Rust → TS DTOs | `136` `.ts` files, `0` `bigint` | SHA-256 `15f595a52fbfe2f9788a46c63424cb1947eb6ca494c7ee49e732b1dc6680213e`, byte-for-byte identical across Vue/React/Svelte |
 | Charts & Theme Studio | ECharts `^6.1.0`, `6` style packs, `8` CSS token axes | Packs: `default`, `precision`, `editorial`, `forest`, `brutal`, `soft`; axes: `data-theme`, `data-radius`, `data-shadow`, `data-border`, `data-font`, `data-density`, `data-sidebar`, `data-icon-stroke`; LP bridge `localStorage['lrk-landing:scheme']` |
 | Dual-mode SSE chat | `WorkspaceChatResponder` (default, zero keys) + opt-in `LaravelAiChatResponder` | `assistant` / `support` modes over `EventStream` SSE; opt-in AI requires `--features ai` + `AI_CHAT_ENABLED=true` (`AI_PROVIDER`, `AI_MODEL`), degrades gracefully to `WorkspaceChatResponder` |
@@ -22,7 +22,7 @@ This guide states honestly what `laravel-rust-kit` supports, how each capability
 | Mail drivers & templates | `5` drivers: `log`, `smtp`, `resend`, `ses`, `postmark` + `kit_email_templates` | `postmark` is pure-Rust HTTP (`kit_core::mail_postmark`, redirects disabled, token redacted); `/admin/mail*` editor/preview/test with `5` keys × `2` locales (`en`, `pt-BR`) and XSS-proof markdown rendering |
 | Platform Admin | `15` `admin.*` permissions, `9` nav entries | Adds `/admin/jobs` failed-job retry (`admin.jobs.manage`), `/admin/leads` + formula-safe `/admin/leads/export.csv` (`admin.leads.export`), and `/admin/mail*` (`admin.mail.{read,manage}`) |
 | Public, legal & SEO | `/terms`, `/privacy`, `/contact`, `/status`, `/sitemap.xml`, `/robots.txt` | Parameterized via `APP_NAME`, `APP_URL`, `LEGAL_*`; `/contact` honeypot (`website`), rate-limit, salted IP hash; `/status` JSON/Inertia always HTTP `200`; XML/CRLF-escaped SEO |
-| LGPD telemetry consent | `templates/vue-shell/src/config/telemetry.rs` | `SENTRY_*`, `ANALYTICS_*`, `CONSENT_POLICY_VERSION`; defaults **off** until explicit `kit_consent` cookie (`granted`, `true`, `1`) |
+| LGPD telemetry consent | `templates/vue-shell/src/config/telemetry.rs` + `ConsentBanner` UI | `SENTRY_*`, `ANALYTICS_*`, `CONSENT_POLICY_VERSION`; defaults **off** until explicit `kit_consent` cookie (`granted`, `true`, `1`); `ConsentBanner` opt-in UI shipped across Vue, React, and Svelte |
 | TLS | Pure-Rust `rustls` + `aws-lc-rs` | Zero `libssl` / `libcrypto` linkage, zero `native-tls` / `openssl-sys` / `ring` dependencies |
 | Unsafe code | **`19/19`** workspace members forbid it | `unsafe_code = "forbid"` under root `[workspace.lints.rust]`, plus `#![forbid(unsafe_code)]` in all `18` `crates/*/src/lib.rs` and `tools/kit-cli/src/{lib,main}.rs`; **`0`** real `unsafe` blocks repo-wide |
 | Storage | `local`, `s3` (SSE/KMS/StorageClass), `gcs` (`IamSignBlobSigner`), plus `custom` via `StorageDriver` | Private access, signed URLs, upload caps, deletion policy; `STORAGE_S3_{SSE,KMS_KEY_ID,BUCKET_KEY,STORAGE_CLASS}` signed on `PUT` only; `custom` must be supplied in code |

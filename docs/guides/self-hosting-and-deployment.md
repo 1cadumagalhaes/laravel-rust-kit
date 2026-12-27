@@ -5,7 +5,7 @@ artifact is one OCI image with a statically-known process contract, one PostgreS
 environment variables. It runs on a single VPS, Docker Swarm, Kubernetes, Fly.io or Cloud Run without
 Laravel Cloud, Vercel, Redis, or any managed platform.
 
-Verified against the integrated `v1.3` tree (`feat/v1.3-integrate@9d7a46d`):
+Verified against the integrated `v1.3` tree (`feat/v1.3-integrate`, full 3-shell parity):
 `laravel-rust = "=0.7.0"`, `mimalloc 3`, PostgreSQL 17, Debian trixie runtime,
 `uid=10001(app)`. Historical container size/timing benchmarks below come from
 [`docs/phase-2/06-integration.md`](../phase-2/06-integration.md) and
@@ -741,7 +741,7 @@ All variables below match `templates/vue-shell/.env.example` and the application
 | `AI_PROVIDER` | [.env.example, commented] | unset | Optional provider name (e.g. `openai`) for `LaravelAiChatResponder`. |
 | `AI_MODEL` | [.env.example, commented] | unset | Optional model id for `LaravelAiChatResponder`. |
 
-Note on `/status`: `GET /status` (`templates/vue-shell/src/http/handlers/status.rs`) returns HTTP `200` with component health (`app`, `database`, `cache`, `mail`) in Inertia or JSON (`?format=json` / `Accept: application/json`). `check_mail_readiness` inspects `from` email shape plus `SMTP_HOST` (or `MAIL_HOST`) for `smtp` and `RESEND_API_KEY` for `resend`.
+Note on `/status`: `GET /status` (`templates/vue-shell/src/http/handlers/status.rs`) returns HTTP `200` with component health (`app`, `database`, `cache`, `mail`) in Inertia or JSON (`?format=json` / `Accept: application/json`). `check_mail_readiness` inspects `from` email shape plus `SMTP_HOST` (or `MAIL_HOST`) for `smtp`, `RESEND_API_KEY` for `resend`, and `POSTMARK_TOKEN` for `postmark`.
 
 ---
 

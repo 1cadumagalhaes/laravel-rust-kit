@@ -156,6 +156,12 @@ where
         if !key_ok {
             return ComponentHealth::Degraded;
         }
+    } else if mailer.eq_ignore_ascii_case("postmark") {
+        let token_ok = lookup("POSTMARK_TOKEN")
+            .is_some_and(|value| !value.trim().is_empty() && !value.chars().any(char::is_control));
+        if !token_ok {
+            return ComponentHealth::Degraded;
+        }
     }
 
     ComponentHealth::Operational
@@ -315,6 +321,18 @@ mod tests {
                 "resend",
                 "noreply@example.com",
                 lookup_from(&[("RESEND_API_KEY", "re_test_key")])
+            ),
+            ComponentHealth::Operational
+        );
+        assert_eq!(
+            check_mail_readiness("postmark", "noreply@example.com", lookup_from(&[])),
+            ComponentHealth::Degraded
+        );
+        assert_eq!(
+            check_mail_readiness(
+                "postmark",
+                "noreply@example.com",
+                lookup_from(&[("POSTMARK_TOKEN", "pm_test_token")])
             ),
             ComponentHealth::Operational
         );
