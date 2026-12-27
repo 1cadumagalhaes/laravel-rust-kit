@@ -1405,3 +1405,123 @@ test('landing.js billing toggle updates prices, ARIA state, and live checkout hr
   assert.equal(buttons[2].getAttribute('aria-checked'), 'true');
   assert.equal(cta.getAttribute('href'), 'https://pay.example.com/monthly');
 });
+
+test('review regressions: PWYW min=0 with allowZero, human aria-labels, partial sale intervals, and preset error clear', async () => {
+  // 1. allowZero: true + minAmount: 5 must emit HTML5 min="0" and data-min-amount="5",
+  // and preset group aria-label must use the human label instead of raw id.
+  const pwywCfg = structuredClone(DEFAULT_CONFIG);
+  pwywCfg.mode = 'pwyw';
+  pwywCfg.conversion.pwyw.allowZero = true;
+  pwywCfg.conversion.pwyw.minAmount = 5;
+  pwywCfg.conversion.pwyw.suggestedAmount = 0;
+  pwywCfg.conversion.pwyw.presets = [0, 5, 15];
+  pwywCfg.conversion.pwyw.presetsByInterval = {
+    one_time: [0, 5, 15],
+    monthly: [0, 5, 10],
+    annual: [0, 50, 100],
+  };
+  const pwywHtml = renderPage(pwywCfg);
+  assert.match(pwywHtml, /id="pwyw-amount"[^>]*\bmin="0"/);
+  assert.match(pwywHtml, /id="pwyw-amount"[^>]*data-min-amount="5"/);
+  assert.match(pwywHtml, /aria-label="Suggested amounts \(One-time\)"/);
+  assert.doesNotMatch(pwywHtml, /aria-label="Suggested amounts \(one_time\)"/);
+
+  // 2. Partial pricesByInterval must keep all sale.pricingIntervals in sync and fall back cleanly.
+  const partialSaleLive = structuredClone(DEFAULT_CONFIG);
+  partialSaleLive.mode = 'sale';
+  partialSaleLive.conversion.sale.demo = false;
+  partialSaleLive.conversion.sale.pricingIntervals = [
+    { id: 'one_time', label: 'One-time' },
+    { id: 'monthly', label: 'Monthly' },
+  ];
+  partialSaleLive.conversion.sale.defaultInterval = 'one_time';
+  partialSaleLive.conversion.sale.plans = [
+    {
+      id: 'starter',
+      name: 'Starter',
+      priceDisplay: '$99',
+      billingCycle: 'one-time',
+      summary: 'Base offer',
+      features: ['Source code'],
+      ctaLabel: 'Buy',
+      checkoutUrl: 'https://pay.example.com/one-time',
+      pricesByInterval: {
+        monthly: {
+          priceDisplay: '$19',
+          billingCycle: 'per month',
+          checkoutUrl: 'https://pay.example.com/monthly',
+        },
+      },
+    },
+  ];
+  const liveSaleHtml = renderPage(partialSaleLive);
+  assert.match(liveSaleHtml, /data-price-one_time>\$99<\/span>/);
+  assert.match(liveSaleHtml, /data-price-monthly hidden>\$19<\/span>/);
+  assert.match(liveSaleHtml, /data-checkout-one_time="https:\/\/pay\.example\.com\/one-time"/);
+  assert.match(liveSaleHtml, /data-checkout-monthly="https:\/\/pay\.example\.com\/monthly"/);
+  assert.match(liveSaleHtml, /href="https:\/\/pay\.example\.com\/one-time"[^>]*data-plan-cta/);
+
+  const partialSaleDemo = structuredClone(partialSaleLive);
+  partialSaleDemo.conversion.sale.demo = true;
+  const demoSaleHtml = renderPage(partialSaleDemo);
+  assert.doesNotMatch(demoSaleHtml, /data-checkout-/);
+  assert.doesNotMatch(demoSaleHtml, /pay\.example\.com/);
+
+  // 3. Clicking a PWYW preset clears prior aria-invalid and error message.
+  const scriptSrc = await readFile(path.join(MODULE_DIR, 'src', 'landing.js'), 'utf8');
+  const amountErr = createVmElement('p', { id: 'pwyw-amount-error' });
+  amountErr.textContent = 'Enter a valid amount.';
+  const amountInput = createVmElement(
+    'input',
+    {
+      type: 'number',
+      'data-pwyw-amount': '',
+      'data-min-amount': '5',
+      'data-allow-zero': 'true',
+      'data-error-id': 'pwyw-amount-error',
+      'aria-invalid': 'true',
+    },
+    { value: '2' },
+  );
+  const presetBtn = createVmElement('button', {
+    type: 'button',
+    'data-pwyw-preset': '',
+    'data-amount': '15',
+    'aria-pressed': 'false',
+  });
+  const submitBtn = createVmElement('button', {
+    type: 'submit',
+    'data-pwyw-submit': '',
+    'data-cta-label': 'Continue',
+    'data-free-cta-label': 'Get free',
+  });
+  const pwywForm = createVmElement(
+    'form',
+    { 'data-lp-form': '', 'data-lp-pwyw': '', 'data-demo': 'true' },
+    {
+      querySelector: (sel) => {
+        if (sel === '[data-pwyw-amount]') return amountInput;
+        if (sel === '[data-pwyw-submit]') return submitBtn;
+        return null;
+      },
+      querySelectorAll: (sel) => (sel === '[data-pwyw-preset]' ? [presetBtn] : []),
+    },
+  );
+  const doc = {
+    documentElement: createVmElement('html', { 'data-scheme-preference': 'light' }),
+    getElementById: (id) => (id === 'pwyw-amount-error' ? amountErr : null),
+    querySelector: () => null,
+    querySelectorAll: (sel) => (sel === 'form[data-lp-pwyw]' ? [pwywForm] : []),
+  };
+  vm.runInNewContext(scriptSrc, {
+    document: doc,
+    window: { localStorage: { setItem: () => {} }, setTimeout: () => {} },
+    navigator: {},
+    URL,
+  });
+
+  presetBtn.dispatch('click');
+  assert.equal(amountInput.value, '15');
+  assert.equal(amountInput.getAttribute('aria-invalid'), null, 'preset click must clear aria-invalid');
+  assert.equal(amountErr.textContent, '', 'preset click must clear prior error message');
+});

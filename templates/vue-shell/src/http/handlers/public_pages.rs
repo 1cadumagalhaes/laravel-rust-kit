@@ -69,10 +69,7 @@ impl LegalMeta {
         F: Fn(&str) -> Option<String>,
     {
         let app_name = clean_value(lookup("APP_NAME")).unwrap_or_else(|| kit::APP_NAME.to_owned());
-        let app_url = clean_value(lookup("APP_URL"))
-            .map(|url| url.trim_end_matches('/').to_owned())
-            .filter(|url| !url.is_empty())
-            .unwrap_or_else(|| DEFAULT_APP_URL.to_owned());
+        let app_url = normalize_legal_url(lookup("APP_URL"));
         let company_name =
             clean_value(lookup("LEGAL_COMPANY_NAME")).unwrap_or_else(|| app_name.clone());
         let contact_email = clean_value(lookup("LEGAL_CONTACT_EMAIL"))
@@ -406,6 +403,32 @@ fn clean_value(raw: Option<String>) -> Option<String> {
     })
 }
 
+fn normalize_legal_url(raw: Option<String>) -> String {
+    let Some(trimmed) = clean_value(raw) else {
+        return DEFAULT_APP_URL.to_owned();
+    };
+    let trimmed = trimmed.trim_end_matches('/');
+    let Some(rest) = trimmed
+        .strip_prefix("https://")
+        .or_else(|| trimmed.strip_prefix("http://"))
+    else {
+        return DEFAULT_APP_URL.to_owned();
+    };
+    if rest.is_empty()
+        || rest.chars().any(char::is_whitespace)
+        || rest.contains('@')
+        || rest.contains('?')
+        || rest.contains('#')
+    {
+        return DEFAULT_APP_URL.to_owned();
+    }
+    let host = rest.split('/').next().unwrap_or_default();
+    if host.is_empty() || host.starts_with(':') {
+        return DEFAULT_APP_URL.to_owned();
+    }
+    trimmed.to_owned()
+}
+
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeMap;
@@ -441,6 +464,21 @@ mod tests {
         assert_eq!(custom.company_name, "Example Holdings Ltd");
         assert_eq!(custom.contact_email, "dpo@example.test");
         assert_eq!(custom.updated_at, "2027-01-15");
+
+        for unsafe_url in [
+            "javascript:alert(1)",
+            "data:text/html,<script>alert(1)</script>",
+            "//evil.example",
+            "https://user:pass@example.test",
+            "https://example.test?foo=bar",
+            "https://example.test#frag",
+        ] {
+            let safe = LegalMeta::from_lookup(lookup_from(&[("APP_URL", unsafe_url)]));
+            assert_eq!(
+                safe.app_url, "http://localhost",
+                "unsafe APP_URL should fall back: {unsafe_url:?}"
+            );
+        }
     }
 
     #[test]

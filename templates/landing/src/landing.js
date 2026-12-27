@@ -678,6 +678,14 @@
         var raw = btn.getAttribute('data-amount');
         if (raw === null) return;
         amountInput.value = raw;
+        if (amountInput.getAttribute('aria-invalid') === 'true') {
+          amountInput.removeAttribute('aria-invalid');
+          var errId = amountInput.getAttribute('data-error-id');
+          if (errId && typeof document.getElementById === 'function') {
+            var errEl = document.getElementById(errId);
+            if (errEl) errEl.textContent = '';
+          }
+        }
         sync();
       });
     });

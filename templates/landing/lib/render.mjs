@@ -948,17 +948,14 @@ function renderBillingIntervalToggle(intervals, activeIntervalId, groupId, group
 }
 
 function resolvePlanIntervalIds(plan, saleIntervals) {
-  if (!isPlainRecord(plan?.pricesByInterval)) return [];
   const configured = (Array.isArray(saleIntervals) ? saleIntervals : [])
     .map((option) => (isPlainRecord(option) ? option.id : undefined))
-    .filter((id) => typeof id === 'string');
+    .filter((id) => typeof id === 'string' && id.trim());
+  const mapKeys = isPlainRecord(plan?.pricesByInterval) ? Object.keys(plan.pricesByInterval) : [];
+  if (configured.length === 0 && mapKeys.length === 0) return [];
   const ids = [];
-  for (const id of [...configured, ...Object.keys(plan.pricesByInterval)]) {
-    if (
-      typeof id === 'string' &&
-      Object.prototype.hasOwnProperty.call(plan.pricesByInterval, id) &&
-      !ids.includes(id)
-    ) {
+  for (const id of [...configured, ...mapKeys]) {
+    if (typeof id === 'string' && !ids.includes(id)) {
       ids.push(id);
     }
   }
@@ -1204,7 +1201,7 @@ function renderSaleConversion(sale) {
                     .map((intervalId) => {
                       const url = effectiveCheckoutUrl(intervalId);
                       return url
-                        ? ` data-checkout-${intervalId}="${escapeAttr(sanitizeHref(url, '#demo-checkout-status'))}"`
+                        ? ` data-checkout-${escapeAttr(intervalId)}="${escapeAttr(sanitizeHref(url, '#demo-checkout-status'))}"`
                         : '';
                     })
                     .join('')
@@ -1311,11 +1308,20 @@ function renderPwywConversion(pwyw) {
     (Array.isArray(list) ? list : []).filter(
       (value) => typeof value === 'number' && Number.isFinite(value) && value >= 0,
     );
+  const intervalLabels = new Map(
+    intervalOptions
+      .filter((option) => isPlainRecord(option) && typeof option.id === 'string')
+      .map((option) => [
+        option.id,
+        typeof option.label === 'string' && option.label.trim() ? option.label.trim() : option.id,
+      ]),
+  );
   const basePresets = finitePresets(pwyw.presets);
   const presetGroups =
     hasIntervalToggle
       ? intervalIds.map((intervalId) => ({
           id: intervalId,
+          label: intervalLabels.get(intervalId) ?? intervalId,
           presets:
             presetsByInterval && Array.isArray(presetsByInterval[intervalId])
               ? finitePresets(presetsByInterval[intervalId])
@@ -1324,6 +1330,7 @@ function renderPwywConversion(pwyw) {
       : [
           {
             id: '',
+            label: '',
             presets:
               activeInterval && presetsByInterval && Array.isArray(presetsByInterval[activeInterval])
                 ? finitePresets(presetsByInterval[activeInterval])
@@ -1342,7 +1349,7 @@ function renderPwywConversion(pwyw) {
       if (presetGroups.length === 1) return buttons;
       const active =
         group.id === activeInterval || (index === 0 && !intervalIds.includes(activeInterval));
-      return `<span class="pwyw-preset-group" role="group" aria-label="${escapeAttr(`Suggested amounts (${group.id})`)}" data-pwyw-preset-group="${escapeAttr(group.id)}"${active ? '' : ' hidden'}>
+      return `<span class="pwyw-preset-group" role="group" aria-label="${escapeAttr(`Suggested amounts (${group.label})`)}" data-pwyw-preset-group="${escapeAttr(group.id)}"${active ? '' : ' hidden'}>
             ${buttons}
           </span>`;
     })
@@ -1406,7 +1413,7 @@ function renderPwywConversion(pwyw) {
           </div>
           <div class="field">
             <label for="pwyw-amount">Choose an amount<span class="field-req" aria-hidden="true">*</span></label>
-            <input id="pwyw-amount" name="amount" type="number" inputmode="decimal" step="any" min="${escapeAttr(String(minAmount))}" required aria-required="true" value="${escapeAttr(String(suggested))}" data-pwyw-amount data-min-amount="${escapeAttr(String(minAmount))}" data-allow-zero="${allowZero ? 'true' : 'false'}" data-currency="${escapeAttr(currency)}" data-error-id="pwyw-amount-error" aria-describedby="pwyw-amount-error pwyw-amount-help">
+            <input id="pwyw-amount" name="amount" type="number" inputmode="decimal" step="any" min="${escapeAttr(String(allowZero ? 0 : minAmount))}" required aria-required="true" value="${escapeAttr(String(suggested))}" data-pwyw-amount data-min-amount="${escapeAttr(String(minAmount))}" data-allow-zero="${allowZero ? 'true' : 'false'}" data-currency="${escapeAttr(currency)}" data-error-id="pwyw-amount-error" aria-describedby="pwyw-amount-error pwyw-amount-help">
             <p id="pwyw-amount-help" class="field-help">${escapeHtml(amountHelp)}</p>
             <p id="pwyw-amount-error" class="field-error" aria-live="polite"></p>
           </div>

@@ -114,7 +114,7 @@ pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
         "DO $$
         BEGIN
             IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'app_user') THEN
-                GRANT SELECT, INSERT, UPDATE ON contact_submissions TO app_user;
+                GRANT SELECT, INSERT, UPDATE, DELETE ON contact_submissions TO app_user;
             END IF;
         END
         $$;",

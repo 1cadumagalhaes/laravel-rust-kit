@@ -125,53 +125,6 @@ pub async fn show(request: Request) -> laravel::Result<Response> {
 pub async fn submit(request: Request) -> laravel::Result<Response> {
     let pt_br = is_pt_br(&resolve_locale(&request));
     let pure_json = wants_pure_json(&request);
-    let config = laravel::config();
-    let salt = config
-        .app
-        .key
-        .as_deref()
-        .filter(|value| !value.trim().is_empty())
-        .unwrap_or(DEFAULT_IP_HASH_SALT);
-    let ip_hash = hash_client_ip(&request.ip().to_string(), salt);
-    let rate_key = format!("contact:ip:{ip_hash}");
-
-    match rate_limit::attempt(&rate_key, Limit::per_minute(RATE_LIMIT_PER_MINUTE)).await {
-        Ok(Ok(_)) => {}
-        Ok(Err(_)) => {
-            let message = if pt_br {
-                "Muitas tentativas de envio. Aguarde um minuto e tente novamente."
-            } else {
-                "Too many contact attempts. Please wait a minute and try again."
-            };
-            if pure_json {
-                return Ok(Json(json!({
-                    "message": message,
-                    "errors": { "form": [message] },
-                }))
-                .into_response()
-                .with_status(StatusCode::TOO_MANY_REQUESTS));
-            }
-            if let Some(inertia) = request.inertia() {
-                inertia.with_errors(ValidationErrors::new().with("form", message));
-            }
-            return Ok(redirect_contact());
-        }
-        Err(error) => {
-            tracing::error!(error = %error, "contact rate limiter failed");
-            let message = if pt_br {
-                "Serviço temporariamente indisponível. Tente novamente em instantes."
-            } else {
-                "Service temporarily unavailable. Please try again shortly."
-            };
-            if pure_json {
-                return Ok(Json(json!({ "message": message }))
-                    .into_response()
-                    .with_status(StatusCode::SERVICE_UNAVAILABLE));
-            }
-            flash_message(&request, FlashLevel::Error, message);
-            return Ok(redirect_contact());
-        }
-    }
 
     let body = match request.parse::<Map<String, Value>>() {
         Ok(map) => map,
@@ -200,7 +153,8 @@ pub async fn submit(request: Request) -> laravel::Result<Response> {
         "Your message has been received. Thank you for reaching out."
     };
 
-    // Silent honeypot drop: pretend the submission succeeded with zero DB write.
+    // Silent honeypot drop: pretend the submission succeeded with zero DB write
+    // and identical HTTP status so bots cannot probe the trap field.
     if !input.website.trim().is_empty() {
         if pure_json {
             return Ok(Json(json!({
@@ -208,7 +162,7 @@ pub async fn submit(request: Request) -> laravel::Result<Response> {
                 "message": success_message,
             }))
             .into_response()
-            .with_status(StatusCode::OK));
+            .with_status(StatusCode::CREATED));
         }
         flash_message(&request, FlashLevel::Success, success_message);
         return Ok(redirect_contact());
@@ -249,6 +203,65 @@ pub async fn submit(request: Request) -> laravel::Result<Response> {
             return Ok(redirect_contact());
         }
     };
+
+    let config = laravel::config();
+    let salt = match config
+        .app
+        .key
+        .as_deref()
+        .filter(|value| !value.trim().is_empty())
+    {
+        Some(key) => key,
+        None => {
+            tracing::warn!("APP_KEY is unset; contact ip_hash is using a static fallback salt");
+            DEFAULT_IP_HASH_SALT
+        }
+    };
+    let ip_hash = hash_client_ip(&request.ip_network(), salt);
+    let rate_key = format!("contact:ip:{ip_hash}");
+
+    match rate_limit::attempt(&rate_key, Limit::per_minute(RATE_LIMIT_PER_MINUTE)).await {
+        Ok(Ok(_)) => {}
+        Ok(Err(too_many)) => {
+            let retry_after = std::time::Duration::from(too_many.retry_after())
+                .as_secs()
+                .max(1)
+                .to_string();
+            let message = if pt_br {
+                "Muitas tentativas de envio. Aguarde um minuto e tente novamente."
+            } else {
+                "Too many contact attempts. Please wait a minute and try again."
+            };
+            if pure_json {
+                return Ok(Json(json!({
+                    "message": message,
+                    "errors": { "form": [message] },
+                }))
+                .into_response()
+                .with_status(StatusCode::TOO_MANY_REQUESTS)
+                .with_header("retry-after", retry_after));
+            }
+            if let Some(inertia) = request.inertia() {
+                inertia.with_errors(ValidationErrors::new().with("form", message));
+            }
+            return Ok(redirect_contact().with_header("retry-after", retry_after));
+        }
+        Err(error) => {
+            tracing::error!(error = %error, "contact rate limiter failed");
+            let message = if pt_br {
+                "Serviço temporariamente indisponível. Tente novamente em instantes."
+            } else {
+                "Service temporarily unavailable. Please try again shortly."
+            };
+            if pure_json {
+                return Ok(Json(json!({ "message": message }))
+                    .into_response()
+                    .with_status(StatusCode::SERVICE_UNAVAILABLE));
+            }
+            flash_message(&request, FlashLevel::Error, message);
+            return Ok(redirect_contact());
+        }
+    }
 
     let id = Uuid::now_v7();
     let name = validated.name;
@@ -412,7 +425,11 @@ fn is_valid_email(email: &str) -> bool {
     if !(EMAIL_MIN_LEN..=EMAIL_MAX_LEN).contains(&len) {
         return false;
     }
-    if email.chars().any(|c| c.is_control() || c.is_whitespace()) {
+    if !email.is_ascii()
+        || email
+            .bytes()
+            .any(|b| b.is_ascii_control() || b.is_ascii_whitespace())
+    {
         return false;
     }
     let Some((local, domain)) = email.split_once('@') else {
@@ -430,9 +447,42 @@ fn is_valid_email(email: &str) -> bool {
     {
         return false;
     }
-    domain
-        .split('.')
-        .all(|label| !label.is_empty() && !label.starts_with('-') && !label.ends_with('-'))
+    let local_ok = local.bytes().all(|b| {
+        b.is_ascii_alphanumeric()
+            || matches!(
+                b,
+                b'!' | b'#'
+                    | b'$'
+                    | b'%'
+                    | b'&'
+                    | b'\''
+                    | b'*'
+                    | b'+'
+                    | b'-'
+                    | b'/'
+                    | b'='
+                    | b'?'
+                    | b'^'
+                    | b'_'
+                    | b'`'
+                    | b'{'
+                    | b'|'
+                    | b'}'
+                    | b'~'
+                    | b'.'
+            )
+    });
+    if !local_ok {
+        return false;
+    }
+    domain.split('.').all(|label| {
+        !label.is_empty()
+            && !label.starts_with('-')
+            && !label.ends_with('-')
+            && label
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'-')
+    })
 }
 
 fn is_disallowed_message_char(ch: char) -> bool {
@@ -580,6 +630,16 @@ mod tests {
             "user..name@example.com",
             "user@-example.com",
             "user@example-.com",
+            "a,b@example.com",
+            "\"x\"@example.com",
+            "a<b@example.com",
+            "a>b@example.com",
+            "a;b@example.com",
+            "a:b@example.com",
+            "a(b)@example.com",
+            "a[b]@example.com",
+            "a\\b@example.com",
+            "user@exam_ple.com",
         ] {
             assert!(!is_valid_email(bad), "email should fail: {bad:?}");
         }

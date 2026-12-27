@@ -145,6 +145,7 @@ where
 
     if mailer.eq_ignore_ascii_case("smtp") {
         let host_ok = lookup("SMTP_HOST")
+            .or_else(|| lookup("MAIL_HOST"))
             .is_some_and(|value| !value.trim().is_empty() && !value.chars().any(char::is_control));
         if !host_ok {
             return ComponentHealth::Degraded;
@@ -294,6 +295,14 @@ mod tests {
                 "smtp",
                 "noreply@example.com",
                 lookup_from(&[("SMTP_HOST", "smtp.example.com")])
+            ),
+            ComponentHealth::Operational
+        );
+        assert_eq!(
+            check_mail_readiness(
+                "smtp",
+                "noreply@example.com",
+                lookup_from(&[("MAIL_HOST", "mail.example.com")])
             ),
             ComponentHealth::Operational
         );
