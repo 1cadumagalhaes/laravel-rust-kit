@@ -69,6 +69,11 @@ export default function Appearance(props: AppearanceSettingsPageProps) {
 
   const { theme, preset, presets, resolvedTheme, setTheme, setPreset } = useTheme();
 
+  const statusMessage =
+    props.status?.trim().toLowerCase() === 'appearance preferences updated.'
+      ? t('settings.appearance.updated')
+      : props.status;
+
   const initialLocale = props.availableLocales.includes(shell.locale.locale)
     ? shell.locale.locale
     : (props.availableLocales[0] ?? shell.locale.locale);
@@ -193,12 +198,12 @@ export default function Appearance(props: AppearanceSettingsPageProps) {
           <p className="text-sm text-muted-foreground">{t('settings.appearance.description')}</p>
         </header>
 
-        {props.status ? (
+        {statusMessage ? (
           <Alert variant="success" role="status" aria-live="polite">
             <CircleCheck className="mt-0.5 size-5 shrink-0 text-success" aria-hidden="true" />
             <div className="grid gap-1">
               <AlertTitle>{t('flash.success')}</AlertTitle>
-              <AlertDescription className="text-foreground/90">{props.status}</AlertDescription>
+              <AlertDescription className="text-foreground/90">{statusMessage}</AlertDescription>
             </div>
           </Alert>
         ) : null}

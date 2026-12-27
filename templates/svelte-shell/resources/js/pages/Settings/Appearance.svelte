@@ -59,6 +59,11 @@
   const formatDate = i18n.formatDate;
   const formatNumber = i18n.formatNumber;
   const formatMoney = i18n.formatMoney;
+  const statusMessage = $derived(
+    status?.trim().toLowerCase() === 'appearance preferences updated.'
+      ? t('settings.appearance.updated')
+      : status,
+  );
   const themeState = useTheme();
 
   // svelte-ignore state_referenced_locally
@@ -215,13 +220,13 @@
       </p>
     </header>
 
-    {#if status}
+    {#if statusMessage}
       <div role="status" aria-live="polite">
         <Alert variant="success">
           <CircleCheck class="mt-0.5 size-5 shrink-0 text-success" aria-hidden="true" />
           <div class="grid gap-1">
             <AlertTitle>{t('flash.success')}</AlertTitle>
-            <AlertDescription class="text-foreground/90">{status}</AlertDescription>
+            <AlertDescription class="text-foreground/90">{statusMessage}</AlertDescription>
           </div>
         </Alert>
       </div>

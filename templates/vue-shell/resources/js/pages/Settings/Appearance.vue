@@ -50,6 +50,12 @@ const { shell } = useShell();
 const { t, locale, formatDate, formatNumber, formatMoney } = useI18n();
 const { theme, preset, presets, resolvedTheme, setTheme, setPreset } = useTheme();
 
+const statusMessage = computed(() =>
+  props.status?.trim().toLowerCase() === 'appearance preferences updated.'
+    ? t('settings.appearance.updated')
+    : props.status,
+);
+
 hydrateThemeFromServer(props.currentTheme, props.currentThemePreset);
 
 const initialLocale = props.availableLocales.includes(shell.value.locale.locale)
@@ -195,11 +201,11 @@ function save(): void {
         </p>
       </header>
 
-      <Alert v-if="props.status" variant="success" role="status" aria-live="polite">
+      <Alert v-if="statusMessage" variant="success" role="status" aria-live="polite">
         <CircleCheck class="mt-0.5 size-5 shrink-0 text-success" aria-hidden="true" />
         <div class="grid gap-1">
           <AlertTitle>{{ t('flash.success') }}</AlertTitle>
-          <AlertDescription class="text-foreground/90">{{ props.status }}</AlertDescription>
+          <AlertDescription class="text-foreground/90">{{ statusMessage }}</AlertDescription>
         </div>
       </Alert>
 

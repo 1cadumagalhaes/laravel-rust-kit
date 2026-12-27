@@ -272,6 +272,7 @@ export const defaultMessages: Readonly<Record<string, string>> = {
   'settings.appearance.previewDate': 'Date',
   'settings.appearance.previewNumber': 'Number',
   'settings.appearance.previewCurrency': 'Currency',
+  'settings.appearance.updated': 'Appearance preferences updated.',
   'settings.profile.accountDetails': 'Account details',
   'settings.profile.verifyEmailDescription':
     'Verify your e-mail address to unlock every account feature. Check your inbox for the verification link.',
@@ -1412,6 +1413,7 @@ export const ptBrMessages: Readonly<Record<string, string>> = {
   'settings.appearance.previewDate': 'Data',
   'settings.appearance.previewNumber': 'Número',
   'settings.appearance.previewCurrency': 'Moeda',
+  'settings.appearance.updated': 'Preferências de aparência atualizadas.',
   'settings.profile.accountDetails': 'Detalhes da conta',
   'settings.profile.verifyEmailDescription':
     'Verifique seu endereço de e-mail para desbloquear todos os recursos da conta. Confira sua caixa de entrada para o link de verificação.',
