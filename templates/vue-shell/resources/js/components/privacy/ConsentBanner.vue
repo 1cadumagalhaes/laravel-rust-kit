@@ -193,7 +193,7 @@ watch(telemetry, (next) => {
             variant="ghost"
             size="sm"
             :aria-expanded="expanded"
-            aria-controls="consent-details-panel"
+            :aria-controls="expanded ? 'consent-details-panel' : undefined"
             @click="toggleDetails"
           >
             {{ expanded ? t('consent.hideDetails') : t('consent.customize') }}

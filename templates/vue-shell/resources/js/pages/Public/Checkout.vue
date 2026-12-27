@@ -1177,7 +1177,7 @@ const outlineLinkClass =
 
           <!-- Multiple active prices selector -->
           <div v-if="priceOptions.length > 1" class="grid max-w-md gap-2 pt-1">
-            <Label for="public-checkout-price">{{ t('public.checkout.amountLabel') }}</Label>
+            <Label for="public-checkout-price">{{ t('public.checkout.priceOptionLabel') }}</Label>
             <Select
               id="public-checkout-price"
               v-model="selectedPriceId"

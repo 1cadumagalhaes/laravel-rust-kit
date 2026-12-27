@@ -591,7 +591,7 @@ async function sendTestEmail(): Promise<void> {
         </CardHeader>
 
         <CardContent class="grid gap-4">
-          <Alert v-if="testError" variant="destructive" role="alert">
+          <Alert v-if="testError" id="mail-test-error" variant="destructive" role="alert">
             <TriangleAlert class="mt-0.5 size-5 shrink-0 text-destructive" aria-hidden="true" />
             <AlertDescription class="text-foreground/90">{{ testError }}</AlertDescription>
           </Alert>
@@ -631,6 +631,8 @@ async function sendTestEmail(): Promise<void> {
                 name="to"
                 :placeholder="t('admin.mail.testRecipientPlaceholder')"
                 autocomplete="email"
+                :aria-invalid="testError ? 'true' : undefined"
+                :aria-describedby="testError ? 'mail-test-error' : undefined"
               />
             </div>
             <Button type="submit" :disabled="sendingTest">
