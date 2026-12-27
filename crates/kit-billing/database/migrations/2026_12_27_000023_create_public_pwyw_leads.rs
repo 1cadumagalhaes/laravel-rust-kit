@@ -22,6 +22,7 @@ pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
             amount_minor BIGINT NOT NULL CHECK (amount_minor >= 0),
             pricing_mode TEXT NOT NULL CHECK (pricing_mode IN ('fixed', 'pay_what_you_want')),
             provider TEXT,
+            environment TEXT CHECK (environment IS NULL OR environment IN ('sandbox', 'live')),
             provider_checkout_id TEXT,
             status TEXT NOT NULL CHECK (status IN ('pending', 'granted', 'paid', 'failed')),
             download_token_hash TEXT UNIQUE,
@@ -44,7 +45,7 @@ pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
 
     tx.query(
         "CREATE INDEX billing_public_leads_provider_checkout_idx
-            ON billing_public_leads (provider, provider_checkout_id)
+            ON billing_public_leads (provider, environment, provider_checkout_id)
             WHERE provider_checkout_id IS NOT NULL",
     )
     .statement()
@@ -104,6 +105,7 @@ pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
     tx.query(
         "CREATE FUNCTION billing_find_public_lead_for_webhook(
             p_provider TEXT,
+            p_environment TEXT,
             p_provider_checkout_id TEXT,
             p_lead_id UUID
         )
@@ -111,25 +113,35 @@ pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
         LANGUAGE plpgsql
         STABLE
         SECURITY DEFINER
-        SET search_path = pg_catalog, public
+        SET search_path = pg_catalog, public, pg_temp
         AS $$
         DECLARE
             v_id UUID;
         BEGIN
-            IF p_lead_id IS NOT NULL THEN
+            IF p_provider IS NOT NULL
+                AND p_environment IS NOT NULL
+                AND p_provider_checkout_id IS NOT NULL
+            THEN
                 SELECT id INTO v_id
                 FROM public.billing_public_leads
-                WHERE id = p_lead_id
+                WHERE provider = p_provider
+                  AND environment = p_environment
+                  AND provider_checkout_id = p_provider_checkout_id
                 LIMIT 1;
                 IF v_id IS NOT NULL THEN
                     RETURN v_id;
                 END IF;
             END IF;
-            IF p_provider IS NOT NULL AND p_provider_checkout_id IS NOT NULL THEN
+            IF p_lead_id IS NOT NULL
+                AND p_provider IS NOT NULL
+                AND p_environment IS NOT NULL
+            THEN
                 SELECT id INTO v_id
                 FROM public.billing_public_leads
-                WHERE provider = p_provider
-                  AND provider_checkout_id = p_provider_checkout_id
+                WHERE id = p_lead_id
+                  AND provider = p_provider
+                  AND environment = p_environment
+                  AND status = 'pending'
                 LIMIT 1;
             END IF;
             RETURN v_id;
@@ -142,6 +154,7 @@ pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
     tx.query(
         "CREATE FUNCTION billing_reconcile_public_lead(
             p_provider TEXT,
+            p_environment TEXT,
             p_provider_checkout_id TEXT,
             p_lead_id UUID,
             p_new_status TEXT
@@ -149,7 +162,7 @@ pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
         RETURNS UUID
         LANGUAGE plpgsql
         SECURITY DEFINER
-        SET search_path = pg_catalog, public
+        SET search_path = pg_catalog, public, pg_temp
         AS $$
         DECLARE
             v_id UUID;
@@ -159,19 +172,32 @@ pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
                 RAISE EXCEPTION 'invalid_public_lead_status' USING ERRCODE = '22023';
             END IF;
 
-            IF p_lead_id IS NOT NULL THEN
-                SELECT id, status INTO v_id, v_current_status
-                FROM public.billing_public_leads
-                WHERE id = p_lead_id
-                FOR UPDATE;
-            END IF;
-
-            IF v_id IS NULL AND p_provider IS NOT NULL AND p_provider_checkout_id IS NOT NULL THEN
+            IF p_provider IS NOT NULL
+                AND p_environment IS NOT NULL
+                AND p_provider_checkout_id IS NOT NULL
+            THEN
                 SELECT id, status INTO v_id, v_current_status
                 FROM public.billing_public_leads
                 WHERE provider = p_provider
+                  AND environment = p_environment
                   AND provider_checkout_id = p_provider_checkout_id
                 FOR UPDATE;
+            END IF;
+
+            IF v_id IS NULL AND p_lead_id IS NOT NULL THEN
+                IF p_provider IS NULL AND p_environment IS NULL THEN
+                    SELECT id, status INTO v_id, v_current_status
+                    FROM public.billing_public_leads
+                    WHERE id = p_lead_id
+                    FOR UPDATE;
+                ELSIF p_provider IS NOT NULL AND p_environment IS NOT NULL THEN
+                    SELECT id, status INTO v_id, v_current_status
+                    FROM public.billing_public_leads
+                    WHERE id = p_lead_id
+                      AND provider = p_provider
+                      AND environment = p_environment
+                    FOR UPDATE;
+                END IF;
             END IF;
 
             IF v_id IS NULL THEN
@@ -199,12 +225,12 @@ pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
     .await?;
 
     tx.query(
-        "REVOKE ALL ON FUNCTION billing_find_public_lead_for_webhook(TEXT, TEXT, UUID) FROM PUBLIC",
+        "REVOKE ALL ON FUNCTION billing_find_public_lead_for_webhook(TEXT, TEXT, TEXT, UUID) FROM PUBLIC",
     )
     .statement()
     .await?;
     tx.query(
-        "REVOKE ALL ON FUNCTION billing_reconcile_public_lead(TEXT, TEXT, UUID, TEXT) FROM PUBLIC",
+        "REVOKE ALL ON FUNCTION billing_reconcile_public_lead(TEXT, TEXT, TEXT, UUID, TEXT) FROM PUBLIC",
     )
     .statement()
     .await?;
@@ -217,8 +243,8 @@ pub async fn migrate(tx: &mut Transaction<'_>) -> laravel::Result<()> {
         BEGIN
             IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'app_user') THEN
                 GRANT SELECT, INSERT, UPDATE, DELETE ON billing_public_leads TO app_user;
-                GRANT EXECUTE ON FUNCTION billing_find_public_lead_for_webhook(TEXT, TEXT, UUID) TO app_user;
-                GRANT EXECUTE ON FUNCTION billing_reconcile_public_lead(TEXT, TEXT, UUID, TEXT) TO app_user;
+                GRANT EXECUTE ON FUNCTION billing_find_public_lead_for_webhook(TEXT, TEXT, TEXT, UUID) TO app_user;
+                GRANT EXECUTE ON FUNCTION billing_reconcile_public_lead(TEXT, TEXT, TEXT, UUID, TEXT) TO app_user;
             END IF;
         END
         $$",

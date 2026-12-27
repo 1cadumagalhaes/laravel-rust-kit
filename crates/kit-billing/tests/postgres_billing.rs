@@ -8048,6 +8048,17 @@ async fn pwyw_paid_checkout_forwards_amount_and_metadata_and_enforces_bounds_and
             Some(basic_payer("payer@example.test")),
         );
         paid_req.provider_price_id = "price_pwyw_brl".to_owned();
+        paid_req.metadata.insert(
+            "public_lead_id".to_owned(),
+            "01950000-0000-7000-8000-000000000099".to_owned(),
+        );
+        paid_req.metadata.insert(
+            "Public_Lead_Id".to_owned(),
+            "01950000-0000-7000-8000-000000000098".to_owned(),
+        );
+        paid_req
+            .metadata
+            .insert("utm_source".to_owned(), "tenant_checkout".to_owned());
         let session = service
             .create_checkout(
                 BillingProviderId::Stripe,
@@ -8058,7 +8069,8 @@ async fn pwyw_paid_checkout_forwards_amount_and_metadata_and_enforces_bounds_and
             .expect("paid pwyw checkout");
         assert_eq!(session.external_id, session_id);
 
-        // Verify mock Stripe received exact custom amount and PWYW metadata.
+        // Verify mock Stripe received exact custom amount and PWYW metadata,
+        // and never received smuggled `public_lead_id` keys.
         let recorded = mock.recorded_requests();
         assert_eq!(recorded.len(), 1);
         let body = &recorded[0].body;
@@ -8070,6 +8082,14 @@ async fn pwyw_paid_checkout_forwards_amount_and_metadata_and_enforces_bounds_and
         assert!(
             body.contains("suggested_amount_minor") && body.contains("4900"),
             "expected suggested_amount_minor=4900 in body: {body}"
+        );
+        assert!(
+            body.contains("utm_source") && body.contains("tenant_checkout"),
+            "expected non-reserved metadata preserved: {body}"
+        );
+        assert!(
+            !body.to_ascii_lowercase().contains("public_lead_id"),
+            "tenant create_checkout must strip public_lead_id metadata: {body}"
         );
 
         // Verify pending payment row with amount_minor = 2500 and ZERO entitlements before webhook.
@@ -8372,13 +8392,31 @@ async fn public_pwyw_leads_migration_rls_and_isolation() {
             .expect("query secdef")
             .unwrap_or(false);
             assert!(secdef, "{fn_name} must be SECURITY DEFINER");
+
+            let proconfig = db::query!(
+                su,
+                "SELECT array_to_string(p.proconfig, ';')
+                 FROM pg_proc p
+                 JOIN pg_namespace n ON n.oid = p.pronamespace
+                 WHERE n.nspname = 'public'
+                   AND p.proname = {fn_name_q}"
+            )
+            .scalar::<Option<String>>()
+            .await
+            .expect("query proconfig")
+            .flatten()
+            .unwrap_or_default();
+            assert!(
+                proconfig.contains("search_path=pg_catalog, public, pg_temp"),
+                "{fn_name} must pin search_path=pg_catalog, public, pg_temp, got: {proconfig}"
+            );
         }
 
         let public_exec_find = su
             .query(
                 "SELECT has_function_privilege(
                     'public',
-                    'public.billing_find_public_lead_for_webhook(text, text, uuid)',
+                    'public.billing_find_public_lead_for_webhook(text, text, text, uuid)',
                     'EXECUTE'
                 )",
             )
@@ -8392,7 +8430,7 @@ async fn public_pwyw_leads_migration_rls_and_isolation() {
             .query(
                 "SELECT has_function_privilege(
                     'public',
-                    'public.billing_reconcile_public_lead(text, text, uuid, text)',
+                    'public.billing_reconcile_public_lead(text, text, text, uuid, text)',
                     'EXECUTE'
                 )",
             )
@@ -8406,7 +8444,7 @@ async fn public_pwyw_leads_migration_rls_and_isolation() {
             .query(
                 "SELECT has_function_privilege(
                     'app_user',
-                    'public.billing_find_public_lead_for_webhook(text, text, uuid)',
+                    'public.billing_find_public_lead_for_webhook(text, text, text, uuid)',
                     'EXECUTE'
                 )",
             )
@@ -8420,7 +8458,7 @@ async fn public_pwyw_leads_migration_rls_and_isolation() {
             .query(
                 "SELECT has_function_privilege(
                     'app_user',
-                    'public.billing_reconcile_public_lead(text, text, uuid, text)',
+                    'public.billing_reconcile_public_lead(text, text, text, uuid, text)',
                     'EXECUTE'
                 )",
             )
@@ -8481,10 +8519,23 @@ async fn public_pwyw_leads_migration_rls_and_isolation() {
                 .collect();
             assert_eq!(scoped_ids, vec![id_a], "token scope must return ONLY row A");
 
-            // Clear token hash and verify is_platform_admin = 'true' returns both rows.
+            // Empty-string token hash must fail closed (0 rows) BEFORE enabling platform admin.
             tx.query("SELECT set_config('app.public_lead_token_hash', '', true)")
                 .scalar::<String>()
                 .await?;
+            let empty_token_cnt = db::query!(
+                tx,
+                "SELECT count(*) FROM billing_public_leads WHERE id IN ({id_a}, {id_b})"
+            )
+            .scalar::<i64>()
+            .await?
+            .unwrap_or(-1);
+            assert_eq!(
+                empty_token_cnt, 0,
+                "empty app.public_lead_token_hash must return 0 rows under RLS"
+            );
+
+            // Verify is_platform_admin = 'true' returns both rows.
             tx.query("SELECT set_config('app.is_platform_admin', 'true', true)")
                 .scalar::<String>()
                 .await?;
@@ -8520,7 +8571,7 @@ async fn public_pwyw_leads_migration_rls_and_isolation() {
 
         // Monotonic transitions via SECURITY DEFINER helper.
         let bad_status = db::query!(
-            "SELECT billing_reconcile_public_lead(NULL, NULL, {id_a}, 'pending')"
+            "SELECT billing_reconcile_public_lead(NULL, NULL, NULL, {id_a}, 'pending')"
         )
         .scalar::<Option<Uuid>>()
         .await;
@@ -8528,7 +8579,7 @@ async fn public_pwyw_leads_migration_rls_and_isolation() {
 
         // granted must NOT regress to failed.
         let rec_a = db::query!(
-            "SELECT billing_reconcile_public_lead(NULL, NULL, {id_a}, 'failed')"
+            "SELECT billing_reconcile_public_lead(NULL, NULL, NULL, {id_a}, 'failed')"
         )
         .scalar::<Option<Uuid>>()
         .await
@@ -8544,13 +8595,13 @@ async fn public_pwyw_leads_migration_rls_and_isolation() {
 
         // pending -> paid, then paid must NOT regress to failed.
         db::query!(
-            "SELECT billing_reconcile_public_lead(NULL, NULL, {id_b}, 'paid')"
+            "SELECT billing_reconcile_public_lead(NULL, NULL, NULL, {id_b}, 'paid')"
         )
         .scalar::<Option<Uuid>>()
         .await
         .expect("reconcile pending->paid");
         db::query!(
-            "SELECT billing_reconcile_public_lead(NULL, NULL, {id_b}, 'failed')"
+            "SELECT billing_reconcile_public_lead(NULL, NULL, NULL, {id_b}, 'failed')"
         )
         .scalar::<Option<Uuid>>()
         .await
@@ -8561,6 +8612,125 @@ async fn public_pwyw_leads_migration_rls_and_isolation() {
             .expect("status_b")
             .unwrap_or_default();
         assert_eq!(status_b, "paid", "paid must never regress to failed");
+
+        // Cross-environment, cross-provider, and non-pending lookup isolation.
+        let id_pending_sandbox = Uuid::now_v7();
+        let hash_pending_sandbox =
+            hash_public_lead_token(&format!("tok_ps_{id_pending_sandbox}"));
+        let checkout_id = format!("cs_env_iso_{id_pending_sandbox}");
+        db::query!(
+            admin,
+            "INSERT INTO billing_public_leads (
+                id, email, plan_code, currency, amount_minor, pricing_mode,
+                provider, environment, provider_checkout_id, status, download_token_hash
+            )
+            VALUES (
+                {id_pending_sandbox}, 'ps@example.test', 'ebook', 'BRL', 2500, 'pay_what_you_want',
+                'stripe', 'sandbox', {checkout_id}, 'pending', {hash_pending_sandbox}
+            )"
+        )
+        .statement()
+        .await
+        .expect("insert sandbox pending lead");
+
+        // Matching (provider, environment, checkout_id) finds the lead.
+        let found_exact = db::query!(
+            "SELECT billing_find_public_lead_for_webhook('stripe', 'sandbox', {checkout_id}, NULL)"
+        )
+        .scalar::<Option<Uuid>>()
+        .await
+        .expect("find exact")
+        .flatten();
+        assert_eq!(found_exact, Some(id_pending_sandbox));
+
+        // Matching (provider, environment) + pending lead_id fallback finds the lead.
+        let found_fallback = db::query!(
+            "SELECT billing_find_public_lead_for_webhook('stripe', 'sandbox', 'cs_other', {id_pending_sandbox})"
+        )
+        .scalar::<Option<Uuid>>()
+        .await
+        .expect("find fallback pending")
+        .flatten();
+        assert_eq!(found_fallback, Some(id_pending_sandbox));
+
+        // Cross-environment (live vs sandbox) must return NULL.
+        let found_cross_env = db::query!(
+            "SELECT billing_find_public_lead_for_webhook('stripe', 'live', {checkout_id}, {id_pending_sandbox})"
+        )
+        .scalar::<Option<Uuid>>()
+        .await
+        .expect("find cross env")
+        .flatten();
+        assert_eq!(found_cross_env, None, "cross-env lookup must be rejected");
+
+        // Cross-provider (abacatepay vs stripe) must return NULL.
+        let found_cross_provider = db::query!(
+            "SELECT billing_find_public_lead_for_webhook('abacatepay', 'sandbox', {checkout_id}, {id_pending_sandbox})"
+        )
+        .scalar::<Option<Uuid>>()
+        .await
+        .expect("find cross provider")
+        .flatten();
+        assert_eq!(
+            found_cross_provider, None,
+            "cross-provider lookup must be rejected"
+        );
+
+        // Non-pending lead ID (paid id_b, granted id_a) must NOT match via fallback.
+        let found_paid_fallback = db::query!(
+            "SELECT billing_find_public_lead_for_webhook('stripe', 'sandbox', 'cs_other', {id_b})"
+        )
+        .scalar::<Option<Uuid>>()
+        .await
+        .expect("find paid fallback")
+        .flatten();
+        assert_eq!(found_paid_fallback, None, "non-pending lead must not match");
+        let found_granted_fallback = db::query!(
+            "SELECT billing_find_public_lead_for_webhook('stripe', 'sandbox', 'cs_other', {id_a})"
+        )
+        .scalar::<Option<Uuid>>()
+        .await
+        .expect("find granted fallback")
+        .flatten();
+        assert_eq!(
+            found_granted_fallback, None,
+            "granted lead must not match"
+        );
+
+        // Reconcile rejects cross-environment, cross-provider, and half-NULL calls.
+        let rec_cross_env = db::query!(
+            "SELECT billing_reconcile_public_lead('stripe', 'live', {checkout_id}, {id_pending_sandbox}, 'paid')"
+        )
+        .scalar::<Option<Uuid>>()
+        .await
+        .expect("reconcile cross env")
+        .flatten();
+        assert_eq!(rec_cross_env, None);
+        let rec_cross_provider = db::query!(
+            "SELECT billing_reconcile_public_lead('abacatepay', 'sandbox', {checkout_id}, {id_pending_sandbox}, 'paid')"
+        )
+        .scalar::<Option<Uuid>>()
+        .await
+        .expect("reconcile cross provider")
+        .flatten();
+        assert_eq!(rec_cross_provider, None);
+        let rec_half_null = db::query!(
+            "SELECT billing_reconcile_public_lead('stripe', NULL, {checkout_id}, {id_pending_sandbox}, 'paid')"
+        )
+        .scalar::<Option<Uuid>>()
+        .await
+        .expect("reconcile half null")
+        .flatten();
+        assert_eq!(rec_half_null, None);
+        let status_still_pending = db::query!(
+            admin,
+            "SELECT status FROM billing_public_leads WHERE id = {id_pending_sandbox}"
+        )
+        .scalar::<String>()
+        .await
+        .expect("status still pending")
+        .unwrap_or_default();
+        assert_eq!(status_still_pending, "pending");
     })
     .await;
 }
@@ -8678,13 +8848,14 @@ async fn public_pwyw_http_free_grant_validation_and_rate_limit() {
             struct StoredLeadRow {
                 email: String,
                 status: String,
+                environment: Option<String>,
                 download_token_hash: Option<String>,
                 ip_hash: Option<String>,
             }
             let admin = db::connection("admin").expect("admin connection");
             let stored = db::query!(
                 admin,
-                "SELECT email, status, download_token_hash, ip_hash
+                "SELECT email, status, environment, download_token_hash, ip_hash
                  FROM billing_public_leads
                  WHERE id = {lead_id}"
             )
@@ -8694,6 +8865,10 @@ async fn public_pwyw_http_free_grant_validation_and_rate_limit() {
             .expect("stored lead row");
             assert_eq!(stored.email, "guest@example.test");
             assert_eq!(stored.status, "granted");
+            assert_eq!(
+                stored.environment, None,
+                "providerless free grant must store NULL environment"
+            );
             assert_eq!(
                 stored.download_token_hash.as_deref(),
                 Some(hash_public_lead_token(&raw_token).as_str()),
@@ -8954,6 +9129,16 @@ async fn public_pwyw_http_paid_checkout_and_webhook_reconciliation() {
             .expect("webhook event row");
             assert_eq!(ev.status, "processed");
             assert!(ev.account_id.is_none(), "public lead webhook must keep account_id NULL");
+
+            let lead_env = db::query!(
+                admin,
+                "SELECT environment FROM billing_public_leads WHERE id = {lead_id}"
+            )
+            .scalar::<Option<String>>()
+            .await
+            .expect("query lead environment")
+            .flatten();
+            assert_eq!(lead_env.as_deref(), Some("sandbox"));
 
             let lead_status = db::query!(
                 admin,

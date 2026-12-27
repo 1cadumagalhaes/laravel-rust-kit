@@ -763,18 +763,30 @@ fn parse_public_checkout_input(
 
 fn resolve_public_app_origin(request: &Request) -> String {
     let app_config = laravel::config();
-    let configured = app_config.app.url.trim().trim_end_matches('/');
+    resolve_public_app_origin_from(
+        &app_config.app.url,
+        request.uri().scheme_str(),
+        request.header("host"),
+    )
+}
+
+fn resolve_public_app_origin_from(
+    configured_url: &str,
+    scheme: Option<&str>,
+    host: Option<&str>,
+) -> String {
+    let configured = configured_url.trim().trim_end_matches('/');
     if is_valid_http_origin(configured) {
         return configured.to_owned();
     }
-    if let Some(host) = request.header("host").map(str::trim)
+    if let Some(host) = host.map(str::trim)
         && is_valid_host_header(host)
+        && is_loopback_host(host)
     {
-        let scheme = match request.uri().scheme_str() {
+        let scheme = match scheme {
             Some("http") => "http",
             Some("https") => "https",
-            _ if is_loopback_host(host) => "http",
-            _ => "https",
+            _ => "http",
         };
         return format!("{scheme}://{host}");
     }
@@ -893,7 +905,10 @@ fn parse_optional_metadata(input: &Map<String, Value>) -> BTreeMap<String, Strin
     let mut out = BTreeMap::new();
     if let Some(obj) = input.get("metadata").and_then(Value::as_object) {
         for (key, value) in obj {
-            if matches!(key.as_str(), "pricing_mode" | "suggested_amount_minor") {
+            if key.eq_ignore_ascii_case("pricing_mode")
+                || key.eq_ignore_ascii_case("suggested_amount_minor")
+                || key.eq_ignore_ascii_case("public_lead_id")
+            {
                 continue;
             }
             if let Some(s) = value.as_str() {
@@ -1573,7 +1588,7 @@ mod tests {
             "invalid payer email"
         );
 
-        // Reserved PWYW metadata keys cannot be spoofed via client HTTP payload.
+        // Reserved PWYW and public-lead metadata keys cannot be spoofed via client HTTP payload.
         let spoofed_meta: Map<String, Value> = serde_json::from_value(json!({
             "provider": "stripe",
             "planKey": "pro",
@@ -1587,6 +1602,8 @@ mod tests {
             "metadata": {
                 "pricing_mode": "pay_what_you_want",
                 "suggested_amount_minor": "1",
+                "public_lead_id": "01950000-0000-7000-8000-000000000001",
+                "Public_Lead_Id": "01950000-0000-7000-8000-000000000002",
                 "utm_source": "landing"
             }
         }))
@@ -1595,6 +1612,8 @@ mod tests {
             parse_checkout_request(&spoofed_meta, account_id, BillingEnvironment::Sandbox).unwrap();
         assert!(!spoofed_req.metadata.contains_key("pricing_mode"));
         assert!(!spoofed_req.metadata.contains_key("suggested_amount_minor"));
+        assert!(!spoofed_req.metadata.contains_key("public_lead_id"));
+        assert!(!spoofed_req.metadata.contains_key("Public_Lead_Id"));
         assert_eq!(
             spoofed_req.metadata.get("utm_source").map(String::as_str),
             Some("landing")
@@ -1627,6 +1646,40 @@ mod tests {
             .get(format!("/checkout/public/thanks/{oversized_token}"))
             .await;
         assert_eq!(res.status().as_u16(), 404);
+
+        // When app.url is unset/invalid, non-loopback Host headers must be rejected.
+        assert_eq!(
+            resolve_public_app_origin_from("", None, Some("attacker.example.test")),
+            "http://localhost"
+        );
+        assert_eq!(
+            resolve_public_app_origin_from("", Some("https"), Some("attacker.example.test:443")),
+            "http://localhost"
+        );
+        assert_eq!(
+            resolve_public_app_origin_from("invalid", None, Some("evil.test/path")),
+            "http://localhost"
+        );
+        assert_eq!(
+            resolve_public_app_origin_from("", None, Some("127.0.0.1:8080")),
+            "http://127.0.0.1:8080"
+        );
+        assert_eq!(
+            resolve_public_app_origin_from("", None, Some("localhost:3000")),
+            "http://localhost:3000"
+        );
+        assert_eq!(
+            resolve_public_app_origin_from("", Some("https"), Some("[::1]:8443")),
+            "https://[::1]:8443"
+        );
+        assert_eq!(
+            resolve_public_app_origin_from(
+                "https://app.example.test/",
+                Some("http"),
+                Some("attacker.example.test"),
+            ),
+            "https://app.example.test"
+        );
 
         assert!(is_valid_http_origin("https://app.example.test"));
         assert!(is_valid_http_origin("http://127.0.0.1:8080"));

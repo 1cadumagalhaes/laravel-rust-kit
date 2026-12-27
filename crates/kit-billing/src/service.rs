@@ -1412,6 +1412,10 @@ impl BillingService {
                 "checkout amount must be between 0 and {MAX_SAFE_MINOR_UNITS} minor units"
             )));
         }
+        // Prevent tenant checkouts (HTTP or programmatic) from smuggling
+        // `public_lead_id` into PSP metadata and hijacking public lead webhooks.
+        req.metadata
+            .retain(|k, _| !k.eq_ignore_ascii_case("public_lead_id"));
 
         // Server-authoritative catalog validation: look up the active catalog
         // price row before invoking any PSP so `$0` PWYW can short-circuit
@@ -2611,10 +2615,11 @@ impl BillingService {
             .or_else(|| canonical.account_id.map(|a| a.as_uuid()));
 
         let provider_s = provider_id.as_str().to_owned();
+        let env_s = environment.as_str().to_owned();
         let entity_id_s = entity_id.to_owned();
         let mut matched_checkout_id = entity_id_s.clone();
         let mut matched_lead = db::query!(
-            "SELECT billing_find_public_lead_for_webhook({provider_s}, {entity_id_s}, {candidate_lead_id})"
+            "SELECT billing_find_public_lead_for_webhook({provider_s}, {env_s}, {entity_id_s}, {candidate_lead_id})"
         )
         .scalar::<Option<Uuid>>()
         .await?
@@ -2623,7 +2628,7 @@ impl BillingService {
         if matched_lead.is_none() && canonical.provider_payment_id != entity_id {
             let canonical_id_s = canonical.provider_payment_id.clone();
             matched_lead = db::query!(
-                "SELECT billing_find_public_lead_for_webhook({provider_s}, {canonical_id_s}, {candidate_lead_id})"
+                "SELECT billing_find_public_lead_for_webhook({provider_s}, {env_s}, {canonical_id_s}, {candidate_lead_id})"
             )
             .scalar::<Option<Uuid>>()
             .await?
@@ -2643,7 +2648,7 @@ impl BillingService {
                 let status_param = status_s.to_owned();
                 let lead_opt = Some(lead_id);
                 db::query!(
-                    "SELECT billing_reconcile_public_lead({provider_s}, {matched_checkout_id}, {lead_opt}, {status_param})"
+                    "SELECT billing_reconcile_public_lead({provider_s}, {env_s}, {matched_checkout_id}, {lead_opt}, {status_param})"
                 )
                 .scalar::<Option<Uuid>>()
                 .await?;
@@ -3750,7 +3755,7 @@ impl BillingService {
             .as_deref()
             .map(str::trim)
             .filter(|s| !s.is_empty())
-            .map(hash_public_lead_token);
+            .map(|ip| self.cipher.hash_scoped("public_lead_ip", ip));
         let thanks_url = format!("/checkout/public/thanks/{raw_token}");
         let currency_s = currency.as_str().to_owned();
         let pricing_mode_s = pricing_mode_as_str(pricing_mode).to_owned();
@@ -3786,12 +3791,12 @@ impl BillingService {
                     tx,
                     "INSERT INTO billing_public_leads (
                         id, email, name, plan_code, price_id, currency, amount_minor,
-                        pricing_mode, provider, provider_checkout_id, status,
+                        pricing_mode, provider, environment, provider_checkout_id, status,
                         download_token_hash, marketing_consent, ip_hash, metadata_json
                     )
                     VALUES (
                         {lead_id}, {email_ins}, {name_ins}, {plan_code_ins}, {price_id_ins},
-                        {currency_s}, 0, {pricing_mode_s}, NULL, NULL, 'granted',
+                        {currency_s}, 0, {pricing_mode_s}, NULL, NULL, NULL, 'granted',
                         {token_hash_ins}, {marketing_consent}, {ip_hash_ins}, {meta_json}
                     )"
                 )
@@ -3876,6 +3881,7 @@ impl BillingService {
             self.validate_provider_and_policy(catalog_provider, catalog_env, &checkout_req)?;
 
         let provider_s = catalog_provider.as_str().to_owned();
+        let env_s = catalog_env.as_str().to_owned();
         let plan_code_ins = catalog.plan_key;
         let price_id_ins = catalog.price_id;
         let amount_minor = input.amount_minor;
@@ -3893,12 +3899,12 @@ impl BillingService {
                 tx,
                 "INSERT INTO billing_public_leads (
                     id, email, name, plan_code, price_id, currency, amount_minor,
-                    pricing_mode, provider, provider_checkout_id, status,
+                    pricing_mode, provider, environment, provider_checkout_id, status,
                     download_token_hash, marketing_consent, ip_hash, metadata_json
                 )
                 VALUES (
                     {lead_id}, {email_ins}, {name_ins}, {plan_code_ins}, {price_id_ins},
-                    {currency_ins}, {amount_minor}, {pricing_mode_ins}, {provider_s}, NULL, 'pending',
+                    {currency_ins}, {amount_minor}, {pricing_mode_ins}, {provider_s}, {env_s}, NULL, 'pending',
                     {token_hash_ins}, {marketing_consent}, {ip_hash_ins}, {meta_json}
                 )"
             )
@@ -3945,7 +3951,8 @@ impl BillingService {
                         "UPDATE billing_public_leads
                          SET status = 'failed',
                              updated_at = now()
-                         WHERE id = {lead_id}"
+                         WHERE id = {lead_id}
+                           AND status = 'pending'"
                     )
                     .statement()
                     .await?;
