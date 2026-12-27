@@ -25,21 +25,51 @@ use crate::audit::{
 };
 use crate::authz::{
     PERM_ACCOUNTS_READ, PERM_ADMIN_ACCESS, PERM_AUDIT_READ, PERM_BILLING_MANAGE, PERM_BILLING_READ,
-    PERM_FLAGS_MANAGE, PERM_FLAGS_READ, PERM_JOBS_READ, PERM_USERS_MANAGE, PERM_USERS_READ,
-    require_platform_admin,
+    PERM_FLAGS_MANAGE, PERM_FLAGS_READ, PERM_JOBS_MANAGE, PERM_JOBS_READ, PERM_LEADS_EXPORT,
+    PERM_LEADS_READ, PERM_USERS_MANAGE, PERM_USERS_READ, require_platform_admin,
 };
 use crate::db::with_platform_admin_tx;
 use crate::dto::{
     AccountsFilter, AdminAccountDto, AdminAccountsPageProps, AdminAuditPageProps,
     AdminBillingPageProps, AdminDashboardPageProps, AdminFailedJobDto, AdminFlagsPageProps,
-    AdminJobDto, AdminJobsPageProps, AdminPaymentDto, AdminSubscriptionDto, AdminUserDetailDto,
-    AdminUserDetailPageProps, AdminUserDto, AdminUsersPageProps, AuditEventDto, AuditFilter,
-    BillingFilter, FlagEvaluationDto, JobsFilter, PaginationMeta, UsersFilter,
+    AdminJobDto, AdminJobsPageProps, AdminLeadDto, AdminLeadsPageProps, AdminPaymentDto,
+    AdminSubscriptionDto, AdminUserDetailDto, AdminUserDetailPageProps, AdminUserDto,
+    AdminUsersPageProps, AuditEventDto, AuditFilter, BillingFilter, FlagEvaluationDto, JobsFilter,
+    LeadsFilter, PaginationMeta, UsersFilter,
 };
 use crate::error::AdminError;
 
 /// Maximum accepted length for a billing audit note.
 const MAX_AUDIT_NOTE_LEN: usize = 2_000;
+
+/// The relations a public-lead query reads.
+const PUBLIC_LEADS_TABLE: &str = "public.billing_public_leads";
+
+/// The lead statuses the admin pages accept as a filter.
+const LEAD_STATUSES: [&str; 4] = ["pending", "granted", "paid", "failed"];
+
+/// Most leads one CSV export renders, so an export cannot exhaust memory.
+const LEADS_EXPORT_ROW_LIMIT: i64 = 50_000;
+
+/// Lead CSV header, in the order every exported row is written.
+const LEADS_CSV_HEADER: &str =
+    "id,email,name,plan_code,currency,amount_minor,pricing_mode,provider,status,\
+marketing_consent,created_at";
+
+/// RFC 4180 line ending, which every row of the lead CSV uses.
+const CSV_LINE_ENDING: &str = "\r\n";
+
+/// The `LIKE`/`ILIKE` escape character, bound as a parameter.
+///
+/// [`escape_ilike_pattern`] prefixes `%`, `_`, and `\` with it, so the SQL is
+/// explicit about which character un-escapes a wildcard. PostgreSQL's implicit
+/// default is the same backslash, so an omitted `ESCAPE` would work, but naming
+/// it keeps the escaping and the pattern builder visibly paired.
+const ILIKE_ESCAPE: &str = "\\";
+
+/// The characters that make a spreadsheet evaluate a cell instead of showing
+/// it.
+const CSV_INJECTION_PREFIXES: [char; 6] = ['=', '+', '-', '@', '\t', '\r'];
 
 /// Rollout bucketing domain, kept identical to `kit-flags`
 /// `FLAG_ROLLOUT_DOMAIN` so an evaluation here matches
@@ -1098,7 +1128,198 @@ impl AdminService {
             jobs_pagination: pagination.meta(jobs_total),
             failed_jobs_pagination: pagination.meta(failed_total),
             queue_filter: queue,
+            can_retry: actor.is_platform_admin && actor.has_permission(PERM_JOBS_MANAGE),
         })
+    }
+
+    /// Retry one retained failed job.
+    ///
+    /// The job is requeued first and its audit row is written afterwards, in
+    /// its own transaction: a queue that refuses the job must leave no audit
+    /// row claiming it was retried, and an audit row that fails to write must
+    /// not lose the requeued job.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`AdminError::Forbidden`] without [`PERM_JOBS_MANAGE`],
+    /// [`AdminError::NotFound`] when no failed job carries `job_id`,
+    /// [`AdminError::Conflict`] when the job's batch was cancelled or another
+    /// dispatch holds its unique lock, [`AdminError::Database`] when the queue
+    /// store fails, plus the usual authorization and audit failures.
+    pub async fn retry_failed_job(
+        &self,
+        actor: &ActorContext,
+        job_id: laravel::queue::JobId,
+    ) -> Result<(), AdminError> {
+        let actor_id = require_platform_admin(actor, PERM_JOBS_MANAGE)?;
+
+        match laravel::queue::retry(job_id).await {
+            Ok(true) => {}
+            Ok(false) => {
+                return Err(AdminError::NotFound(format!(
+                    "failed job `{job_id}` not found"
+                )));
+            }
+            Err(error) => {
+                let message = error.to_string();
+                return Err(if message.contains("cancelled")
+                    || message.contains("unique lock")
+                {
+                    AdminError::Conflict(message)
+                } else {
+                    AdminError::Database(message)
+                });
+            }
+        }
+
+        let job = job_id.to_string();
+        let event = with_platform_admin_tx(actor, async |tx| {
+            let event = admin_audit_event(
+                actor_id,
+                None,
+                "admin.job.retried",
+                "failed_job",
+                Some(&job),
+                json!({ "jobId": job }),
+            );
+            insert_audit_event_tx(tx, &event).await?;
+            Ok(event)
+        })
+        .await?;
+        dispatch_secondary_hooks(self.audit.as_ref(), &event).await;
+        Ok(())
+    }
+
+    // -----------------------------------------------------------------
+    // Public PWYW leads
+    // -----------------------------------------------------------------
+
+    /// Build the `Admin/Leads` props.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`AdminError::Unauthenticated`], [`AdminError::Forbidden`],
+    /// [`AdminError::InvalidInput`] for an unknown status filter, or
+    /// [`AdminError::Database`].
+    pub async fn leads_page(
+        &self,
+        actor: &ActorContext,
+        filter: &LeadsFilter,
+    ) -> Result<AdminLeadsPageProps, AdminError> {
+        require_platform_admin(actor, PERM_LEADS_READ)?;
+
+        let pagination = filter.pagination();
+        let status = validate_lead_status(filter.normalized_status())?;
+        let search = filter.normalized_search();
+        let pattern = search.as_deref().map(escape_ilike_pattern);
+        let limit = pagination.limit();
+        let offset = pagination.offset_i32();
+        let can_export = actor.has_permission(PERM_LEADS_EXPORT);
+
+        let (available, rows, totals, total) = with_platform_admin_tx(actor, async |tx| {
+            if !table_exists_tx(tx, PUBLIC_LEADS_TABLE).await? {
+                return Ok((false, Vec::new(), LeadTotalsRow::default(), 0));
+            }
+            let totals = lead_totals_tx(tx).await?;
+            let rows =
+                list_leads_tx(tx, status.as_deref(), pattern.as_deref(), limit, offset).await?;
+            let mut total = rows.first().map_or(0, |row| row.total_count);
+            if rows.is_empty() && offset > 0 {
+                // An out-of-range tail page carries no window count: ask for
+                // page 1 to report the true total.
+                total = list_leads_tx(tx, status.as_deref(), pattern.as_deref(), 1, 0)
+                    .await?
+                    .first()
+                    .map_or(0, |row| row.total_count);
+            }
+            Ok((true, rows, totals, total))
+        })
+        .await?;
+
+        Ok(AdminLeadsPageProps {
+            available,
+            leads: rows.into_iter().map(AdminLeadDto::from).collect(),
+            pagination: pagination.meta(total),
+            search,
+            status_filter: status,
+            total_leads: totals.total_leads,
+            granted_count: totals.granted_count,
+            paid_count: totals.paid_count,
+            total_revenue_minor: totals.total_revenue_minor,
+            can_export,
+        })
+    }
+
+    /// Render the leads matching `filter` as an RFC 4180 CSV document.
+    ///
+    /// Every text cell is neutralized first, so a lead whose name starts with
+    /// `=` or `@` cannot run as a spreadsheet formula when the export is
+    /// opened. The export itself is audited as `admin.leads.exported`, because
+    /// it hands out the platform's full lead e-mail list in one file.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`AdminError::Forbidden`] without [`PERM_LEADS_EXPORT`],
+    /// [`AdminError::InvalidInput`] for an unknown status filter, plus the
+    /// usual authorization, database, and audit failures.
+    pub async fn export_leads_csv(
+        &self,
+        actor: &ActorContext,
+        filter: &LeadsFilter,
+    ) -> Result<String, AdminError> {
+        let actor_id = require_platform_admin(actor, PERM_LEADS_EXPORT)?;
+
+        let status = validate_lead_status(filter.normalized_status())?;
+        let search = filter.normalized_search();
+        let pattern = search.as_deref().map(escape_ilike_pattern);
+
+        let (csv, event) = with_platform_admin_tx(actor, async |tx| {
+            let rows = if table_exists_tx(tx, PUBLIC_LEADS_TABLE).await? {
+                export_leads_tx(tx, status.as_deref(), pattern.as_deref()).await?
+            } else {
+                Vec::new()
+            };
+
+            let mut csv = String::with_capacity(64 + rows.len() * 96);
+            csv.push_str(LEADS_CSV_HEADER);
+            csv.push_str(CSV_LINE_ENDING);
+            for row in &rows {
+                let cells = [
+                    format_csv_field(&row.id.to_string()),
+                    format_csv_field(&row.email),
+                    format_csv_field(row.name.as_deref().unwrap_or_default()),
+                    format_csv_field(&row.plan_code),
+                    format_csv_field(&row.currency),
+                    row.amount_minor.to_string(),
+                    format_csv_field(&row.pricing_mode),
+                    format_csv_field(row.provider.as_deref().unwrap_or_default()),
+                    format_csv_field(&row.status),
+                    row.marketing_consent.to_string(),
+                    format_csv_field(&iso(row.created_at).to_string()),
+                ];
+                csv.push_str(&cells.join(","));
+                csv.push_str(CSV_LINE_ENDING);
+            }
+
+            let event = admin_audit_event(
+                actor_id,
+                None,
+                "admin.leads.exported",
+                "leads",
+                None,
+                json!({
+                    "rowCount": rows.len(),
+                    "search": search,
+                    "status": status,
+                }),
+            );
+            insert_audit_event_tx(tx, &event).await?;
+            Ok((csv, event))
+        })
+        .await?;
+
+        dispatch_secondary_hooks(self.audit.as_ref(), &event).await;
+        Ok(csv)
     }
 
     // -----------------------------------------------------------------
@@ -1289,6 +1510,82 @@ async fn list_failed_jobs_tx(
     .map_err(|error| AdminError::from_db_error(&error))
 }
 
+async fn list_leads_tx(
+    tx: &mut db::Transaction<'_>,
+    status: Option<&str>,
+    pattern: Option<&str>,
+    limit: i32,
+    offset: i32,
+) -> Result<Vec<LeadRow>, AdminError> {
+    let escape = ILIKE_ESCAPE;
+    db::query!(
+        tx,
+        "SELECT id, email, name, plan_code, price_id, currency, amount_minor,
+                pricing_mode, provider, provider_checkout_id, status, marketing_consent,
+                created_at, updated_at, (count(*) OVER ())::bigint AS total_count
+        FROM public.billing_public_leads
+        WHERE ({status}::text IS NULL OR status = {status})
+          AND ({pattern}::text IS NULL
+               OR email ILIKE {pattern} ESCAPE {escape}
+               OR COALESCE(name, '') ILIKE {pattern} ESCAPE {escape}
+               OR plan_code ILIKE {pattern} ESCAPE {escape})
+        ORDER BY created_at DESC, id DESC
+        LIMIT {limit} OFFSET {offset}"
+    )
+    .select_as::<LeadRow>()
+    .await
+    .map_err(|error| AdminError::from_db_error(&error))
+}
+
+async fn export_leads_tx(
+    tx: &mut db::Transaction<'_>,
+    status: Option<&str>,
+    pattern: Option<&str>,
+) -> Result<Vec<LeadRow>, AdminError> {
+    let escape = ILIKE_ESCAPE;
+    let limit = LEADS_EXPORT_ROW_LIMIT;
+    db::query!(
+        tx,
+        "SELECT id, email, name, plan_code, price_id, currency, amount_minor,
+                pricing_mode, provider, provider_checkout_id, status, marketing_consent,
+                created_at, updated_at, (count(*) OVER ())::bigint AS total_count
+        FROM public.billing_public_leads
+        WHERE ({status}::text IS NULL OR status = {status})
+          AND ({pattern}::text IS NULL
+               OR email ILIKE {pattern} ESCAPE {escape}
+               OR COALESCE(name, '') ILIKE {pattern} ESCAPE {escape}
+               OR plan_code ILIKE {pattern} ESCAPE {escape})
+        ORDER BY created_at DESC, id DESC
+        LIMIT {limit}"
+    )
+    .select_as::<LeadRow>()
+    .await
+    .map_err(|error| AdminError::from_db_error(&error))
+}
+
+/// The unfiltered lead counters the leads page shows above the table.
+///
+/// `SUM(bigint)` is `NUMERIC` in PostgreSQL, so the revenue cast is explicit:
+/// the row type reads a `bigint`, and reading a `numeric` into it fails.
+async fn lead_totals_tx(
+    tx: &mut db::Transaction<'_>,
+) -> Result<LeadTotalsRow, AdminError> {
+    db::query!(
+        tx,
+        "SELECT
+            COUNT(*)::bigint AS total_leads,
+            COUNT(*) FILTER (WHERE status = 'granted')::bigint AS granted_count,
+            COUNT(*) FILTER (WHERE status = 'paid')::bigint AS paid_count,
+            COALESCE(SUM(amount_minor) FILTER (WHERE status = 'paid'), 0)::bigint
+                AS total_revenue_minor
+         FROM public.billing_public_leads"
+    )
+    .select_one_as::<LeadTotalsRow>()
+    .await
+    .map_err(|error| AdminError::from_db_error(&error))
+    .map(Option::unwrap_or_default)
+}
+
 async fn table_exists_tx(
     tx: &mut db::Transaction<'_>,
     relation: &str,
@@ -1437,6 +1734,34 @@ struct FailedJobRow {
     total_count: i64,
 }
 
+#[derive(Debug, db::FromRow)]
+struct LeadRow {
+    id: Uuid,
+    email: String,
+    name: Option<String>,
+    plan_code: String,
+    price_id: Option<Uuid>,
+    currency: String,
+    amount_minor: i64,
+    pricing_mode: String,
+    provider: Option<String>,
+    provider_checkout_id: Option<String>,
+    status: String,
+    marketing_consent: bool,
+    created_at: jiff::Timestamp,
+    updated_at: jiff::Timestamp,
+    total_count: i64,
+}
+
+/// The lead counters above the leads table.
+#[derive(Debug, Clone, Default, db::FromRow)]
+struct LeadTotalsRow {
+    total_leads: i64,
+    granted_count: i64,
+    paid_count: i64,
+    total_revenue_minor: i64,
+}
+
 /// One page of the dashboard preview: no page total is needed.
 #[derive(Debug, db::FromRow)]
 struct RecentAuditRow {
@@ -1579,6 +1904,27 @@ impl From<JobRow> for AdminJobDto {
     }
 }
 
+impl From<LeadRow> for AdminLeadDto {
+    fn from(row: LeadRow) -> Self {
+        Self {
+            id: row.id,
+            email: row.email,
+            name: row.name,
+            plan_code: row.plan_code,
+            price_id: row.price_id,
+            currency: row.currency,
+            amount_minor: row.amount_minor,
+            pricing_mode: row.pricing_mode,
+            provider: row.provider,
+            provider_checkout_id: row.provider_checkout_id,
+            status: row.status,
+            marketing_consent: row.marketing_consent,
+            created_at: iso(row.created_at),
+            updated_at: iso(row.updated_at),
+        }
+    }
+}
+
 impl From<RecentAuditRow> for AuditEventDto {
     fn from(row: RecentAuditRow) -> Self {
         Self {
@@ -1630,4 +1976,148 @@ impl From<AuditEventRow> for AuditEventDto {
 #[must_use]
 pub fn empty_pagination(page: u32, per_page: u32) -> PaginationMeta {
     PaginationMeta::new(page, per_page, 0)
+}
+
+// ---------------------------------------------------------------------------
+// Public PWYW leads helpers
+// ---------------------------------------------------------------------------
+
+/// Validate an optional lead status filter.
+///
+/// Only the four statuses the `billing_public_leads` check constraint allows
+/// are accepted; anything else is a client error rather than an empty list, so
+/// a typo never looks like "no leads".
+///
+/// # Errors
+///
+/// Returns [`AdminError::InvalidInput`] for any other status.
+pub fn validate_lead_status(status: Option<String>) -> Result<Option<String>, AdminError> {
+    let Some(mut status) = status else {
+        return Ok(None);
+    };
+    status.make_ascii_lowercase();
+    if LEAD_STATUSES.contains(&status.as_str()) {
+        Ok(Some(status))
+    } else {
+        Err(AdminError::InvalidInput(format!(
+            "status must be one of `{}`, `{}`, `{}`, or `{}`",
+            LEAD_STATUSES[0], LEAD_STATUSES[1], LEAD_STATUSES[2], LEAD_STATUSES[3]
+        )))
+    }
+}
+
+/// Escape a user search term for `ILIKE ... ESCAPE '\\'`, wrapped in `%`.
+///
+/// Without escaping, a search for `%` matches every lead and `_` matches any
+/// single character, so the term no longer means what the operator typed.
+#[must_use]
+pub fn escape_ilike_pattern(raw: &str) -> String {
+    let mut pattern = String::with_capacity(raw.len() + 2);
+    pattern.push('%');
+    for character in raw.chars() {
+        if matches!(character, '\\' | '%' | '_') {
+            pattern.push('\\');
+        }
+        pattern.push(character);
+    }
+    pattern.push('%');
+    pattern
+}
+
+/// Neutralize one CSV cell against spreadsheet formula injection.
+///
+/// A cell that a spreadsheet would evaluate (`=`, `+`, `-`, `@`, or a control
+/// character hiding one of them) is prefixed with `'`, so the value is shown
+/// as text instead of run as a formula.
+#[must_use]
+pub fn sanitize_csv_cell(raw: &str) -> String {
+    let leading_control_stripped = raw.trim_start_matches(|character: char| character.is_control());
+    if raw.starts_with(CSV_INJECTION_PREFIXES)
+        || leading_control_stripped.starts_with(CSV_INJECTION_PREFIXES)
+    {
+        format!("'{raw}")
+    } else {
+        raw.to_owned()
+    }
+}
+
+/// Render one CSV field: sanitize it, then quote it when RFC 4180 requires it.
+#[must_use]
+pub fn format_csv_field(raw: &str) -> String {
+    let sanitized = sanitize_csv_cell(raw);
+    if sanitized.contains(['"', ',', '\r', '\n']) {
+        format!("\"{}\"", sanitized.replace('"', "\"\""))
+    } else {
+        sanitized
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn csv_formula_prefixes_are_neutralized() {
+        for raw in ["=SUM(A1)", "+cmd", "-1+1", "@SUM", "\t=1", "\r=1", "\u{1}=1"] {
+            let sanitized = sanitize_csv_cell(raw);
+            assert!(sanitized.starts_with('\''), "{raw:?} -> {sanitized:?}");
+        }
+    }
+
+    #[test]
+    fn ordinary_text_is_left_alone() {
+        for raw in ["ada@example.test", "Ada Admin", "", "1 + 1"] {
+            assert_eq!(sanitize_csv_cell(raw), raw);
+            assert_eq!(format_csv_field(raw), raw);
+        }
+    }
+
+    #[test]
+    fn fields_are_quoted_only_when_rfc_4180_requires_it() {
+        assert_eq!(format_csv_field("a,b"), "\"a,b\"");
+        assert_eq!(format_csv_field("say \"hi\""), "\"say \"\"hi\"\"\"");
+        assert_eq!(format_csv_field("one\ntwo"), "\"one\ntwo\"");
+        assert_eq!(format_csv_field("one\rtwo"), "\"one\rtwo\"");
+        assert_eq!(format_csv_field("plain"), "plain");
+    }
+
+    #[test]
+    fn a_sanitized_field_keeps_its_prefix_inside_the_quotes() {
+        assert_eq!(format_csv_field("=SUM(A1)"), "'=SUM(A1)");
+        assert_eq!(format_csv_field("=SUM(A1,B1)"), "\"'=SUM(A1,B1)\"");
+    }
+
+    #[test]
+    fn ilike_patterns_escape_wildcards() {
+        assert_eq!(escape_ilike_pattern("ada"), "%ada%");
+        assert_eq!(escape_ilike_pattern("100%"), "%100\\%%");
+        assert_eq!(escape_ilike_pattern("a_b"), "%a\\_b%");
+        assert_eq!(escape_ilike_pattern("back\\slash"), "%back\\\\slash%");
+    }
+
+    #[test]
+    fn lead_status_filters_accept_only_the_four_states() {
+        assert_eq!(validate_lead_status(None), Ok(None));
+        for status in ["pending", "granted", "paid", "failed", "PAID", "Granted"] {
+            let accepted = validate_lead_status(Some(status.to_owned())).expect(status);
+            assert!(
+                accepted
+                    .as_deref()
+                    .is_some_and(|value| value == value.to_ascii_lowercase()),
+                "{status} -> {accepted:?}"
+            );
+        }
+        assert_eq!(
+            validate_lead_status(Some("refunded".to_owned())),
+            Err(AdminError::InvalidInput(
+                "status must be one of `pending`, `granted`, `paid`, or `failed`".to_owned()
+            ))
+        );
+        assert_eq!(
+            validate_lead_status(Some("paid'; DROP TABLE users; --".to_owned()))
+                .expect_err("injection attempt")
+                .status_code(),
+            http::StatusCode::BAD_REQUEST
+        );
+    }
 }

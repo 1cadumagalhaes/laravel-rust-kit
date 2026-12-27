@@ -15,12 +15,20 @@ use crate::error::AdminError;
 /// The transaction-local PostgreSQL setting the admin read helpers check.
 pub const PLATFORM_ADMIN_GUC: &str = "app.platform_admin";
 
+/// The companion setting module-owned row level security policies check.
+///
+/// Modules that cannot call the admin read helpers (such as `kit-billing`
+/// public checkout leads) gate their own policies on this name, so an elevated
+/// admin transaction sets both settings.
+pub const IS_PLATFORM_ADMIN_GUC: &str = "app.is_platform_admin";
+
 /// Run `callback` in a transaction scoped to platform administration.
 ///
-/// The transaction sets `app.platform_admin = 'true'` with `set_config(...,
-/// true)`, so it disappears when the transaction ends. The GUC is set only
-/// after confirming the transaction carries no `app.current_account_id`; a
-/// nested elevation attempt fails closed.
+/// The transaction sets `app.platform_admin = 'true'` and its companion
+/// `app.is_platform_admin = 'true'` with `set_config(..., true)`, so both
+/// disappear when the transaction ends. The settings are applied only after
+/// confirming the transaction carries no `app.current_account_id`; a nested
+/// elevation attempt fails closed.
 ///
 /// # Errors
 ///
@@ -79,7 +87,18 @@ async fn elevate<T>(
     .await
     .map_err(|error| AdminError::from_db_error(&error))?;
 
-    if applied.as_deref() != Some("true") {
+    // Module-owned policies that don't call the admin read helpers check this
+    // companion name instead, so it is set and verified in the same
+    // transaction rather than left to each caller.
+    let companion_applied = db::query!(
+        tx,
+        "SELECT set_config('app.is_platform_admin', 'true', true)"
+    )
+    .scalar::<String>()
+    .await
+    .map_err(|error| AdminError::from_db_error(&error))?;
+
+    if applied.as_deref() != Some("true") || companion_applied.as_deref() != Some("true") {
         return Err(AdminError::Database(
             "the platform admin scope could not be verified".to_owned(),
         ));
@@ -140,6 +159,8 @@ mod tests {
     #[test]
     fn platform_admin_guc_is_the_tenancy_guc_companion() {
         assert_eq!(PLATFORM_ADMIN_GUC, "app.platform_admin");
+        assert_eq!(IS_PLATFORM_ADMIN_GUC, "app.is_platform_admin");
+        assert_ne!(PLATFORM_ADMIN_GUC, IS_PLATFORM_ADMIN_GUC);
         assert_eq!(tenant_scope_guc(), "app.current_account_id");
         assert_ne!(PLATFORM_ADMIN_GUC, tenant_scope_guc());
     }
