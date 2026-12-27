@@ -10,7 +10,7 @@ import { useShell } from '@/composables/useShell';
 import { useTheme } from '@/composables/useTheme';
 import { cn } from '@/lib/utils';
 
-type PublicMaxWidth = 'md' | 'lg' | '2xl' | '4xl' | '5xl';
+type PublicMaxWidth = 'md' | 'lg' | '2xl' | '4xl' | '5xl' | '6xl';
 
 const MAX_WIDTH_CLASSES: Readonly<Record<PublicMaxWidth, string>> = {
   md: 'max-w-md',
@@ -18,6 +18,7 @@ const MAX_WIDTH_CLASSES: Readonly<Record<PublicMaxWidth, string>> = {
   '2xl': 'max-w-2xl',
   '4xl': 'max-w-4xl',
   '5xl': 'max-w-5xl',
+  '6xl': 'max-w-6xl',
 };
 
 const props = withDefaults(

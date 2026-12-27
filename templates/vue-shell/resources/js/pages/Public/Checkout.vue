@@ -1,36 +1,27 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from 'vue';
 import { Head, Link, router } from '@inertiajs/vue3';
-import {
-  ArrowLeft,
-  Check,
-  CheckCircle2,
-  CircleAlert,
-  Clock,
-  Copy,
-  Loader2,
-  QrCode,
-  ShieldCheck,
-} from 'lucide-vue-next';
-import PublicLayout from '@/layouts/PublicLayout.vue';
+import { Check, CheckCircle2, CircleAlert, Loader2, ShieldCheck } from 'lucide-vue-next';
+import CheckoutAmountControl from '@/components/checkout/CheckoutAmountControl.vue';
+import CheckoutReceipt, {
+  type PixReceiptOutcome,
+} from '@/components/checkout/CheckoutReceipt.vue';
+import CheckoutVitrine from '@/components/checkout/CheckoutVitrine.vue';
 import Alert from '@/components/ui/Alert.vue';
 import AlertDescription from '@/components/ui/AlertDescription.vue';
 import AlertTitle from '@/components/ui/AlertTitle.vue';
 import Badge from '@/components/ui/Badge.vue';
 import Button from '@/components/ui/Button.vue';
-import Card from '@/components/ui/Card.vue';
-import CardContent from '@/components/ui/CardContent.vue';
-import CardDescription from '@/components/ui/CardDescription.vue';
-import CardFooter from '@/components/ui/CardFooter.vue';
-import CardHeader from '@/components/ui/CardHeader.vue';
-import CardTitle from '@/components/ui/CardTitle.vue';
 import Input from '@/components/ui/Input.vue';
 import Label from '@/components/ui/Label.vue';
 import Select from '@/components/ui/Select.vue';
 import Separator from '@/components/ui/Separator.vue';
 import type { SelectOption } from '@/components/ui';
+import PublicLayout from '@/layouts/PublicLayout.vue';
 import { useI18n } from '@/composables/useI18n';
-import { minorUnitExponent } from '@/lib/i18n';
+import { useShell } from '@/composables/useShell';
+import { minorUnitExponent, registerMessages } from '@/lib/i18n';
+import { checkoutEnMessages, checkoutPtBrMessages } from '@/lib/i18n-checkout';
 import { cn } from '@/lib/utils';
 import { isValidEmail } from '@/lib/validation';
 import { csrfHeaders, extractErrorMessage } from '@/lib/webauthn';
@@ -44,15 +35,14 @@ import type {
   PublicCheckoutPlanDto,
 } from '@/types/billing';
 
-interface PixOutcome {
-  leadId: string;
-  status: string;
-  thanksUrl: string | null;
-  qrCode: string;
-}
+registerMessages('en', { ...checkoutEnMessages });
+registerMessages('pt-BR', { ...checkoutPtBrMessages });
 
 const props = defineProps<PublicCheckoutPageProps>();
-const { t, formatMoney, formatDate, locale } = useI18n();
+const { t, formatMoney, locale } = useI18n();
+const { shell } = useShell();
+
+const displayAppName = computed(() => shell.value.appName?.trim() || 'App');
 
 function providerLabel(id: BillingProviderId): string {
   switch (id) {
@@ -376,8 +366,7 @@ const amountDirty = ref(false);
 const submitAttempted = ref(false);
 const submitting = ref(false);
 const submitError = ref<string | null>(null);
-const pixOutcome = ref<PixOutcome | null>(null);
-const pixCopied = ref(false);
+const pixOutcome = ref<PixReceiptOutcome | null>(null);
 
 const selectedPlan = computed<PublicCheckoutPlanDto | null>(
   () => props.plans.find((plan) => plan.id === selectedPlanId.value) ?? null,
@@ -401,7 +390,7 @@ const selectedPrice = computed<PlanPriceDto | null>(
 const priceOptions = computed<SelectOption[]>(() =>
   availablePrices.value.map((price) => ({
     value: price.id,
-    label: `${formatMoney(price.amount)} · ${providerLabel(price.provider)} (${price.environment})`,
+    label: `${price.amount.currency} · ${formatMoney(price.amount)} · ${providerLabel(price.provider)} (${price.environment})`,
   })),
 );
 
@@ -411,6 +400,14 @@ const isPwyw = computed<boolean>(
 
 const activeCurrency = computed<string>(
   () => selectedPrice.value?.amount.currency ?? props.defaultCurrency ?? 'USD',
+);
+
+const pricingModeLabel = computed<string>(() =>
+  isPwyw.value ? t('public.checkout.pwywBadge') : t('public.checkout.oneTimeBadge'),
+);
+
+const formattedZero = computed<string>(() =>
+  formatMoney({ minorUnits: 0, currency: activeCurrency.value }),
 );
 
 const minPayableFloor = computed<number>(() =>
@@ -434,12 +431,29 @@ const effectiveAmountMinor = computed<number | null>(() => {
   return selectedPrice.value.amount.minorUnits;
 });
 
+const formattedTotal = computed<string>(() => {
+  if (effectiveAmountMinor.value === null) {
+    return '';
+  }
+  return formatMoney({
+    minorUnits: effectiveAmountMinor.value,
+    currency: activeCurrency.value,
+  });
+});
+
 const isFreeAccess = computed<boolean>(
   () =>
     isPwyw.value &&
     selectedPrice.value !== null &&
     selectedPrice.value.minAmountMinor === 0 &&
     parsedPwywMinor.value === 0,
+);
+
+const canSwitchToFree = computed<boolean>(
+  () =>
+    isPwyw.value &&
+    selectedPrice.value !== null &&
+    selectedPrice.value.minAmountMinor === 0,
 );
 
 const isPaid = computed<boolean>(
@@ -478,10 +492,18 @@ const pwywPresets = computed<number[]>(() => {
   return filtered.sort((left, right) => left - right);
 });
 
+function formatPricePill(price: PlanPriceDto): string {
+  return `${price.amount.currency.toUpperCase()} · ${formatMoney(price.amount)}`;
+}
+
+function formatPriceMeta(price: PlanPriceDto): string {
+  return providerLabel(price.provider);
+}
+
 function presetLabel(minorUnits: number): string {
   const amount = formatMoney({ minorUnits, currency: activeCurrency.value });
   if (minorUnits === 0) {
-    return t('public.checkout.presetFree', { amount });
+    return t('public.checkout.v2.amountFreeShort');
   }
   if (
     selectedPrice.value &&
@@ -620,6 +642,19 @@ const submitDisabled = computed<boolean>(() => {
   return false;
 });
 
+const submitCtaLabel = computed<string>(() => {
+  if (submitting.value) {
+    return t('public.checkout.submitting');
+  }
+  if (isFreeAccess.value) {
+    return t('public.checkout.v2.submitFree');
+  }
+  if (formattedTotal.value && effectiveAmountMinor.value !== null && effectiveAmountMinor.value > 0) {
+    return t('public.checkout.v2.submitPaidWithAmount', { amount: formattedTotal.value });
+  }
+  return t('public.checkout.submitPaid');
+});
+
 const amountDescribedBy = computed<string>(() => {
   const ids = ['public-checkout-amount-hint'];
   if (amountError.value) {
@@ -701,7 +736,6 @@ function selectPlan(plan: PublicCheckoutPlanDto): void {
   selectedPriceId.value = nextPrice?.id ?? '';
   submitError.value = null;
   pixOutcome.value = null;
-  pixCopied.value = false;
 }
 
 function selectPreset(minorUnits: number): void {
@@ -736,18 +770,6 @@ function focusFirstInvalidField(): void {
       document.getElementById('public-checkout-email')?.focus();
     }
   });
-}
-
-async function copyPixCode(): Promise<void> {
-  if (!pixOutcome.value?.qrCode) {
-    return;
-  }
-  try {
-    await navigator.clipboard.writeText(pixOutcome.value.qrCode);
-    pixCopied.value = true;
-  } catch {
-    pixCopied.value = false;
-  }
 }
 
 async function submitCheckout(): Promise<void> {
@@ -850,8 +872,8 @@ async function submitCheckout(): Promise<void> {
         status: typeof record.status === 'string' ? record.status : 'pending',
         thanksUrl: isSafeLocalPath(thanksUrl) ? thanksUrl.trim() : null,
         qrCode: qrCode.trim(),
+        amountFormatted: formattedTotal.value || undefined,
       };
-      pixCopied.value = false;
       return;
     }
 
@@ -869,13 +891,13 @@ async function submitCheckout(): Promise<void> {
 }
 
 const primaryLinkClass =
-  'inline-flex min-h-10 items-center justify-center gap-2 rounded-md bg-primary px-4 py-2 text-sm font-medium text-primary-foreground transition-colors hover:bg-primary/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background';
+  'inline-flex min-h-11 items-center justify-center gap-2 rounded-lg bg-primary px-4 py-2 text-sm font-medium text-primary-foreground transition-colors hover:bg-primary/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background sm:min-h-10';
 const outlineLinkClass =
-  'inline-flex min-h-10 items-center justify-center gap-2 rounded-md border border-input bg-background px-4 py-2 text-sm font-medium text-foreground transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background';
+  'inline-flex min-h-11 items-center justify-center gap-2 rounded-lg border border-input bg-background px-4 py-2 text-sm font-medium text-foreground transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background sm:min-h-10';
 </script>
 
 <template>
-  <PublicLayout max-width="4xl">
+  <PublicLayout max-width="6xl">
     <Head
       :title="
         props.grant !== null
@@ -885,318 +907,162 @@ const outlineLinkClass =
     />
 
     <!-- State A: Thank-you / Grant view -->
-    <div v-if="props.grant !== null" class="mx-auto grid max-w-2xl gap-6">
-      <div class="grid gap-2">
-        <div class="flex flex-wrap items-center gap-3">
-          <h1 class="text-2xl font-semibold tracking-tight text-foreground sm:text-3xl">
-            {{ t('public.checkout.thanks.title') }}
-          </h1>
-          <Badge :variant="grantStatusMeta.variant">
-            <CheckCircle2
-              v-if="props.grant.status === 'granted' || props.grant.status === 'paid'"
-              class="size-3.5"
-              aria-hidden="true"
-            />
-            <Clock
-              v-else-if="props.grant.status === 'pending'"
-              class="size-3.5"
-              aria-hidden="true"
-            />
-            <CircleAlert
-              v-else-if="props.grant.status === 'failed'"
-              class="size-3.5"
-              aria-hidden="true"
-            />
-            <span>{{ grantStatusMeta.label }}</span>
-          </Badge>
-        </div>
-        <p class="text-sm text-muted-foreground sm:text-base">
-          {{ grantStatusMeta.subtitle }}
-        </p>
-      </div>
-
-      <Card>
-        <CardContent class="grid gap-4 pt-6">
-          <dl class="grid gap-3 text-sm">
-            <div class="flex flex-wrap items-baseline justify-between gap-2">
-              <dt class="text-muted-foreground">{{ t('public.checkout.thanks.leadId') }}</dt>
-              <dd class="font-mono text-xs text-foreground break-all">
-                {{ props.grant.leadId }}
-              </dd>
-            </div>
-            <Separator />
-            <div class="flex flex-wrap items-baseline justify-between gap-2">
-              <dt class="text-muted-foreground">{{ t('public.checkout.thanks.email') }}</dt>
-              <dd class="font-medium text-foreground break-all">{{ props.grant.email }}</dd>
-            </div>
-            <div
-              v-if="props.grant.name"
-              class="flex flex-wrap items-baseline justify-between gap-2"
-            >
-              <dt class="text-muted-foreground">{{ t('public.checkout.thanks.name') }}</dt>
-              <dd class="font-medium text-foreground">{{ props.grant.name }}</dd>
-            </div>
-            <Separator />
-            <div class="flex flex-wrap items-baseline justify-between gap-2">
-              <dt class="text-muted-foreground">{{ t('public.checkout.thanks.plan') }}</dt>
-              <dd class="font-medium text-foreground">{{ props.grant.planCode }}</dd>
-            </div>
-            <div class="flex flex-wrap items-baseline justify-between gap-2">
-              <dt class="text-muted-foreground">{{ t('public.checkout.thanks.amount') }}</dt>
-              <dd class="font-semibold tabular-nums text-foreground">
-                {{
-                  formatMoney({
-                    minorUnits: props.grant.amountMinor,
-                    currency: props.grant.currency,
-                  })
-                }}
-              </dd>
-            </div>
-            <div class="flex flex-wrap items-baseline justify-between gap-2">
-              <dt class="text-muted-foreground">
-                {{ t('public.checkout.thanks.pricingMode') }}
-              </dt>
-              <dd>
-                <Badge variant="secondary">
-                  {{
-                    props.grant.pricingMode === 'pay_what_you_want'
-                      ? t('public.checkout.pwywBadge')
-                      : t('public.checkout.oneTimeBadge')
-                  }}
-                </Badge>
-              </dd>
-            </div>
-            <div
-              v-if="props.grant.provider"
-              class="flex flex-wrap items-baseline justify-between gap-2"
-            >
-              <dt class="text-muted-foreground">
-                {{ t('public.checkout.thanks.provider') }}
-              </dt>
-              <dd class="font-medium text-foreground">
-                {{ providerLabel(props.grant.provider) }}
-              </dd>
-            </div>
-            <Separator />
-            <div class="flex flex-wrap items-baseline justify-between gap-2">
-              <dt class="text-muted-foreground">
-                {{ t('public.checkout.thanks.marketingConsent') }}
-              </dt>
-              <dd class="text-foreground">
-                {{
-                  props.grant.marketingConsent
-                    ? t('public.checkout.thanks.consentYes')
-                    : t('public.checkout.thanks.consentNo')
-                }}
-              </dd>
-            </div>
-            <div class="flex flex-wrap items-baseline justify-between gap-2">
-              <dt class="text-muted-foreground">
-                {{ t('public.checkout.thanks.createdAt') }}
-              </dt>
-              <dd class="tabular-nums text-foreground">
-                {{ formatDate(props.grant.createdAt) }}
-              </dd>
-            </div>
-          </dl>
-        </CardContent>
-        <CardFooter class="flex flex-wrap gap-3">
-          <Link href="/checkout/public" :class="outlineLinkClass">
-            <ArrowLeft class="size-4" aria-hidden="true" />
-            <span>{{ t('public.checkout.thanks.backToCheckout') }}</span>
-          </Link>
-          <Link href="/" :class="primaryLinkClass">
-            {{ t('public.checkout.thanks.backHome') }}
-          </Link>
-        </CardFooter>
-      </Card>
-    </div>
+    <CheckoutReceipt
+      v-if="props.grant !== null"
+      :grant="props.grant"
+      :grant-status-meta="grantStatusMeta"
+      :provider-label="providerLabel"
+    />
 
     <!-- State B: Guest PWYW / One-time checkout -->
     <div v-else class="grid gap-6">
-      <div class="grid gap-2">
+      <div class="grid gap-1.5">
         <h1 class="text-2xl font-semibold tracking-tight text-foreground sm:text-3xl">
           {{ t('public.checkout.title') }}
         </h1>
-        <p class="text-sm text-muted-foreground sm:text-base">
+        <p class="max-w-2xl text-sm text-muted-foreground sm:text-base">
           {{ t('public.checkout.subtitle') }}
         </p>
       </div>
 
       <!-- Empty plans state -->
-      <Card v-if="props.plans.length === 0">
-        <CardHeader>
-          <CardTitle>{{ t('public.checkout.emptyTitle') }}</CardTitle>
-          <CardDescription>{{ t('public.checkout.emptyDescription') }}</CardDescription>
-        </CardHeader>
-        <CardFooter class="flex flex-wrap gap-3">
+      <section
+        v-if="props.plans.length === 0"
+        class="grid max-w-xl gap-4 rounded-xl border border-border/80 bg-card p-6"
+      >
+        <div class="grid gap-1.5">
+          <h2 class="text-lg font-semibold text-foreground">
+            {{ t('public.checkout.emptyTitle') }}
+          </h2>
+          <p class="text-sm text-muted-foreground">
+            {{ t('public.checkout.emptyDescription') }}
+          </p>
+        </div>
+        <div class="flex flex-wrap gap-3">
           <Link href="/contact" :class="outlineLinkClass">
             {{ t('public.layout.contact') }}
           </Link>
           <Link href="/" :class="primaryLinkClass">
             {{ t('public.checkout.thanks.backHome') }}
           </Link>
-        </CardFooter>
-      </Card>
+        </div>
+      </section>
 
       <!-- Inline PIX QR code outcome -->
-      <Card v-else-if="pixOutcome !== null" class="mx-auto w-full max-w-xl">
-        <CardHeader>
-          <div class="flex items-center gap-2">
-            <QrCode class="size-5 text-primary" aria-hidden="true" />
-            <CardTitle>{{ t('public.checkout.pixTitle') }}</CardTitle>
-          </div>
-          <CardDescription>{{ t('public.checkout.pixDescription') }}</CardDescription>
-        </CardHeader>
-        <CardContent class="grid gap-4">
-          <pre
-            class="overflow-x-auto whitespace-pre-wrap break-all rounded-md border border-border bg-muted/50 p-3 font-mono text-xs text-foreground"
-          >{{ pixOutcome.qrCode }}</pre>
-          <div class="flex flex-wrap items-center gap-3">
-            <Button type="button" variant="outline" @click="copyPixCode">
-              <Check v-if="pixCopied" class="size-4 text-success" aria-hidden="true" />
-              <Copy v-else class="size-4" aria-hidden="true" />
-              <span>{{
-                pixCopied ? t('public.checkout.pixCopied') : t('public.checkout.pixCopy')
-              }}</span>
-            </Button>
-            <Link
-              v-if="pixOutcome.thanksUrl"
-              :href="pixOutcome.thanksUrl"
-              :class="primaryLinkClass"
-            >
-              {{ t('public.checkout.pixCheckStatus') }}
-            </Link>
-          </div>
-        </CardContent>
-      </Card>
+      <CheckoutReceipt
+        v-else-if="pixOutcome !== null"
+        :pix="pixOutcome"
+        :provider-label="providerLabel"
+        @back-to-checkout="pixOutcome = null"
+      />
 
-      <!-- Main checkout form -->
+      <!-- Split Vitrine + Balcão checkout form -->
       <form v-else class="grid gap-6" novalidate @submit.prevent="submitCheckout">
-        <!-- Step 1: Plan selection -->
-        <section class="grid gap-3" aria-labelledby="public-checkout-step-plan">
-          <h2
-            id="public-checkout-step-plan"
-            class="text-base font-semibold tracking-tight text-foreground"
+        <!-- Multi-plan selector (no numbered step headings) -->
+        <div
+          v-if="props.plans.length > 1"
+          role="group"
+          :aria-label="t('public.checkout.v2.planSelectorLabel')"
+          class="grid gap-3 sm:grid-cols-2 lg:grid-cols-3"
+        >
+          <button
+            v-for="plan in props.plans"
+            :key="plan.id"
+            type="button"
+            :aria-pressed="selectedPlanId === plan.id"
+            :class="
+              cn(
+                'flex flex-col justify-between gap-3 rounded-xl border p-4 text-start transition-[border-color,background-color] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background',
+                selectedPlanId === plan.id
+                  ? 'border-primary bg-primary/5'
+                  : 'border-border/80 bg-card hover:border-primary/50',
+              )
+            "
+            @click="selectPlan(plan)"
           >
-            {{ t('public.checkout.stepPlan') }}
-          </h2>
-
-          <div class="grid gap-4 sm:grid-cols-2">
-            <button
-              v-for="plan in props.plans"
-              :key="plan.id"
-              type="button"
-              :aria-pressed="selectedPlanId === plan.id"
-              :class="
-                cn(
-                  'group flex flex-col justify-between gap-4 rounded-xl border p-5 text-start transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background',
-                  selectedPlanId === plan.id
-                    ? 'border-primary bg-primary/5 shadow-sm'
-                    : 'border-border bg-card hover:border-primary/50',
-                )
-              "
-              @click="selectPlan(plan)"
-            >
-              <div class="grid gap-3">
-                <div class="flex flex-wrap items-start justify-between gap-2">
-                  <div class="grid gap-1">
-                    <span class="text-base font-semibold text-foreground">
-                      {{ plan.name }}
-                    </span>
-                    <span
-                      v-if="plan.description"
-                      class="text-sm text-muted-foreground"
-                    >
-                      {{ plan.description }}
-                    </span>
-                  </div>
-                  <Badge
-                    v-if="primaryPriceFor(plan)"
-                    :variant="
-                      primaryPriceFor(plan)?.pricingMode === 'pay_what_you_want'
-                        ? 'info'
-                        : 'secondary'
-                    "
-                  >
-                    {{
-                      primaryPriceFor(plan)?.pricingMode === 'pay_what_you_want'
-                        ? t('public.checkout.pwywBadge')
-                        : t('public.checkout.oneTimeBadge')
-                    }}
-                  </Badge>
-                </div>
-
-                <p
+            <div class="grid gap-2">
+              <div class="flex flex-wrap items-start justify-between gap-2">
+                <span class="text-sm font-semibold text-foreground">{{ plan.name }}</span>
+                <Badge
                   v-if="primaryPriceFor(plan)"
-                  class="text-2xl font-semibold tabular-nums text-foreground"
-                >
-                  {{ formatMoney(primaryPriceFor(plan)!.amount) }}
-                </p>
-
-                <ul v-if="plan.features.length > 0" class="grid gap-1.5 text-sm text-muted-foreground">
-                  <li
-                    v-for="feature in plan.features"
-                    :key="feature"
-                    class="flex items-start gap-2"
-                  >
-                    <Check
-                      class="mt-0.5 size-4 shrink-0 text-success"
-                      aria-hidden="true"
-                    />
-                    <span>{{ feature }}</span>
-                  </li>
-                </ul>
-              </div>
-
-              <div class="flex items-center justify-between border-t border-border/60 pt-3">
-                <span
-                  :class="
-                    cn(
-                      'text-xs font-semibold',
-                      selectedPlanId === plan.id
-                        ? 'text-primary'
-                        : 'text-muted-foreground group-hover:text-foreground',
-                    )
+                  :variant="
+                    primaryPriceFor(plan)?.pricingMode === 'pay_what_you_want'
+                      ? 'info'
+                      : 'secondary'
                   "
                 >
                   {{
-                    selectedPlanId === plan.id
-                      ? t('public.checkout.selectedPlan')
-                      : t('public.checkout.choosePlan')
+                    primaryPriceFor(plan)?.pricingMode === 'pay_what_you_want'
+                      ? t('public.checkout.pwywBadge')
+                      : t('public.checkout.oneTimeBadge')
                   }}
-                </span>
-                <CheckCircle2
-                  v-if="selectedPlanId === plan.id"
-                  class="size-4 text-primary"
-                  aria-hidden="true"
-                />
+                </Badge>
               </div>
-            </button>
-          </div>
+              <p
+                v-if="primaryPriceFor(plan)"
+                class="text-lg font-semibold tabular-nums text-foreground"
+              >
+                {{ formatMoney(primaryPriceFor(plan)!.amount) }}
+              </p>
+              <p
+                v-if="plan.description"
+                class="line-clamp-2 text-xs text-muted-foreground"
+              >
+                {{ plan.description }}
+              </p>
+            </div>
 
-          <!-- Multiple active prices selector -->
-          <div v-if="priceOptions.length > 1" class="grid max-w-md gap-2 pt-1">
-            <Label for="public-checkout-price">{{ t('public.checkout.priceOptionLabel') }}</Label>
-            <Select
-              id="public-checkout-price"
-              v-model="selectedPriceId"
-              :options="priceOptions"
+            <div class="flex items-center justify-between border-t border-border/60 pt-2.5">
+              <span
+                :class="
+                  cn(
+                    'text-xs font-medium',
+                    selectedPlanId === plan.id ? 'text-primary' : 'text-muted-foreground',
+                  )
+                "
+              >
+                {{
+                  selectedPlanId === plan.id
+                    ? t('public.checkout.selectedPlan')
+                    : t('public.checkout.choosePlan')
+                }}
+              </span>
+              <CheckCircle2
+                v-if="selectedPlanId === plan.id"
+                class="size-4 text-primary"
+                aria-hidden="true"
+              />
+              <Check
+                v-else
+                class="size-4 text-transparent"
+                aria-hidden="true"
+              />
+            </div>
+          </button>
+        </div>
+
+        <!-- Asymmetric 5/7 split: Vitrine (left) + Conversion Corridor (right) -->
+        <div
+          v-if="selectedPlan && selectedPrice"
+          class="grid gap-5 lg:grid-cols-12 lg:items-start lg:gap-8"
+        >
+          <div class="lg:col-span-5">
+            <CheckoutVitrine
+              :plan="selectedPlan"
+              :price="selectedPrice"
+              :currency="activeCurrency"
+              :effective-amount-minor="effectiveAmountMinor"
+              :app-name="displayAppName"
+              :pricing-mode-label="pricingModeLabel"
+              :formatted-zero="formattedZero"
+              :formatted-total="formattedTotal"
             />
           </div>
-        </section>
 
-        <!-- Step 2: Amount, payment & customer details -->
-        <Card v-if="selectedPlan && selectedPrice">
-          <CardHeader>
-            <CardTitle>{{ t('public.checkout.stepDetails') }}</CardTitle>
-            <CardDescription>
-              {{ selectedPlan.name }} ·
-              <span class="tabular-nums">{{ formatMoney(selectedPrice.amount) }}</span>
-            </CardDescription>
-          </CardHeader>
-
-          <CardContent class="grid gap-5">
+          <section
+            :aria-label="t('public.checkout.v2.detailsHeading')"
+            class="grid gap-6 rounded-xl border border-border/80 bg-card p-5 sm:p-7 lg:col-span-7"
+          >
             <Alert v-if="submitError" variant="destructive" role="alert">
               <CircleAlert
                 class="mt-0.5 size-5 shrink-0 text-destructive"
@@ -1207,92 +1073,43 @@ const outlineLinkClass =
               </AlertDescription>
             </Alert>
 
-            <!-- PWYW amount controls -->
-            <div v-if="isPwyw" class="grid gap-3">
-              <div
-                v-if="pwywPresets.length > 0"
-                class="grid gap-2"
-              >
-                <span class="text-sm font-medium leading-none text-foreground">
-                  {{ t('public.checkout.presetGroupLabel') }}
-                </span>
-                <div
-                  role="group"
-                  :aria-label="t('public.checkout.presetGroupLabel')"
-                  class="flex flex-wrap gap-2"
-                >
-                  <button
-                    v-for="preset in pwywPresets"
-                    :key="preset"
-                    type="button"
-                    :aria-pressed="parsedPwywMinor === preset"
-                    :class="
-                      cn(
-                        'inline-flex min-h-9 items-center justify-center rounded-md border px-3 text-sm font-medium tabular-nums transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background',
-                        parsedPwywMinor === preset
-                          ? 'border-primary bg-primary text-primary-foreground'
-                          : 'border-input bg-background text-foreground hover:bg-accent hover:text-accent-foreground',
-                      )
-                    "
-                    @click="selectPreset(preset)"
-                  >
-                    {{ presetLabel(preset) }}
-                  </button>
-                </div>
-              </div>
+            <CheckoutAmountControl
+              v-model="pwywAmountInput"
+              :prices="availablePrices"
+              :selected-price-id="selectedPriceId"
+              :price-options="priceOptions"
+              :is-pwyw="isPwyw"
+              :active-currency="activeCurrency"
+              :currency-symbol="currencyPrefix(activeCurrency)"
+              :fixed-amount-formatted="formatMoney(selectedPrice.amount)"
+              :pricing-mode-label="pricingModeLabel"
+              :presets="pwywPresets"
+              :parsed-pwyw-minor="parsedPwywMinor"
+              :amount-hint="amountHint"
+              :amount-error="amountError"
+              :amount-described-by="amountDescribedBy"
+              :format-price-pill="formatPricePill"
+              :format-price-meta="formatPriceMeta"
+              :format-preset-label="presetLabel"
+              @update:selected-price-id="(id) => (selectedPriceId = id)"
+              @select-preset="selectPreset"
+              @blur-amount="amountDirty = true"
+            />
 
-              <div class="grid max-w-xs gap-2">
-                <Label for="public-checkout-amount">
-                  {{ t('public.checkout.amountLabel') }}
-                </Label>
-                <div class="relative">
-                  <span
-                    class="pointer-events-none absolute inset-y-0 start-3 flex items-center text-sm text-muted-foreground"
-                    aria-hidden="true"
-                  >
-                    {{ currencyPrefix(activeCurrency) }}
-                  </span>
-                  <Input
-                    id="public-checkout-amount"
-                    v-model="pwywAmountInput"
-                    type="text"
-                    inputmode="decimal"
-                    class="ps-11 tabular-nums"
-                    :aria-invalid="amountError ? 'true' : undefined"
-                    :aria-describedby="amountDescribedBy"
-                    @blur="amountDirty = true"
-                  />
-                </div>
-                <p
-                  v-if="amountError"
-                  id="public-checkout-amount-error"
-                  role="alert"
-                  class="flex items-center gap-1.5 text-sm font-medium text-destructive"
-                >
-                  <CircleAlert class="size-4 shrink-0" aria-hidden="true" />
-                  <span>{{ amountError }}</span>
-                </p>
-                <p id="public-checkout-amount-hint" class="text-xs text-muted-foreground">
-                  {{ amountHint }}
-                </p>
-              </div>
-            </div>
-
-            <!-- Free access callout -->
+            <!-- Smart Free vs Paid state -->
             <Alert v-if="isFreeAccess" variant="success" role="status" aria-live="polite">
               <ShieldCheck
                 class="mt-0.5 size-5 shrink-0 text-success"
                 aria-hidden="true"
               />
-              <div class="grid gap-1">
+              <div class="grid gap-0.5">
                 <AlertTitle>{{ t('public.checkout.freeCalloutTitle') }}</AlertTitle>
                 <AlertDescription class="text-foreground/90">
-                  {{ t('public.checkout.freeCalloutBody') }}
+                  {{ t('public.checkout.v2.freeAccessNotice') }}
                 </AlertDescription>
               </div>
             </Alert>
 
-            <!-- Provider and payment method (paid checkouts only) -->
             <template v-else-if="isPaid">
               <Alert
                 v-if="props.providers.length === 0"
@@ -1303,25 +1120,80 @@ const outlineLinkClass =
                   class="mt-0.5 size-5 shrink-0 text-warning"
                   aria-hidden="true"
                 />
-                <AlertDescription class="text-foreground/90">
-                  {{ t('public.checkout.noProviders') }}
-                </AlertDescription>
+                <div class="grid gap-3">
+                  <div class="grid gap-1">
+                    <AlertTitle>{{ t('public.checkout.v2.noProvidersTitle') }}</AlertTitle>
+                    <AlertDescription class="text-foreground/90">
+                      {{ t('public.checkout.noProviders') }}
+                    </AlertDescription>
+                  </div>
+                  <div v-if="canSwitchToFree">
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      class="min-h-11 border-warning/50 bg-background text-foreground hover:bg-warning/10 sm:min-h-10"
+                      @click="selectPreset(0)"
+                    >
+                      {{
+                        t('public.checkout.v2.noProvidersActionFree', {
+                          amount: formattedZero,
+                        })
+                      }}
+                    </Button>
+                  </div>
+                </div>
               </Alert>
 
-              <div v-else class="grid gap-4 sm:grid-cols-2">
+              <div v-else class="grid gap-4">
+                <!-- Provider selection: pills for <=5, <select> for >5 -->
                 <div v-if="props.providers.length > 1" class="grid gap-2">
-                  <Label for="public-checkout-provider">
+                  <span
+                    v-if="props.providers.length <= 5"
+                    class="text-sm font-medium leading-none text-foreground"
+                  >
                     {{ t('public.checkout.providerLabel') }}
-                  </Label>
-                  <Select
+                  </span>
+                  <div
+                    v-if="props.providers.length <= 5"
                     id="public-checkout-provider"
-                    v-model="selectedProviderValue"
-                    :options="providerOptions"
-                    :aria-invalid="providerError ? 'true' : undefined"
-                    :aria-describedby="
-                      providerError ? 'public-checkout-provider-error' : undefined
-                    "
-                  />
+                    role="group"
+                    tabindex="-1"
+                    :aria-label="t('public.checkout.providerLabel')"
+                    class="flex flex-wrap gap-2 focus-visible:outline-none"
+                  >
+                    <button
+                      v-for="option in providerOptions"
+                      :key="option.value"
+                      type="button"
+                      :aria-pressed="selectedProviderValue === option.value"
+                      :class="
+                        cn(
+                          'inline-flex min-h-11 items-center justify-center rounded-lg border px-3.5 text-sm font-medium transition-[border-color,background-color,color] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background sm:min-h-10',
+                          selectedProviderValue === option.value
+                            ? 'border-primary bg-primary text-primary-foreground'
+                            : 'border-border bg-background text-foreground hover:border-primary/50 hover:bg-muted/50',
+                        )
+                      "
+                      @click="selectedProviderValue = String(option.value)"
+                    >
+                      {{ option.label }}
+                    </button>
+                  </div>
+                  <template v-else>
+                    <Label for="public-checkout-provider">
+                      {{ t('public.checkout.providerLabel') }}
+                    </Label>
+                    <Select
+                      id="public-checkout-provider"
+                      v-model="selectedProviderValue"
+                      :options="providerOptions"
+                      :aria-invalid="providerError ? 'true' : undefined"
+                      :aria-describedby="
+                        providerError ? 'public-checkout-provider-error' : undefined
+                      "
+                    />
+                  </template>
                   <p
                     v-if="providerError"
                     id="public-checkout-provider-error"
@@ -1333,21 +1205,56 @@ const outlineLinkClass =
                   </p>
                 </div>
 
+                <!-- Payment method selection: pills for <=5, <select> for >5 -->
                 <div v-if="paymentMethodOptions.length > 0" class="grid gap-2">
-                  <Label for="public-checkout-payment-method">
+                  <span
+                    v-if="paymentMethodOptions.length <= 5"
+                    class="text-sm font-medium leading-none text-foreground"
+                  >
                     {{ t('public.checkout.paymentMethodLabel') }}
-                  </Label>
-                  <Select
+                  </span>
+                  <div
+                    v-if="paymentMethodOptions.length <= 5"
                     id="public-checkout-payment-method"
-                    v-model="selectedPaymentMethod"
-                    :options="paymentMethodOptions"
-                    :aria-invalid="paymentMethodError ? 'true' : undefined"
-                    :aria-describedby="
-                      paymentMethodError
-                        ? 'public-checkout-payment-method-error'
-                        : undefined
-                    "
-                  />
+                    role="group"
+                    tabindex="-1"
+                    :aria-label="t('public.checkout.paymentMethodLabel')"
+                    class="flex flex-wrap gap-2 focus-visible:outline-none"
+                  >
+                    <button
+                      v-for="option in paymentMethodOptions"
+                      :key="option.value"
+                      type="button"
+                      :aria-pressed="selectedPaymentMethod === option.value"
+                      :class="
+                        cn(
+                          'inline-flex min-h-11 items-center justify-center rounded-lg border px-3.5 text-sm font-medium transition-[border-color,background-color,color] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background sm:min-h-10',
+                          selectedPaymentMethod === option.value
+                            ? 'border-primary bg-primary text-primary-foreground'
+                            : 'border-border bg-background text-foreground hover:border-primary/50 hover:bg-muted/50',
+                        )
+                      "
+                      @click="selectedPaymentMethod = String(option.value)"
+                    >
+                      {{ option.label }}
+                    </button>
+                  </div>
+                  <template v-else>
+                    <Label for="public-checkout-payment-method">
+                      {{ t('public.checkout.paymentMethodLabel') }}
+                    </Label>
+                    <Select
+                      id="public-checkout-payment-method"
+                      v-model="selectedPaymentMethod"
+                      :options="paymentMethodOptions"
+                      :aria-invalid="paymentMethodError ? 'true' : undefined"
+                      :aria-describedby="
+                        paymentMethodError
+                          ? 'public-checkout-payment-method-error'
+                          : undefined
+                      "
+                    />
+                  </template>
                   <p
                     v-if="paymentMethodError"
                     id="public-checkout-payment-method-error"
@@ -1363,97 +1270,104 @@ const outlineLinkClass =
 
             <Separator />
 
-            <!-- Customer details -->
-            <div class="grid gap-4 sm:grid-cols-2">
-              <div class="grid gap-2">
-                <Label for="public-checkout-email">
-                  {{ t('public.checkout.emailLabel') }}
-                </Label>
-                <Input
-                  id="public-checkout-email"
-                  v-model="email"
-                  type="email"
-                  inputmode="email"
-                  autocomplete="email"
-                  name="email"
-                  required
-                  :placeholder="t('public.checkout.emailPlaceholder')"
-                  :aria-invalid="emailError ? 'true' : undefined"
-                  :aria-describedby="
-                    emailError ? 'public-checkout-email-error' : undefined
-                  "
-                  @blur="emailDirty = true"
-                />
-                <p
-                  v-if="emailError"
-                  id="public-checkout-email-error"
-                  role="alert"
-                  class="flex items-center gap-1.5 text-sm font-medium text-destructive"
-                >
-                  <CircleAlert class="size-4 shrink-0" aria-hidden="true" />
-                  <span>{{ emailError }}</span>
+            <!-- Minimal customer details -->
+            <div class="grid gap-4">
+              <div class="grid gap-1">
+                <h2 class="text-base font-semibold tracking-tight text-foreground">
+                  {{ t('public.checkout.v2.detailsHeading') }}
+                </h2>
+                <p class="text-xs text-muted-foreground">
+                  {{ t('public.checkout.v2.detailsHint') }}
                 </p>
               </div>
 
-              <div class="grid gap-2">
-                <Label for="public-checkout-name">
-                  {{ t('public.checkout.nameLabel') }}
-                </Label>
-                <Input
-                  id="public-checkout-name"
-                  v-model="name"
-                  type="text"
-                  autocomplete="name"
-                  name="name"
-                  :placeholder="t('public.checkout.namePlaceholder')"
-                />
+              <div class="grid gap-4 sm:grid-cols-2">
+                <div class="grid gap-2">
+                  <Label for="public-checkout-email">
+                    {{ t('public.checkout.emailLabel') }}
+                  </Label>
+                  <Input
+                    id="public-checkout-email"
+                    v-model="email"
+                    type="email"
+                    inputmode="email"
+                    autocomplete="email"
+                    name="email"
+                    required
+                    class="min-h-11 shadow-none sm:min-h-10"
+                    :placeholder="t('public.checkout.emailPlaceholder')"
+                    :aria-invalid="emailError ? 'true' : undefined"
+                    :aria-describedby="
+                      emailError ? 'public-checkout-email-error' : undefined
+                    "
+                    @blur="emailDirty = true"
+                  />
+                  <p
+                    v-if="emailError"
+                    id="public-checkout-email-error"
+                    role="alert"
+                    class="flex items-center gap-1.5 text-sm font-medium text-destructive"
+                  >
+                    <CircleAlert class="size-4 shrink-0" aria-hidden="true" />
+                    <span>{{ emailError }}</span>
+                  </p>
+                </div>
+
+                <div class="grid gap-2">
+                  <Label for="public-checkout-name">
+                    {{ t('public.checkout.nameLabel') }}
+                  </Label>
+                  <Input
+                    id="public-checkout-name"
+                    v-model="name"
+                    type="text"
+                    autocomplete="name"
+                    name="name"
+                    class="min-h-11 shadow-none sm:min-h-10"
+                    :placeholder="t('public.checkout.namePlaceholder')"
+                  />
+                </div>
               </div>
+
+              <label
+                for="public-checkout-marketing"
+                class="flex min-h-11 w-fit cursor-pointer items-center gap-2.5 text-sm text-foreground sm:min-h-10"
+              >
+                <input
+                  id="public-checkout-marketing"
+                  v-model="marketingConsent"
+                  type="checkbox"
+                  name="marketingConsent"
+                  class="size-4 shrink-0 rounded border-input accent-primary"
+                />
+                <span>{{ t('public.checkout.marketingConsent') }}</span>
+              </label>
             </div>
 
-            <label
-              for="public-checkout-marketing"
-              class="flex min-h-10 w-fit cursor-pointer items-center gap-2 text-sm text-foreground"
-            >
-              <input
-                id="public-checkout-marketing"
-                v-model="marketingConsent"
-                type="checkbox"
-                name="marketingConsent"
-                class="size-4 rounded border-input accent-primary"
-              />
-              <span>{{ t('public.checkout.marketingConsent') }}</span>
-            </label>
-          </CardContent>
+            <!-- Flat full-width primary CTA -->
+            <div class="grid gap-3 pt-1">
+              <Button
+                type="submit"
+                size="lg"
+                :disabled="submitDisabled"
+                class="min-h-12 w-full rounded-lg text-base font-semibold tabular-nums"
+              >
+                <Loader2
+                  v-if="submitting"
+                  class="size-4 animate-spin"
+                  aria-hidden="true"
+                />
+                <span>{{ submitCtaLabel }}</span>
+              </Button>
 
-          <CardFooter class="flex flex-wrap items-center justify-between gap-3">
-            <p class="text-sm text-muted-foreground tabular-nums">
-              {{
-                effectiveAmountMinor !== null
-                  ? formatMoney({
-                      minorUnits: effectiveAmountMinor,
-                      currency: activeCurrency,
-                    })
-                  : ''
-              }}
-            </p>
-            <Button type="submit" size="lg" :disabled="submitDisabled">
-              <Loader2
-                v-if="submitting"
-                class="size-4 animate-spin"
-                aria-hidden="true"
-              />
-              <span>
-                {{
-                  submitting
-                    ? t('public.checkout.submitting')
-                    : isFreeAccess
-                      ? t('public.checkout.submitFree')
-                      : t('public.checkout.submitPaid')
-                }}
-              </span>
-            </Button>
-          </CardFooter>
-        </Card>
+              <p class="text-center text-xs text-muted-foreground lg:hidden">
+                {{ t('public.checkout.v2.trustNoCard', { amount: formattedZero }) }} ·
+                {{ t('public.checkout.v2.trustInstant') }} ·
+                {{ t('public.checkout.v2.trustNoHiddenFees') }}
+              </p>
+            </div>
+          </section>
+        </div>
       </form>
     </div>
   </PublicLayout>
