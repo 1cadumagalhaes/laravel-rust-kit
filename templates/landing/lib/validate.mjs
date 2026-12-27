@@ -5,7 +5,8 @@
 import { isHttpsUrl, isValidEndpoint } from './html.mjs';
 
 export const VALID_THEMES = Object.freeze(['precision', 'editorial', 'playful']);
-export const VALID_MODES = Object.freeze(['waitlist', 'lead', 'sale']);
+export const VALID_MODES = Object.freeze(['waitlist', 'lead', 'sale', 'pwyw']);
+export const VALID_BILLING_INTERVALS = Object.freeze(['monthly', 'annual', 'one_time']);
 export const VALID_SCHEMES = Object.freeze(['light', 'dark', 'system']);
 export const VALID_SECTIONS = Object.freeze([
   'hero',
@@ -17,6 +18,11 @@ export const VALID_SECTIONS = Object.freeze([
   'faq',
 ]);
 const VALID_LEAD_FIELD_TYPES = new Set(['text', 'email', 'url', 'textarea', 'select']);
+const VALID_BILLING_INTERVAL_IDS = new Set(VALID_BILLING_INTERVALS);
+
+function isPlainObject(value) {
+  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+}
 
 export function normalizeAssetBase(value = './') {
   const raw = String(value ?? './').trim();
@@ -43,6 +49,137 @@ function validateFormMethod(modeName, rawMethod, errors) {
     errors.push(
       `Live ${modeName} mode only allows HTTP POST in conversion.${modeName}.method (got "${String(rawMethod)}").`,
     );
+  }
+}
+
+/**
+ * Validate an optional billing interval option list and its default selection.
+ * Backwards compatible: absence of `intervals` and `defaultInterval` is valid.
+ */
+export function validatePricingIntervals(intervals, defaultInterval, label, errors) {
+  if (intervals === undefined) {
+    if (defaultInterval !== undefined && defaultInterval !== null) {
+      errors.push(
+        `${label} defaultInterval "${String(defaultInterval)}" requires a non-empty pricingIntervals list.`,
+      );
+    }
+    return;
+  }
+  if (!Array.isArray(intervals) || intervals.length === 0) {
+    errors.push(`${label} must be a non-empty array of billing interval options.`);
+    return;
+  }
+
+  const seen = new Set();
+  for (const option of intervals) {
+    if (!isPlainObject(option)) {
+      errors.push(`${label} entries must be objects with a valid "id".`);
+      continue;
+    }
+    const id = option.id;
+    if (typeof id !== 'string' || !VALID_BILLING_INTERVAL_IDS.has(id)) {
+      errors.push(
+        `Unknown billing interval id "${String(id)}" in ${label}. Expected one of: ${VALID_BILLING_INTERVALS.join(', ')}.`,
+      );
+    } else if (seen.has(id)) {
+      errors.push(`Duplicate billing interval id "${id}" in ${label}.`);
+    } else {
+      seen.add(id);
+    }
+    if (typeof option.label !== 'string' || !option.label.trim()) {
+      errors.push(`Billing interval "${String(id)}" in ${label} requires a non-empty "label".`);
+    }
+    if (option.badge !== undefined && typeof option.badge !== 'string') {
+      errors.push(`Billing interval "${String(id)}" in ${label} has a non-string "badge".`);
+    }
+  }
+
+  if (defaultInterval !== undefined && defaultInterval !== null) {
+    if (typeof defaultInterval !== 'string' || !seen.has(defaultInterval)) {
+      errors.push(
+        `${label} defaultInterval "${String(defaultInterval)}" must match one of the configured interval ids (${[...seen].join(', ') || 'none'}).`,
+      );
+    }
+  }
+}
+
+function validatePlanIntervalPrices(plan, sale, label, errors) {
+  if (plan.pricesByInterval === undefined) return;
+  if (!isPlainObject(plan.pricesByInterval)) {
+    errors.push(
+      `${label}.pricesByInterval must be an object mapping billing interval ids to price entries.`,
+    );
+    return;
+  }
+
+  for (const [intervalId, entry] of Object.entries(plan.pricesByInterval)) {
+    if (!VALID_BILLING_INTERVAL_IDS.has(intervalId)) {
+      errors.push(
+        `Unknown billing interval "${intervalId}" in ${label}.pricesByInterval. Expected one of: ${VALID_BILLING_INTERVALS.join(', ')}.`,
+      );
+      continue;
+    }
+    if (!isPlainObject(entry)) {
+      errors.push(`${label}.pricesByInterval.${intervalId} must be an object.`);
+      continue;
+    }
+    if (typeof entry.priceDisplay !== 'string' || !entry.priceDisplay.trim()) {
+      errors.push(
+        `${label}.pricesByInterval.${intervalId} requires a non-empty "priceDisplay".`,
+      );
+    }
+    if (entry.billingCycle !== undefined && typeof entry.billingCycle !== 'string') {
+      errors.push(`${label}.pricesByInterval.${intervalId}.billingCycle must be a string.`);
+    }
+    if (entry.note !== undefined && typeof entry.note !== 'string') {
+      errors.push(`${label}.pricesByInterval.${intervalId}.note must be a string.`);
+    }
+
+    if (entry.checkoutUrl !== undefined && entry.checkoutUrl !== null && typeof entry.checkoutUrl !== 'string') {
+      errors.push(`${label}.pricesByInterval.${intervalId}.checkoutUrl must be a string.`);
+      continue;
+    }
+    const rawUrl = String(entry.checkoutUrl ?? '').trim();
+    if (sale.demo === false) {
+      const effectiveUrl = rawUrl || String(plan.checkoutUrl ?? '').trim();
+      if (!isHttpsUrl(effectiveUrl)) {
+        errors.push(
+          `Live sale plan "${String(plan.id)}" interval "${intervalId}" requires an https:// checkoutUrl (got "${effectiveUrl}").`,
+        );
+      }
+    } else if (rawUrl && !isHttpsUrl(rawUrl)) {
+      errors.push(
+        `Sale plan "${String(plan.id)}" interval "${intervalId}" checkoutUrl must be empty in demo mode or a valid https:// URL.`,
+      );
+    }
+  }
+}
+
+function validatePwywPresets(values, minAmount, allowZero, label, errors) {
+  if (!Array.isArray(values) || values.length === 0) {
+    errors.push(`${label} must be a non-empty array of preset amounts.`);
+    return;
+  }
+  for (const value of values) {
+    if (typeof value !== 'number' || !Number.isFinite(value)) {
+      errors.push(`${label} entries must be finite numbers (got "${String(value)}").`);
+      continue;
+    }
+    if (value < 0) {
+      errors.push(`${label} entries must be >= 0 (got ${value}).`);
+      continue;
+    }
+    if (allowZero === false) {
+      if (value === 0) {
+        errors.push(`${label} must not include 0 when conversion.pwyw.allowZero is false.`);
+      } else if (value < minAmount) {
+        errors.push(`${label} entry ${value} is below conversion.pwyw.minAmount (${minAmount}).`);
+      }
+    } else if (value !== 0 && value < minAmount) {
+      errors.push(
+        `${label} entry ${value} must be 0 (free) or at least conversion.pwyw.minAmount (${minAmount}).`,
+      );
+    }
   }
 }
 
@@ -216,7 +353,124 @@ export function validateConfig(config) {
             `Sale plan "${plan?.id}" checkoutUrl must be empty in demo mode or a valid https:// URL.`,
           );
         }
+        validatePlanIntervalPrices(plan, sale, `conversion.sale.plans[${String(plan?.id)}]`, errors);
       }
+    }
+    validatePricingIntervals(
+      sale.pricingIntervals,
+      sale.defaultInterval,
+      'Config "conversion.sale.pricingIntervals"',
+      errors,
+    );
+  }
+
+  // Validate pay-what-you-want config
+  const pwyw = config.conversion?.pwyw;
+  if (!pwyw) {
+    errors.push('Config "conversion.pwyw" is required.');
+  } else {
+    for (const key of [
+      'heading',
+      'lead',
+      'currency',
+      'ctaLabel',
+      'freeCtaLabel',
+      'emailLabel',
+      'successMessage',
+      'demoNotice',
+    ]) {
+      if (typeof pwyw[key] !== 'string' || !pwyw[key].trim()) {
+        errors.push(`Config "conversion.pwyw.${key}" must be a non-empty string.`);
+      }
+    }
+
+    const allowZero = pwyw.allowZero;
+    if (typeof allowZero !== 'boolean') {
+      errors.push('Config "conversion.pwyw.allowZero" must be a boolean.');
+    }
+
+    const minAmount = pwyw.minAmount;
+    let minAmountValid = false;
+    if (typeof minAmount !== 'number' || !Number.isFinite(minAmount)) {
+      errors.push('Config "conversion.pwyw.minAmount" must be a finite number >= 0.');
+    } else if (minAmount < 0) {
+      errors.push(`Config "conversion.pwyw.minAmount" must be >= 0 (got ${minAmount}).`);
+    } else if (allowZero === false && !(minAmount > 0)) {
+      errors.push(
+        'Config "conversion.pwyw.minAmount" must be greater than 0 when conversion.pwyw.allowZero is false.',
+      );
+    } else {
+      minAmountValid = true;
+    }
+    const safeMinAmount = minAmountValid ? minAmount : 0;
+
+    const suggested = pwyw.suggestedAmount;
+    if (typeof suggested !== 'number' || !Number.isFinite(suggested)) {
+      errors.push('Config "conversion.pwyw.suggestedAmount" must be a finite number.');
+    } else if (suggested < 0) {
+      errors.push(`Config "conversion.pwyw.suggestedAmount" must be >= 0 (got ${suggested}).`);
+    } else if (suggested === 0) {
+      if (allowZero !== true) {
+        errors.push(
+          'Config "conversion.pwyw.suggestedAmount" may be 0 only when conversion.pwyw.allowZero is true.',
+        );
+      }
+    } else if (suggested < safeMinAmount) {
+      errors.push(
+        `Config "conversion.pwyw.suggestedAmount" (${suggested}) must be at least conversion.pwyw.minAmount (${safeMinAmount}).`,
+      );
+    }
+
+    validatePwywPresets(
+      pwyw.presets,
+      safeMinAmount,
+      allowZero,
+      'Config "conversion.pwyw.presets"',
+      errors,
+    );
+
+    validatePricingIntervals(
+      pwyw.pricingIntervals,
+      pwyw.defaultInterval,
+      'Config "conversion.pwyw.pricingIntervals"',
+      errors,
+    );
+
+    if (pwyw.presetsByInterval !== undefined) {
+      if (!isPlainObject(pwyw.presetsByInterval)) {
+        errors.push(
+          'Config "conversion.pwyw.presetsByInterval" must be an object mapping billing interval ids to preset arrays.',
+        );
+      } else {
+        for (const [intervalId, values] of Object.entries(pwyw.presetsByInterval)) {
+          if (!VALID_BILLING_INTERVAL_IDS.has(intervalId)) {
+            errors.push(
+              `Unknown billing interval "${intervalId}" in conversion.pwyw.presetsByInterval. Expected one of: ${VALID_BILLING_INTERVALS.join(', ')}.`,
+            );
+            continue;
+          }
+          validatePwywPresets(
+            values,
+            safeMinAmount,
+            allowZero,
+            `Config "conversion.pwyw.presetsByInterval.${intervalId}"`,
+            errors,
+          );
+        }
+      }
+    }
+
+    if (pwyw.demo === false) {
+      if (!isValidEndpoint(pwyw.action)) {
+        errors.push(
+          'Live pwyw mode requires a relative path ("/...") or https:// endpoint in conversion.pwyw.action.',
+        );
+      }
+      validateFormMethod('pwyw', pwyw.method, errors);
+    } else if (typeof pwyw.action === 'string' && pwyw.action.trim() && !isValidEndpoint(pwyw.action)) {
+      errors.push(
+        `Invalid conversion.pwyw.action "${pwyw.action}". Use a relative path ("/...") or https:// URL.`,
+      );
     }
   }
 

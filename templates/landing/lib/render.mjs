@@ -61,7 +61,35 @@ function filterActiveLinks(links, activeSectionSet) {
 function resolveHeaderCtaLabel(mode) {
   if (mode === 'sale') return 'See pricing';
   if (mode === 'lead') return 'Walkthrough';
+  if (mode === 'pwyw') return 'Choose your price';
   return 'Release notes';
+}
+
+function formatCurrencyAmount(amount, currency) {
+  const code = String(currency || 'USD').trim().toUpperCase() || 'USD';
+  const digits = Number.isInteger(amount) ? 0 : 2;
+  try {
+    return new Intl.NumberFormat('en-US', {
+      style: 'currency',
+      currency: code,
+      minimumFractionDigits: digits,
+      maximumFractionDigits: 2,
+    }).format(amount);
+  } catch {
+    return `${code} ${amount}`;
+  }
+}
+
+function isPlainRecord(value) {
+  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+}
+
+function resolveActiveInterval(intervals, defaultInterval) {
+  const ids = (Array.isArray(intervals) ? intervals : [])
+    .map((option) => (isPlainRecord(option) ? option.id : undefined))
+    .filter((id) => typeof id === 'string' && id.trim());
+  if (typeof defaultInterval === 'string' && ids.includes(defaultInterval)) return defaultInterval;
+  return ids[0] ?? null;
 }
 
 /* -------------------------------------------------------------------------- */
@@ -893,6 +921,55 @@ function renderHiddenFields(hiddenFields) {
     .join('\n        ');
 }
 
+/**
+ * Accessible single-select billing interval switch (WAI-ARIA radiogroup pattern).
+ * CSP-safe: only markup, keyboard/pointer behavior lives in `src/landing.js`.
+ */
+function renderBillingIntervalToggle(intervals, activeIntervalId, groupId, groupLabel) {
+  if (!Array.isArray(intervals) || intervals.length < 2) return '';
+  const ids = intervals.map((option) => (isPlainRecord(option) ? option.id : undefined));
+  const activeId = ids.includes(activeIntervalId) ? activeIntervalId : ids[0];
+  const buttons = intervals
+    .map((option) => {
+      const id = escapeAttr(option?.id);
+      const selected = option?.id === activeId;
+      const badge =
+        typeof option?.badge === 'string' && option.badge.trim()
+          ? ` <span class="billing-toggle-badge">${escapeHtml(option.badge)}</span>`
+          : '';
+      return `<button type="button" role="radio" class="billing-toggle-btn" aria-checked="${selected ? 'true' : 'false'}" tabindex="${selected ? '0' : '-1'}" data-billing-interval="${id}">${escapeHtml(option?.label)}${badge}</button>`;
+    })
+    .join('\n          ');
+
+  return `<div class="billing-toggle" role="radiogroup" aria-label="${escapeAttr(groupLabel)}" data-billing-toggle data-billing-group="${escapeAttr(groupId)}">
+          ${buttons}
+        </div>
+        <p class="sr-only" role="status" aria-live="polite" data-billing-status></p>`;
+}
+
+function resolvePlanIntervalIds(plan, saleIntervals) {
+  if (!isPlainRecord(plan?.pricesByInterval)) return [];
+  const configured = (Array.isArray(saleIntervals) ? saleIntervals : [])
+    .map((option) => (isPlainRecord(option) ? option.id : undefined))
+    .filter((id) => typeof id === 'string');
+  const ids = [];
+  for (const id of [...configured, ...Object.keys(plan.pricesByInterval)]) {
+    if (
+      typeof id === 'string' &&
+      Object.prototype.hasOwnProperty.call(plan.pricesByInterval, id) &&
+      !ids.includes(id)
+    ) {
+      ids.push(id);
+    }
+  }
+  return ids;
+}
+
+function renderPresetLabel(amount, currency, allowZero) {
+  const formatted = formatCurrencyAmount(amount, currency);
+  return allowZero && amount === 0 ? `${formatted} · Free` : formatted;
+}
+
 function renderWaitlistConversion(waitlist) {
   const isDemo = waitlist.demo !== false;
   const method = (waitlist.method || 'post').toLowerCase();
@@ -1015,6 +1092,14 @@ function renderLeadConversion(lead) {
 
 function renderSaleConversion(sale) {
   const isDemo = sale.demo !== false;
+  const intervals = Array.isArray(sale.pricingIntervals) ? sale.pricingIntervals : [];
+  const activeInterval = resolveActiveInterval(intervals, sale.defaultInterval);
+  const billingToggle = renderBillingIntervalToggle(
+    intervals,
+    activeInterval,
+    'sale-billing',
+    'Billing interval',
+  );
   const hasDetails =
     (Array.isArray(sale.audienceItems) && sale.audienceItems.length > 0) ||
     (Array.isArray(sale.deliverables) && sale.deliverables.length > 0) ||
@@ -1085,28 +1170,103 @@ function renderSaleConversion(sale) {
           : ''
       }
       ${offerDetailsHtml}
+      ${billingToggle}
       <div class="plans-grid">
         ${sale.plans
           .map((plan) => {
-            const hasLiveCheckout = !isDemo && isHttpsUrl(plan.checkoutUrl);
-            const cta = hasLiveCheckout
-              ? `<a class="btn ${plan.recommended ? 'btn-primary' : 'btn-secondary'}" href="${escapeAttr(sanitizeHref(plan.checkoutUrl, '#demo-checkout-status'))}" rel="noopener noreferrer">${escapeHtml(plan.ctaLabel)}</a>`
-              : `<a class="btn ${plan.recommended ? 'btn-primary' : 'btn-secondary'}" href="#demo-checkout-status" data-demo-checkout data-plan-name="${escapeAttr(plan.name)}" data-status-id="demo-checkout-status">${escapeHtml(plan.ctaLabel)}</a>`;
-            return `<article class="plan-card${plan.recommended ? ' plan-card--recommended' : ''}">
+            const intervalIds = resolvePlanIntervalIds(plan, intervals);
+            const planActiveInterval = intervalIds.includes(activeInterval)
+              ? activeInterval
+              : (intervalIds[0] ?? null);
+
+            const entryFor = (intervalId) =>
+              isPlainRecord(plan.pricesByInterval?.[intervalId])
+                ? plan.pricesByInterval[intervalId]
+                : {};
+            const effectiveCheckoutUrl = (intervalId) => {
+              const candidate =
+                String(entryFor(intervalId).checkoutUrl ?? '').trim() ||
+                String(plan.checkoutUrl ?? '').trim();
+              return isHttpsUrl(candidate) ? candidate : '';
+            };
+
+            const liveUrl =
+              !isDemo && intervalIds.length > 0
+                ? effectiveCheckoutUrl(planActiveInterval)
+                : !isDemo && isHttpsUrl(plan.checkoutUrl)
+                  ? plan.checkoutUrl
+                  : '';
+
+            // Demo mode must never serialize a live checkout URL into any attribute.
+            const checkoutAttrs =
+              !isDemo && intervalIds.length > 0
+                ? intervalIds
+                    .map((intervalId) => {
+                      const url = effectiveCheckoutUrl(intervalId);
+                      return url
+                        ? ` data-checkout-${intervalId}="${escapeAttr(sanitizeHref(url, '#demo-checkout-status'))}"`
+                        : '';
+                    })
+                    .join('')
+                : '';
+
+            const ctaClass = `btn ${plan.recommended ? 'btn-primary' : 'btn-secondary'}`;
+            const cta = liveUrl
+              ? `<a class="${ctaClass}" href="${escapeAttr(sanitizeHref(liveUrl, '#demo-checkout-status'))}" rel="noopener noreferrer" data-plan-cta>${escapeHtml(plan.ctaLabel)}</a>`
+              : `<a class="${ctaClass}" href="#demo-checkout-status" data-demo-checkout data-plan-cta data-plan-name="${escapeAttr(plan.name)}" data-status-id="demo-checkout-status">${escapeHtml(plan.ctaLabel)}</a>`;
+
+            const priceNodes = intervalIds.map((intervalId) => {
+              const entry = entryFor(intervalId);
+              const active = intervalId === planActiveInterval;
+              const cycle =
+                typeof entry.billingCycle === 'string' && entry.billingCycle.trim()
+                  ? entry.billingCycle
+                  : plan.billingCycle;
+              return {
+                price: `<span class="plan-price tabular-nums" data-price-${escapeAttr(intervalId)}${active ? '' : ' hidden'}>${escapeHtml(entry.priceDisplay ?? plan.priceDisplay)}</span>`,
+                cycle: `<span class="plan-cycle" data-cycle-${escapeAttr(intervalId)}${active ? '' : ' hidden'}>${escapeHtml(cycle ?? '')}</span>`,
+              };
+            });
+
+            const priceMarkup =
+              priceNodes.length > 0
+                ? priceNodes.map((node) => node.price).join('\n            ')
+                + '\n            '
+                + priceNodes.map((node) => node.cycle).join('\n            ')
+                : `<span class="plan-price tabular-nums">${escapeHtml(plan.priceDisplay)}</span>
+            <span class="plan-cycle">${escapeHtml(plan.billingCycle)}</span>`;
+
+            const hasIntervalNotes = intervalIds.some((intervalId) => {
+              const note = entryFor(intervalId).note;
+              return typeof note === 'string' && note.trim().length > 0;
+            });
+            const noteMarkup = hasIntervalNotes
+              ? intervalIds
+                  .map((intervalId) => {
+                    const note = entryFor(intervalId).note;
+                    const text = typeof note === 'string' ? note.trim() : '';
+                    const active = intervalId === planActiveInterval;
+                    return `<p class="field-help plan-note" data-note-${escapeAttr(intervalId)}${active ? '' : ' hidden'}>${escapeHtml(text)}</p>`;
+                  })
+                  .join('\n            ')
+              : plan.note
+                ? `<p class="field-help plan-note" data-plan-note>${escapeHtml(plan.note)}</p>`
+                : '';
+
+            return `<article class="plan-card${plan.recommended ? ' plan-card--recommended' : ''}" data-plan-card data-plan-id="${escapeAttr(plan.id)}"${checkoutAttrs}>
           <div class="plan-head">
             <h3>${escapeHtml(plan.name)}</h3>
             <p class="field-help">${escapeHtml(plan.summary)}</p>
           </div>
-          <div class="plan-price-wrap">
-            <span class="plan-price tabular-nums">${escapeHtml(plan.priceDisplay)}</span>
-            <span class="plan-cycle">${escapeHtml(plan.billingCycle)}</span>
+          <div class="plan-price-wrap"${priceNodes.length > 0 ? ' data-plan-price' : ''}>
+            ${priceMarkup}
           </div>
           <ul class="plan-features">
             ${plan.features.map((f) => `<li>${escapeHtml(f)}</li>`).join('\n            ')}
           </ul>
           <div class="plan-foot">
             ${cta}
-            ${plan.note ? `<p class="field-help">${escapeHtml(plan.note)}</p>` : ''}
+            ${noteMarkup}
           </div>
         </article>`;
           })
@@ -1122,10 +1282,157 @@ function renderSaleConversion(sale) {
     </div>`;
 }
 
+function renderPwywConversion(pwyw) {
+  const isDemo = pwyw.demo !== false;
+  const method = String(pwyw.method || 'post').toLowerCase();
+  const currency = String(pwyw.currency || 'USD').trim().toUpperCase() || 'USD';
+  const allowZero = pwyw.allowZero === true;
+  const minAmount = Number.isFinite(pwyw.minAmount) && pwyw.minAmount >= 0 ? pwyw.minAmount : 0;
+  const suggested = Number.isFinite(pwyw.suggestedAmount) ? pwyw.suggestedAmount : minAmount;
+
+  const intervalOptions = Array.isArray(pwyw.pricingIntervals) ? pwyw.pricingIntervals : [];
+  const intervalIds = intervalOptions
+    .map((option) => (isPlainRecord(option) ? option.id : undefined))
+    .filter((id) => typeof id === 'string' && id.trim());
+  const hasIntervalToggle = intervalIds.length > 1;
+  const presetsByInterval = isPlainRecord(pwyw.presetsByInterval) ? pwyw.presetsByInterval : null;
+  const activeInterval =
+    resolveActiveInterval(intervalOptions, pwyw.defaultInterval) ??
+    (presetsByInterval ? (Object.keys(presetsByInterval)[0] ?? null) : null);
+
+  const billingToggle = renderBillingIntervalToggle(
+    intervalOptions,
+    activeInterval,
+    'pwyw-billing',
+    'Billing interval',
+  );
+
+  const finitePresets = (list) =>
+    (Array.isArray(list) ? list : []).filter(
+      (value) => typeof value === 'number' && Number.isFinite(value) && value >= 0,
+    );
+  const basePresets = finitePresets(pwyw.presets);
+  const presetGroups =
+    hasIntervalToggle
+      ? intervalIds.map((intervalId) => ({
+          id: intervalId,
+          presets:
+            presetsByInterval && Array.isArray(presetsByInterval[intervalId])
+              ? finitePresets(presetsByInterval[intervalId])
+              : basePresets,
+        }))
+      : [
+          {
+            id: '',
+            presets:
+              activeInterval && presetsByInterval && Array.isArray(presetsByInterval[activeInterval])
+                ? finitePresets(presetsByInterval[activeInterval])
+                : basePresets,
+          },
+        ];
+
+  const presetsMarkup = presetGroups
+    .map((group, index) => {
+      const buttons = group.presets
+        .map(
+          (amount) =>
+            `<button type="button" class="pwyw-preset-btn tabular-nums" data-pwyw-preset data-amount="${escapeAttr(String(amount))}" aria-pressed="${amount === suggested ? 'true' : 'false'}">${escapeHtml(renderPresetLabel(amount, currency, allowZero))}</button>`,
+        )
+        .join('\n            ');
+      if (presetGroups.length === 1) return buttons;
+      const active =
+        group.id === activeInterval || (index === 0 && !intervalIds.includes(activeInterval));
+      return `<span class="pwyw-preset-group" role="group" aria-label="${escapeAttr(`Suggested amounts (${group.id})`)}" data-pwyw-preset-group="${escapeAttr(group.id)}"${active ? '' : ' hidden'}>
+            ${buttons}
+          </span>`;
+    })
+    .join('\n          ');
+
+  const presetsJsonAttr = presetsByInterval
+    ? ` data-presets-by-interval="${escapeAttr(JSON.stringify(presetsByInterval))}"`
+    : '';
+  const minLabel = formatCurrencyAmount(minAmount, currency);
+  const amountHelp = !allowZero
+    ? `Enter an amount of at least ${minLabel}.`
+    : minAmount > 0
+      ? `Enter ${formatCurrencyAmount(0, currency)} for the free option, or any amount from ${minLabel} up.`
+      : `Enter ${formatCurrencyAmount(0, currency)} for the free option, or any amount you choose.`;
+
+  const demoAttrs = isDemo ? 'data-lp-form data-lp-pwyw data-demo="true"' : '';
+  const liveAttrs = isDemo
+    ? ''
+    : `method="${escapeAttr(method)}" action="${escapeAttr(sanitizeHref(pwyw.action, '#'))}" data-lp-form data-lp-pwyw data-demo="false"`;
+  const formAttrs = isDemo ? demoAttrs : liveAttrs;
+
+  const liveHiddenFields = isDemo
+    ? ''
+    : `${renderHiddenFields(pwyw.hiddenFields)}
+        <input type="hidden" name="currency" value="${escapeAttr(currency)}">
+        ${
+          hasIntervalToggle && activeInterval
+            ? `<input type="hidden" name="billing_interval" value="${escapeAttr(activeInterval)}" data-pwyw-interval-input>`
+            : ''
+        }`;
+
+  const initialCtaLabel = allowZero && suggested === 0 ? pwyw.freeCtaLabel : pwyw.ctaLabel;
+  const submitButton = `<button type="submit" class="btn btn-primary" ${isDemo ? 'disabled data-demo-submit' : ''} data-pwyw-submit data-cta-label="${escapeAttr(pwyw.ctaLabel)}" data-free-cta-label="${escapeAttr(pwyw.freeCtaLabel)}" data-success-message="${escapeAttr(pwyw.successMessage)}">${escapeHtml(initialCtaLabel)}</button>`;
+
+  const consentField = pwyw.consentLabel
+    ? `<div class="field field--checkbox">
+            <input id="pwyw-consent" name="marketing_consent" type="checkbox" value="true">
+            <label for="pwyw-consent">${escapeHtml(pwyw.consentLabel)}</label>
+          </div>`
+    : '';
+
+  return `<div class="conversion-shell conversion-shell--pwyw">
+      <div class="section-header">
+        <h2 id="conversion-heading">${escapeHtml(pwyw.heading)}</h2>
+        <p class="section-lead">${escapeHtml(pwyw.lead)}</p>
+      </div>
+      ${
+        isDemo
+          ? `<div class="demo-banner" role="note">
+        <span class="demo-badge">Demo PWYW</span>
+        <span>${escapeHtml(pwyw.demoNotice)}</span>
+      </div>`
+          : ''
+      }
+      ${billingToggle}
+      <form class="lp-form lp-form--pwyw" ${formAttrs}>
+        ${liveHiddenFields}
+        <div class="pwyw-card">
+          <div class="pwyw-presets" role="group" aria-label="Suggested amounts" data-pwyw-presets${presetsJsonAttr}>
+          ${presetsMarkup}
+          </div>
+          <div class="field">
+            <label for="pwyw-amount">Choose an amount<span class="field-req" aria-hidden="true">*</span></label>
+            <input id="pwyw-amount" name="amount" type="number" inputmode="decimal" step="any" min="${escapeAttr(String(minAmount))}" required aria-required="true" value="${escapeAttr(String(suggested))}" data-pwyw-amount data-min-amount="${escapeAttr(String(minAmount))}" data-allow-zero="${allowZero ? 'true' : 'false'}" data-currency="${escapeAttr(currency)}" data-error-id="pwyw-amount-error" aria-describedby="pwyw-amount-error pwyw-amount-help">
+            <p id="pwyw-amount-help" class="field-help">${escapeHtml(amountHelp)}</p>
+            <p id="pwyw-amount-error" class="field-error" aria-live="polite"></p>
+          </div>
+          <div class="field">
+            <label for="pwyw-email">${escapeHtml(pwyw.emailLabel)}<span class="field-req" aria-hidden="true">*</span></label>
+            <input id="pwyw-email" name="email" type="email" inputmode="email" autocomplete="email" required aria-required="true" placeholder="${escapeAttr(pwyw.emailPlaceholder ?? '')}" data-error-id="pwyw-email-error" aria-describedby="pwyw-email-error pwyw-email-help">
+            <p id="pwyw-email-help" class="field-help">Used only to deliver the download link and receipt.</p>
+            <p id="pwyw-email-error" class="field-error" aria-live="polite"></p>
+          </div>
+          ${consentField}
+          <div class="pwyw-actions">
+            ${submitButton}
+          </div>
+        </div>
+        <p class="field-help">${escapeHtml(pwyw.privacyNote ?? '')}</p>
+        ${isDemo ? '<noscript><p class="field-help">JavaScript is disabled. This demo form cannot submit or send data.</p></noscript>' : ''}
+        <div class="form-status" role="status" aria-live="polite" data-form-status></div>
+      </form>
+    </div>`;
+}
+
 function renderConversionSection(config) {
   let inner = '';
   if (config.mode === 'waitlist') inner = renderWaitlistConversion(config.conversion.waitlist);
   else if (config.mode === 'lead') inner = renderLeadConversion(config.conversion.lead);
+  else if (config.mode === 'pwyw') inner = renderPwywConversion(config.conversion.pwyw);
   else inner = renderSaleConversion(config.conversion.sale);
 
   return `<section class="lp-section lp-section--muted" id="conversion" aria-labelledby="conversion-heading">

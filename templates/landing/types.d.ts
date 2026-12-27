@@ -4,8 +4,15 @@
  */
 
 export type LandingTheme = 'precision' | 'editorial' | 'playful';
-export type ConversionMode = 'waitlist' | 'lead' | 'sale';
+export type ConversionMode = 'waitlist' | 'lead' | 'sale' | 'pwyw';
+export type PricingIntervalId = 'monthly' | 'annual' | 'one_time';
 export type ColorScheme = 'light' | 'dark' | 'system';
+
+export interface PricingIntervalOption {
+  id: PricingIntervalId;
+  label: string;
+  badge?: string;
+}
 
 export type SectionId =
   | 'hero'
@@ -56,6 +63,8 @@ export interface HeroThemeCopy {
   headline: string;
   subheadline: string;
   primaryCtaLabel: string;
+  /** Optional per-conversion-mode primary CTA labels resolved before primaryCtaLabel. */
+  primaryCtaByMode?: Partial<Record<ConversionMode, string>>;
   secondaryCta?: CtaConfig;
   microcopy?: string;
 }
@@ -201,6 +210,14 @@ export interface LeadConversionConfig {
   privacyNote: string;
 }
 
+export interface PlanIntervalPrice {
+  priceDisplay: string;
+  billingCycle?: string;
+  note?: string;
+  /** HTTPS hosted checkout URL for this interval when demo is false. */
+  checkoutUrl?: string;
+}
+
 export interface SalePlanConfig {
   id: string;
   name: string;
@@ -213,6 +230,8 @@ export interface SalePlanConfig {
   checkoutUrl: string;
   recommended?: boolean;
   note?: string;
+  /** Optional per-billing-interval price overrides toggled by the interval switch. */
+  pricesByInterval?: Partial<Record<PricingIntervalId, PlanIntervalPrice>>;
 }
 
 export interface SaleOfferSpecConfig {
@@ -243,12 +262,48 @@ export interface SaleConversionConfig {
   demo?: boolean;
   demoNotice: string;
   plans: SalePlanConfig[];
+  /** Optional billing interval switch rendered above the plan grid (more than one entry). */
+  pricingIntervals?: PricingIntervalOption[];
+  defaultInterval?: PricingIntervalId;
+}
+
+export interface PwywConversionConfig {
+  heading: string;
+  lead: string;
+  /** Real POST endpoint URL. Empty string keeps safe clearly-labeled demo mode. */
+  action: string;
+  method?: 'post' | 'POST';
+  hiddenFields?: Record<string, string>;
+  demo?: boolean;
+  demoNotice: string;
+  privacyNote?: string;
+  currency: string;
+  /** Suggested amount pre-filled in the custom amount input. */
+  suggestedAmount: number;
+  /** Lowest accepted paid amount. */
+  minAmount: number;
+  /** When true, 0 is a valid amount and the free CTA label is offered. */
+  allowZero: boolean;
+  /** Suggested one-click amounts. */
+  presets: number[];
+  /** Optional per-billing-interval preset amounts. */
+  presetsByInterval?: Partial<Record<PricingIntervalId, number[]>>;
+  /** Optional billing interval switch (more than one entry). */
+  pricingIntervals?: PricingIntervalOption[];
+  defaultInterval?: PricingIntervalId;
+  ctaLabel: string;
+  freeCtaLabel: string;
+  emailLabel: string;
+  emailPlaceholder?: string;
+  consentLabel?: string;
+  successMessage: string;
 }
 
 export interface ConversionConfig {
   waitlist: WaitlistConversionConfig;
   lead: LeadConversionConfig;
   sale: SaleConversionConfig;
+  pwyw: PwywConversionConfig;
 }
 
 export interface FaqItemConfig {

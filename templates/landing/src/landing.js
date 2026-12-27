@@ -366,6 +366,15 @@
   });
 
   // 9. Accessible progressive form validation & honest demo-mode handling
+  function readAmount(input) {
+    var raw = String(input.value === undefined || input.value === null ? '' : input.value).trim();
+    if (!raw) return NaN;
+    var parsed = Number(raw);
+    return typeof parsed === 'number' && parsed === parsed && parsed !== Infinity && parsed !== -Infinity
+      ? parsed
+      : NaN;
+  }
+
   document.querySelectorAll('form[data-lp-form]').forEach(function setupForm(form) {
     var isDemo = form.getAttribute('data-demo') === 'true';
     var statusEl = form.querySelector('[data-form-status]');
@@ -403,6 +412,29 @@
 
       if (required && !val) {
         return 'Please fill out this required field.';
+      }
+      if (val && input.hasAttribute('data-pwyw-amount')) {
+        var amount = Number(val);
+        if (typeof amount !== 'number' || amount !== amount || amount === Infinity || amount === -Infinity) {
+          return 'Enter a numeric amount (digits only).';
+        }
+        if (amount < 0) {
+          return 'Enter an amount of 0 or more.';
+        }
+        var minAttr = input.getAttribute('data-min-amount');
+        var min = minAttr === null || minAttr === '' ? 0 : Number(minAttr);
+        if (typeof min !== 'number' || min !== min || min < 0) min = 0;
+        var allowZero = input.getAttribute('data-allow-zero') === 'true';
+        if (!allowZero) {
+          if (amount === 0) {
+            return 'This offer has no free option. Enter at least ' + min + '.';
+          }
+          if (amount < min) {
+            return 'Enter an amount of at least ' + min + '.';
+          }
+        } else if (amount !== 0 && amount < min) {
+          return 'Enter 0 for the free option, or at least ' + min + '.';
+        }
       }
       if (val && type === 'email' && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(val)) {
         return 'Enter a valid email address (for example, name@company.com).';
@@ -495,5 +527,163 @@
           '" is not connected to a live checkout URL yet. Set demo: false and supply an https:// checkoutUrl before launch.';
       }
     });
+  });
+
+  // 11. Billing interval switch (WAI-ARIA radiogroup) for sale plans and PWYW
+  function findScope(el, selector) {
+    var node = el;
+    while (node) {
+      if (typeof node.closest === 'function') {
+        var found = node.closest(selector);
+        if (found) return found;
+      }
+      node = node.parentNode;
+    }
+    return null;
+  }
+
+  document.querySelectorAll('[data-billing-toggle]').forEach(function setupBillingToggle(group) {
+    if (!group || typeof group.querySelectorAll !== 'function') return;
+    var buttons = Array.from(group.querySelectorAll('[data-billing-interval]'));
+    if (!buttons.length) return;
+
+    var scope =
+      findScope(group, '.conversion-shell') || group.parentNode ||
+      (typeof document.querySelector === 'function' ? document.querySelector('main') : null) ||
+      null;
+    var statusEl =
+      scope && typeof scope.querySelector === 'function'
+        ? scope.querySelector('[data-billing-status]')
+        : null;
+
+    function labelFor(intervalId) {
+      for (var i = 0; i < buttons.length; i += 1) {
+        if (buttons[i].getAttribute('data-billing-interval') === intervalId) {
+          return String(buttons[i].textContent || '').trim() || intervalId;
+        }
+      }
+      return intervalId;
+    }
+
+    function applyInterval(intervalId, focus) {
+      if (!intervalId) return;
+      buttons.forEach(function updateButton(btn) {
+        var active = btn.getAttribute('data-billing-interval') === intervalId;
+        btn.setAttribute('aria-checked', active ? 'true' : 'false');
+        btn.setAttribute('tabindex', active ? '0' : '-1');
+        if (active && focus && typeof btn.focus === 'function') btn.focus();
+      });
+
+      if (statusEl) {
+        statusEl.textContent = 'Billing interval: ' + labelFor(intervalId);
+      }
+
+      if (!scope || typeof scope.querySelectorAll !== 'function') return;
+
+      var ids = buttons
+        .map(function idOf(btn) {
+          return btn.getAttribute('data-billing-interval');
+        })
+        .filter(Boolean);
+
+      Array.from(scope.querySelectorAll('[data-plan-card]')).forEach(function updateCard(card) {
+        if (!card || typeof card.getAttribute !== 'function') return;
+        ids.forEach(function toggleNodes(id) {
+          ['[data-price-', '[data-cycle-', '[data-note-'].forEach(function hideKind(prefix) {
+            var el = typeof card.querySelector === 'function' ? card.querySelector(prefix + id + ']') : null;
+            if (el) el.hidden = id !== intervalId;
+          });
+        });
+
+        // Only ever navigate to an https:// checkout URL; never in demo mode.
+        var cta = typeof card.querySelector === 'function' ? card.querySelector('[data-plan-cta]') : null;
+        var candidate = card.getAttribute('data-checkout-' + intervalId);
+        if (
+          cta &&
+          typeof cta.setAttribute === 'function' &&
+          typeof candidate === 'string' &&
+          candidate.indexOf('https://') === 0
+        ) {
+          cta.setAttribute('href', candidate);
+        }
+      });
+
+      Array.from(scope.querySelectorAll('[data-pwyw-preset-group]')).forEach(function updateGroup(el) {
+        el.hidden = el.getAttribute('data-pwyw-preset-group') !== intervalId;
+      });
+
+      var intervalInput = scope.querySelector('[data-pwyw-interval-input]');
+      if (intervalInput) intervalInput.value = intervalId;
+    }
+
+    buttons.forEach(function bindButton(btn, index) {
+      btn.addEventListener('click', function onClick() {
+        applyInterval(btn.getAttribute('data-billing-interval'), false);
+      });
+      btn.addEventListener('keydown', function onKeydown(event) {
+        if (!event) return;
+        var nextIndex = index;
+        if (event.key === 'ArrowRight' || event.key === 'ArrowDown') {
+          nextIndex = (index + 1) % buttons.length;
+        } else if (event.key === 'ArrowLeft' || event.key === 'ArrowUp') {
+          nextIndex = (index - 1 + buttons.length) % buttons.length;
+        } else if (event.key === 'Home') {
+          nextIndex = 0;
+        } else if (event.key === 'End') {
+          nextIndex = buttons.length - 1;
+        } else {
+          return;
+        }
+        event.preventDefault();
+        applyInterval(buttons[nextIndex].getAttribute('data-billing-interval'), true);
+      });
+    });
+  });
+
+  // 12. Pay-what-you-want preset, amount and CTA-label sync
+  document.querySelectorAll('form[data-lp-pwyw]').forEach(function setupPwyw(form) {
+    if (!form || typeof form.querySelector !== 'function') return;
+    var amountInput = form.querySelector('[data-pwyw-amount]');
+    if (!amountInput) return;
+    var submitButton = form.querySelector('[data-pwyw-submit]');
+    var allowZero = amountInput.getAttribute('data-allow-zero') === 'true';
+
+    function presetButtons() {
+      return typeof form.querySelectorAll === 'function'
+        ? Array.from(form.querySelectorAll('[data-pwyw-preset]'))
+        : [];
+    }
+
+    function sync() {
+      var amount = readAmount(amountInput);
+      var isNumber = amount === amount && amount !== Infinity && amount !== -Infinity;
+
+      presetButtons().forEach(function updatePreset(btn) {
+        var presetAmount = Number(btn.getAttribute('data-amount'));
+        var pressed = isNumber && presetAmount === amount;
+        btn.setAttribute('aria-pressed', pressed ? 'true' : 'false');
+      });
+
+      if (submitButton && typeof submitButton.setAttribute === 'function') {
+        var isFree = allowZero && isNumber && amount === 0;
+        var label = submitButton.getAttribute(
+          isFree ? 'data-free-cta-label' : 'data-cta-label',
+        );
+        if (label) submitButton.textContent = label;
+      }
+    }
+
+    presetButtons().forEach(function bindPreset(btn) {
+      btn.addEventListener('click', function onClick() {
+        var raw = btn.getAttribute('data-amount');
+        if (raw === null) return;
+        amountInput.value = raw;
+        sync();
+      });
+    });
+
+    amountInput.addEventListener('input', sync);
+
+    sync();
   });
 })();

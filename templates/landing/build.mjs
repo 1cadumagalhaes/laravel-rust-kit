@@ -7,11 +7,11 @@
  *
  * Options:
  *   --theme <precision|editorial|playful>  Override visual direction
- *   --mode <waitlist|lead|sale>            Override conversion mode
+ *   --mode <waitlist|lead|sale|pwyw>        Override conversion mode
  *   --scheme <light|dark|system>           Override default color scheme
  *   --asset-base <prefix>                  Asset URL prefix (default "./"; e.g. "/landing/")
  *   --config <path.json|path.mjs>          Merge custom configuration file
- *   --showcase                             Also emit noindex showcase/index.html + 9 variants
+ *   --showcase                             Also emit noindex showcase/index.html + 12 variants
  *   --help                                 Show usage help
  *
  * Self-contained: never imports or reads files outside this module directory.
@@ -280,11 +280,11 @@ function printHelp() {
 
 Options:
   --theme <precision|editorial|playful>  Visual direction (default: precision)
-  --mode <waitlist|lead|sale>            Conversion mode (default: waitlist)
+  --mode <waitlist|lead|sale|pwyw>        Conversion mode (default: waitlist)
   --scheme <light|dark|system>           Default color scheme (default: system)
   --asset-base <prefix>                  Asset base URL (default: "./"; e.g. "/landing/")
   --config <file.json|file.mjs>          Custom config override
-  --showcase                             Emit noindex showcase/index.html + 9 variants
+  --showcase                             Emit noindex showcase/index.html + 12 variants (3 themes × 4 modes)
   -h, --help                             Show this help message
 `,
   );

@@ -22,6 +22,33 @@ pub const BUILD_LANDING_SHOWCASE_SCRIPT: &str =
     "node landing/build.mjs public/landing --asset-base /landing/ --showcase";
 pub const BUILD_WITH_LANDING_SCRIPT: &str = "npm run build:landing && vite build";
 
+/// Conversion modes accepted by `landing/build.mjs` and `content.default.mjs`.
+pub const VALID_LANDING_MODES: &[&str] = &["waitlist", "lead", "sale", "pwyw"];
+
+/// Normalize and validate a landing page conversion mode.
+///
+/// Matching is case-insensitive and ignores surrounding whitespace so CLI input
+/// such as `" PWYW "` resolves to the canonical lowercase mode the compiler
+/// expects.
+///
+/// # Errors
+///
+/// Returns [`KitError::InvalidOption`] when `mode` is not one of
+/// [`VALID_LANDING_MODES`].
+pub fn validate_landing_mode(mode: &str) -> Result<&'static str, KitError> {
+    let normalized = mode.trim().to_ascii_lowercase();
+    VALID_LANDING_MODES
+        .iter()
+        .copied()
+        .find(|candidate| *candidate == normalized)
+        .ok_or_else(|| KitError::InvalidOption {
+            message: format!(
+                "unsupported landing mode `{mode}` (expected one of: {})",
+                VALID_LANDING_MODES.join(", ")
+            ),
+        })
+}
+
 const LANDING_CONFIG_RS: &str = r##"//! Compiled landing page reader and theme attribute propagation.
 //!
 //! The landing page build configuration (`landing/content.default.mjs` or a
@@ -292,6 +319,23 @@ mod tests {
     }
 
     #[test]
+    fn parses_pwyw_mode_attrs() {
+        let html = r#"<!doctype html><html lang="en" data-lp-theme="playful" data-lp-mode="pwyw" data-default-scheme="system"><head></head></html>"#;
+        let attrs = parse_theme_attrs(html);
+        assert_eq!(
+            attrs,
+            LpThemeAttrs {
+                theme: "playful",
+                default_scheme: "system",
+            }
+        );
+        assert_eq!(
+            root_attrs_html(attrs),
+            r#" data-lp-theme="playful" data-default-scheme="system""#
+        );
+    }
+
+    #[test]
     fn falls_back_on_unknown_or_injected_values() {
         let html = r#"<html data-lp-theme="evil\"><script>" data-default-scheme="neon">"#;
         let attrs = parse_theme_attrs(html);
@@ -444,12 +488,12 @@ This application was generated with `kit-cli new --landing`. Only the standalone
 ## Build commands
 
 - `npm run build:landing` — runs `node landing/build.mjs public/landing --asset-base /landing/` (production build, showcase excluded).
-- `npm run build:landing:showcase` — runs the same compiler with `--showcase` to emit the opt-in `noindex, nofollow` 3×3 preview under `public/landing/showcase/`.
+- `npm run build:landing:showcase` — runs the same compiler with `--showcase` to emit the opt-in `noindex, nofollow` 3×4 preview under `public/landing/showcase/`.
 - `npm run build` — compiles the landing page first, then runs `vite build`.
 
 ## Single-source theme propagation
 
-Configure `theme` (`precision`, `editorial`, or `playful`), `mode` (`waitlist`, `lead`, or `sale`), and `defaultScheme` (`system`, `light`, or `dark`) in `landing/content.default.mjs` (or via a `--config` file passed to `build:landing`). There is no duplicate theme setting in `src/config/kit.rs` or `resources/views/app.html`.
+Configure `theme` (`precision`, `editorial`, or `playful`), `mode` (`waitlist`, `lead`, `sale`, or `pwyw`), and `defaultScheme` (`system`, `light`, or `dark`) in `landing/content.default.mjs` (or via a `--config` file passed to `build:landing`). There is no duplicate theme setting in `src/config/kit.rs` or `resources/views/app.html`.
 
 1. `npm run build` emits `public/landing/index.html` (with `data-lp-theme` and `data-default-scheme` on `<html>`) and `public/landing/assets/theme.css`.
 2. `resources/views/app.html` loads `/landing/assets/theme.css` and `/landing/assets/theme-init.js` before Vite's stylesheet so semantic tokens (`--background`, `--foreground`, `--primary`, `--sidebar`, `--border`, `--radius`, etc.) and any manual scheme preference apply pre-paint under strict `script-src 'self'`.
@@ -753,7 +797,11 @@ fn patch_welcome_handler(staged: &mut BTreeMap<String, Vec<u8>>) -> Result<(), K
 mod tests {
     use std::collections::BTreeMap;
 
-    use super::patch_welcome_handler;
+    use super::{
+        GENERATED_LANDING_DOC, LANDING_CONFIG_RS, VALID_LANDING_MODES, patch_welcome_handler,
+        validate_landing_mode,
+    };
+    use crate::errors::KitError;
 
     const VUE_WELCOME_RS: &str =
         include_str!("../../../templates/vue-shell/src/http/handlers/welcome.rs");
@@ -807,5 +855,61 @@ mod tests {
                 .to_vec(),
         );
         assert!(patch_welcome_handler(&mut staged).is_err());
+    }
+
+    #[test]
+    fn validate_landing_mode_accepts_every_supported_mode() {
+        assert_eq!(VALID_LANDING_MODES, &["waitlist", "lead", "sale", "pwyw"]);
+        for mode in VALID_LANDING_MODES {
+            assert_eq!(
+                validate_landing_mode(mode).expect("supported mode"),
+                *mode,
+                "mode `{mode}` must be accepted"
+            );
+        }
+        assert_eq!(
+            validate_landing_mode(" PWYW ").expect("trimmed mode"),
+            "pwyw"
+        );
+        assert_eq!(
+            validate_landing_mode("Waitlist").expect("cased mode"),
+            "waitlist"
+        );
+    }
+
+    #[test]
+    fn validate_landing_mode_rejects_unknown_values() {
+        for bad in [
+            "",
+            "   ",
+            "pricing",
+            "waitlists",
+            "sale mode",
+            "trial",
+            "checkout",
+        ] {
+            let err = validate_landing_mode(bad).expect_err("unknown mode must be rejected");
+            assert!(matches!(err, KitError::InvalidOption { .. }));
+        }
+        let err = validate_landing_mode("pricing").expect_err("unknown mode");
+        let message = err.to_string();
+        assert!(message.contains("unsupported landing mode"), "{message}");
+        assert!(message.contains("pwyw"), "{message}");
+    }
+
+    #[test]
+    fn generated_landing_doc_documents_pwyw_and_the_3x4_matrix() {
+        assert!(GENERATED_LANDING_DOC.contains("3×4"));
+        assert!(!GENERATED_LANDING_DOC.contains("3×3"));
+        assert!(GENERATED_LANDING_DOC.contains("`pwyw`"));
+        assert!(GENERATED_LANDING_DOC.contains("`mode` (`waitlist`, `lead`, `sale`, or `pwyw`)"));
+    }
+
+    #[test]
+    fn embedded_landing_reader_template_covers_pwyw_mode_markup() {
+        // The generated `src/config/landing.rs` owns `parse_theme_attrs`; its own
+        // unit test must keep parsing documents emitted with `mode: pwyw`.
+        assert!(LANDING_CONFIG_RS.contains("data-lp-mode=\"pwyw\""));
+        assert!(LANDING_CONFIG_RS.contains("fn parses_pwyw_mode_attrs()"));
     }
 }
