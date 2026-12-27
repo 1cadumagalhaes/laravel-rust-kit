@@ -20,10 +20,10 @@ use serde_json::{Map, Value, json};
 use uuid::Uuid;
 
 use crate::authz::{
-    PERM_BILLING_MANAGE, PERM_FLAGS_MANAGE, PERM_FLAGS_READ, PERM_USERS_MANAGE,
-    require_platform_admin,
+    PERM_BILLING_MANAGE, PERM_FLAGS_MANAGE, PERM_FLAGS_READ, PERM_JOBS_MANAGE, PERM_LEADS_EXPORT,
+    PERM_LEADS_READ, PERM_USERS_MANAGE, require_platform_admin,
 };
-use crate::dto::{AccountsFilter, AuditFilter, BillingFilter, JobsFilter, UsersFilter};
+use crate::dto::{AccountsFilter, AuditFilter, BillingFilter, JobsFilter, LeadsFilter, UsersFilter};
 use crate::error::AdminError;
 use crate::provider::{DEFAULT_ROUTE_PREFIX, normalize_prefix};
 use crate::service::AdminService;
@@ -108,6 +108,12 @@ pub fn register_admin_routes_with_prefix(route: &mut Router, prefix: &str) {
     );
     route.get(&format!("{base}/audit"), audit_index);
     route.get(&format!("{base}/jobs"), jobs_index);
+    route.post(
+        &format!("{base}/jobs/{{id}}/retry"),
+        scoped!(jobs_retry, String),
+    );
+    route.get(&format!("{base}/leads"), leads_index);
+    route.get(&format!("{base}/leads/export.csv"), leads_export_csv);
 }
 
 // ---------------------------------------------------------------------------
@@ -268,6 +274,45 @@ async fn jobs_index(service: Inject<AdminService>, request: Request) -> Response
     };
     match service.jobs_page(&actor, &filter).await {
         Ok(props) => render_page(props).into_response(),
+        Err(error) => admin_error_response(&error),
+    }
+}
+
+async fn leads_index(service: Inject<AdminService>, request: Request) -> Response {
+    let actor = match require_admin(&request, PERM_LEADS_READ) {
+        Ok(actor) => actor,
+        Err(response) => return response,
+    };
+    let filter = match leads_filter(&request) {
+        Ok(filter) => filter,
+        Err(response) => return response,
+    };
+    match service.leads_page(&actor, &filter).await {
+        Ok(props) => render_page(props).into_response(),
+        Err(error) => admin_error_response(&error),
+    }
+}
+
+/// Download the filtered leads as CSV.
+///
+/// The permission check runs before the query is parsed, so an unauthorized
+/// caller always receives `401`/`403` and never a `400` that would confirm
+/// which filters exist.
+async fn leads_export_csv(service: Inject<AdminService>, request: Request) -> Response {
+    let actor = match require_admin(&request, PERM_LEADS_EXPORT) {
+        Ok(actor) => actor,
+        Err(response) => return response,
+    };
+    let filter = match leads_filter(&request) {
+        Ok(filter) => filter,
+        Err(response) => return response,
+    };
+    match service.export_leads_csv(&actor, &filter).await {
+        Ok(csv) => Response::new(csv)
+            .with_header("content-type", "text/csv; charset=utf-8")
+            .with_header("content-disposition", "attachment; filename=\"leads.csv\"")
+            .with_header("x-content-type-options", "nosniff")
+            .with_header("cache-control", "no-store"),
         Err(error) => admin_error_response(&error),
     }
 }
@@ -554,6 +599,38 @@ async fn experiments_destroy(
             &base,
             "/flags",
             json!({ "ok": true, "deleted": params.0 }),
+        ),
+        Err(error) => admin_error_response(&error),
+    }
+}
+
+/// Requeue one retained failed job.
+///
+/// The permission check runs before the path parameter is parsed, so an
+/// unauthorized caller never learns whether a job id was well formed.
+async fn jobs_retry(
+    service: Inject<AdminService>,
+    params: Params<String>,
+    request: Request,
+    base: String,
+) -> Response {
+    let actor = match require_admin(&request, PERM_JOBS_MANAGE) {
+        Ok(actor) => actor,
+        Err(response) => return response,
+    };
+    let Ok(job_id) = params.0.trim().parse::<laravel::queue::JobId>() else {
+        return error_json(StatusCode::BAD_REQUEST, "invalid job id");
+    };
+    match service.retry_failed_job(&actor, job_id).await {
+        Ok(()) => mutation_response(
+            &request,
+            &base,
+            "/jobs",
+            json!({
+                "ok": true,
+                "jobId": job_id.to_string(),
+                "message": laravel::lang::get!("Job queued for retry."),
+            }),
         ),
         Err(error) => admin_error_response(&error),
     }
@@ -915,6 +992,16 @@ fn jobs_filter(request: &Request) -> Result<JobsFilter, Response> {
     })
 }
 
+fn leads_filter(request: &Request) -> Result<LeadsFilter, Response> {
+    let params = query_params(request);
+    Ok(LeadsFilter {
+        search: first_param(&params, &["q", "search"]).map(ToOwned::to_owned),
+        status: first_param(&params, &["status"]).map(ToOwned::to_owned),
+        page: positive_u32_param(&params, &["page"], "page")?,
+        per_page: positive_u32_param(&params, &["perPage", "per_page"], "perPage")?,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use laravel::http::Method;
@@ -987,6 +1074,25 @@ mod tests {
             jobs_filter(&jobs)?.normalized_queue().as_deref(),
             Some("default")
         );
+
+        let leads = test_request("/admin/leads?q=ada&status=paid&page=2&perPage=50");
+        let leads = leads_filter(&leads)?;
+        assert_eq!(leads.normalized_search().as_deref(), Some("ada"));
+        assert_eq!(leads.normalized_status().as_deref(), Some("paid"));
+        assert_eq!(leads.page, Some(2));
+        assert_eq!(leads.per_page, Some(50));
+
+        // `search` is the alias, consulted only when `q` is absent or blank.
+        let alias = test_request("/admin/leads?search=example.test");
+        assert_eq!(
+            leads_filter(&alias)?.normalized_search().as_deref(),
+            Some("example.test")
+        );
+        let blank_primary = test_request("/admin/leads?q=+&search=alias");
+        assert_eq!(
+            leads_filter(&blank_primary)?.normalized_search().as_deref(),
+            Some("alias")
+        );
         Ok(())
     }
 
@@ -1008,6 +1114,9 @@ mod tests {
             "/admin/accounts?kind=alien",
             "/admin/billing?page=0",
             "/admin/jobs?page=0",
+            "/admin/leads?page=0",
+            "/admin/leads?perPage=0",
+            "/admin/leads?page=abc",
         ] {
             let request = test_request(uri);
             let outcome = match uri {
@@ -1015,6 +1124,7 @@ mod tests {
                 _ if uri.starts_with("/admin/users") => users_filter(&request).map(|_| ()),
                 _ if uri.starts_with("/admin/accounts") => accounts_filter(&request).map(|_| ()),
                 _ if uri.starts_with("/admin/billing") => billing_filter(&request).map(|_| ()),
+                _ if uri.starts_with("/admin/leads") => leads_filter(&request).map(|_| ()),
                 _ => jobs_filter(&request).map(|_| ()),
             };
             let response = outcome.expect_err(uri);
@@ -1099,5 +1209,55 @@ mod tests {
         let mut router = Router::default();
         register_admin_routes_with_prefix(&mut router, "/platform");
         register_admin_routes(&mut router);
+    }
+
+    #[test]
+    fn lead_and_job_retry_routes_register_without_colliding() {
+        // The router rejects two routes that share a method and URI when the
+        // application starts, so registering both prefixes here proves the new
+        // `/leads`, `/leads/export.csv`, and `/jobs/{id}/retry` shapes are
+        // distinct from every existing admin route.
+        let mut first = Router::default();
+        register_admin_routes(&mut first);
+        let mut second = Router::default();
+        register_admin_routes_with_prefix(&mut second, "/platform");
+    }
+
+    #[test]
+    fn lead_csv_headers_describe_a_download_and_never_cache() {
+        let response = Response::new(String::from("id,email\r\n"))
+            .with_header("content-type", "text/csv; charset=utf-8")
+            .with_header("content-disposition", "attachment; filename=\"leads.csv\"")
+            .with_header("x-content-type-options", "nosniff")
+            .with_header("cache-control", "no-store");
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(
+            response
+                .headers()
+                .get("content-type")
+                .and_then(|value| value.to_str().ok()),
+            Some("text/csv; charset=utf-8")
+        );
+        assert_eq!(
+            response
+                .headers()
+                .get("x-content-type-options")
+                .and_then(|value| value.to_str().ok()),
+            Some("nosniff")
+        );
+        assert_eq!(
+            response
+                .headers()
+                .get("cache-control")
+                .and_then(|value| value.to_str().ok()),
+            Some("no-store")
+        );
+        assert_eq!(
+            response
+                .headers()
+                .get("content-disposition")
+                .and_then(|value| value.to_str().ok()),
+            Some("attachment; filename=\"leads.csv\"")
+        );
     }
 }

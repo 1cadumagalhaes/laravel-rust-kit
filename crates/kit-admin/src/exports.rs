@@ -14,13 +14,14 @@ use ts_rs::{Config, TS};
 use crate::dto::{
     AccountsFilter, AdminAccountDto, AdminAccountsPageProps, AdminAuditPageProps,
     AdminBillingPageProps, AdminDashboardPageProps, AdminFailedJobDto, AdminFlagsPageProps,
-    AdminJobDto, AdminJobsPageProps, AdminPaymentDto, AdminSubscriptionDto, AdminUserDetailDto,
-    AdminUserDetailPageProps, AdminUserDto, AdminUsersPageProps, AuditEventDto, AuditFilter,
-    AuditFilterDto, BillingFilter, JobsFilter, PaginationMeta, PaginationParams, UsersFilter,
+    AdminJobDto, AdminJobsPageProps, AdminLeadDto, AdminLeadsPageProps, AdminPaymentDto,
+    AdminSubscriptionDto, AdminUserDetailDto, AdminUserDetailPageProps, AdminUserDto,
+    AdminUsersPageProps, AuditEventDto, AuditFilter, AuditFilterDto, BillingFilter, JobsFilter,
+    LeadsFilter, PaginationMeta, PaginationParams, UsersFilter,
 };
 
 /// Admin-owned `.ts` files re-exported by the `admin.ts` barrel.
-pub const ADMIN_OWNED_TYPE_FILES: [&str; 24] = [
+pub const ADMIN_OWNED_TYPE_FILES: [&str; 27] = [
     "AccountsFilter.ts",
     "AdminAccountDto.ts",
     "AdminAccountsPageProps.ts",
@@ -31,6 +32,8 @@ pub const ADMIN_OWNED_TYPE_FILES: [&str; 24] = [
     "AdminFlagsPageProps.ts",
     "AdminJobDto.ts",
     "AdminJobsPageProps.ts",
+    "AdminLeadDto.ts",
+    "AdminLeadsPageProps.ts",
     "AdminPaymentDto.ts",
     "AdminSubscriptionDto.ts",
     "AdminUserDetailDto.ts",
@@ -42,6 +45,7 @@ pub const ADMIN_OWNED_TYPE_FILES: [&str; 24] = [
     "AuditFilterDto.ts",
     "BillingFilter.ts",
     "JobsFilter.ts",
+    "LeadsFilter.ts",
     "PaginationMeta.ts",
     "PaginationParams.ts",
     "UsersFilter.ts",
@@ -51,7 +55,7 @@ pub const ADMIN_OWNED_TYPE_FILES: [&str; 24] = [
 ///
 /// Includes the `kit-flags` types [`AdminFlagsPageProps`] imports, so every
 /// generated `import type` resolves inside the exported directory.
-pub const ADMIN_TYPE_FILES: [&str; 33] = [
+pub const ADMIN_TYPE_FILES: [&str; 36] = [
     "AccountsFilter.ts",
     "AdminAccountDto.ts",
     "AdminAccountsPageProps.ts",
@@ -62,6 +66,8 @@ pub const ADMIN_TYPE_FILES: [&str; 33] = [
     "AdminFlagsPageProps.ts",
     "AdminJobDto.ts",
     "AdminJobsPageProps.ts",
+    "AdminLeadDto.ts",
+    "AdminLeadsPageProps.ts",
     "AdminPaymentDto.ts",
     "AdminSubscriptionDto.ts",
     "AdminUserDetailDto.ts",
@@ -80,6 +86,7 @@ pub const ADMIN_TYPE_FILES: [&str; 33] = [
     "FlagRuleDto.ts",
     "FlagScopeType.ts",
     "JobsFilter.ts",
+    "LeadsFilter.ts",
     "OutcomeMetricsDto.ts",
     "PaginationMeta.ts",
     "PaginationParams.ts",
@@ -111,6 +118,8 @@ pub fn export_admin_types(out_dir: &Path) -> Result<Vec<String>, ExportError> {
     AdminFlagsPageProps::export(&config)?;
     AdminJobDto::export(&config)?;
     AdminJobsPageProps::export(&config)?;
+    AdminLeadDto::export(&config)?;
+    AdminLeadsPageProps::export(&config)?;
     AdminPaymentDto::export(&config)?;
     AdminSubscriptionDto::export(&config)?;
     AdminUserDetailDto::export(&config)?;
@@ -135,6 +144,7 @@ pub fn export_admin_types(out_dir: &Path) -> Result<Vec<String>, ExportError> {
     kit_flags::VariantResultsDto::export(&config)?;
 
     JobsFilter::export(&config)?;
+    LeadsFilter::export(&config)?;
     PaginationMeta::export(&config)?;
     PaginationParams::export(&config)?;
     UsersFilter::export(&config)?;
@@ -271,6 +281,19 @@ mod tests {
             audit.contains("metadata: Record<string, unknown>,"),
             "{audit}"
         );
+
+        let jobs = fs::read_to_string(dir.path().join("AdminJobsPageProps.ts")).expect("read");
+        assert!(jobs.contains("canRetry: boolean,"), "{jobs}");
+
+        let leads = fs::read_to_string(dir.path().join("AdminLeadsPageProps.ts")).expect("read");
+        assert!(leads.contains("totalRevenueMinor: number,"), "{leads}");
+        assert!(leads.contains("canExport: boolean,"), "{leads}");
+        assert!(leads.contains("statusFilter: string | null,"), "{leads}");
+
+        let lead = fs::read_to_string(dir.path().join("AdminLeadDto.ts")).expect("read");
+        assert!(lead.contains("amountMinor: number,"), "{lead}");
+        assert!(!lead.contains("downloadTokenHash"), "{lead}");
+        assert!(!lead.contains("ipHash"), "{lead}");
     }
 
     #[test]

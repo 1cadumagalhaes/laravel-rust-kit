@@ -5,10 +5,10 @@
 use std::collections::BTreeSet;
 
 use kit_auth::{
-    AUTH_MODULE_ID, AUTH_TYPE_FILES, AuthConfig, AuthError, AuthMailSettings, AuthUser,
-    MagicLinkConfig, PasskeyConfig, PasskeyId, SocialAuthConfig, TotpConfig, audit_actions,
-    auth_permissions, configure_auth_mail, export_auth_types, hmac_sha256, normalize_email,
-    parse_app_key,
+    AUTH_MODULE_ID, AUTH_TYPE_FILES, AuthConfig, AuthError, AuthMailSettings, AuthServiceProvider,
+    AuthUser, MagicLinkConfig, PasskeyConfig, PasskeyId, SocialAuthConfig, TotpConfig,
+    audit_actions, auth_permissions, configure_auth_mail, export_auth_types, hmac_sha256,
+    normalize_email, parse_app_key,
 };
 use kit_core::{IsoDateTime, LocaleContext, UserId};
 use kit_mail_smtp::SmtpConfig;
@@ -46,6 +46,8 @@ fn auth_config_defaults_and_validation() {
     assert_eq!(defaults.route_prefix, "");
     assert_eq!(defaults.home_redirect, "/dashboard");
     assert_eq!(defaults.login_rate_limit_per_min, 5);
+    assert!(defaults.registration_enabled);
+    assert!(defaults.can_register());
 
     assert_eq!(defaults.passkey.timeout_ms, 60_000);
     assert!(!defaults.passkey.allow_insecure_localhost);
@@ -77,6 +79,7 @@ fn auth_config_defaults_and_validation() {
     // Builder helpers.
     let built = AuthConfig::default()
         .with_email_password(false)
+        .with_registration_enabled(false)
         .with_social_login(false)
         .with_magic_links(false)
         .with_passkeys(false)
@@ -92,6 +95,7 @@ fn auth_config_defaults_and_validation() {
         .with_totp(TotpConfig::default())
         .with_social(SocialAuthConfig::default());
     assert!(!built.email_password);
+    assert!(!built.registration_enabled);
     assert!(!built.social_login);
     assert!(!built.magic_links);
     assert!(!built.passkeys);
@@ -123,6 +127,106 @@ fn auth_config_defaults_and_validation() {
             "expected `{bad}` to fail validation"
         );
     }
+}
+
+#[test]
+fn registration_toggle_gates_public_capabilities() {
+    // Default: registration open, and the public surface mirrors the flags.
+    let open = valid_config();
+    assert!(open.registration_enabled);
+    assert!(open.can_register());
+    let public = open.public_config();
+    assert!(public.registration_enabled);
+    assert!(public.can_register);
+    assert_eq!(public.can_login, open.email_password);
+    assert_eq!(public.can_reset_password, open.password_reset);
+    assert_eq!(public.can_magic_link, open.magic_links);
+    assert_eq!(public.can_passkey, open.passkeys);
+
+    // Both builders close registration.
+    let closed = valid_config().registration_enabled(false);
+    assert!(!closed.registration_enabled);
+    assert!(!closed.can_register());
+    assert!(!closed.public_config().can_register);
+    assert!(!closed.public_config().registration_enabled);
+    let delegated = valid_config().with_registration_enabled(false);
+    assert!(!delegated.registration_enabled);
+    assert_eq!(delegated, valid_config().registration_enabled(false));
+
+    // Re-opening through the builder restores the capability.
+    assert!(delegated.registration_enabled(true).can_register());
+
+    // Email + password auth off closes registration even when the toggle is on.
+    let no_password = valid_config().with_email_password(false);
+    assert!(no_password.registration_enabled);
+    assert!(!no_password.can_register());
+    assert!(!no_password.public_config().can_register);
+    assert!(!no_password.public_config().can_login);
+
+    // `AUTH_REGISTRATION_ENABLED` parsing: absent and blank stay open, a boolean
+    // is honoured, and a typo is a hard configuration error.
+    let env = |pairs: &[(&str, &str)]| -> laravel::config::Env { pairs.iter().copied().collect() };
+    assert!(
+        AuthConfig::registration_enabled_from_env(&env(&[])).expect("absent keeps registration open")
+    );
+    for blank in ["", "   ", "\t\n"] {
+        assert!(
+            AuthConfig::registration_enabled_from_env(&env(&[(
+                "AUTH_REGISTRATION_ENABLED",
+                blank
+            )]))
+            .expect("blank keeps registration open"),
+            "`{blank}` must fall back to open"
+        );
+    }
+    assert!(
+        AuthConfig::registration_enabled_from_env(&env(&[("AUTH_REGISTRATION_ENABLED", "true")]))
+            .expect("true parses")
+    );
+    assert!(
+        !AuthConfig::registration_enabled_from_env(&env(&[(
+            "AUTH_REGISTRATION_ENABLED",
+            "false"
+        )]))
+        .expect("false parses")
+    );
+    assert!(matches!(
+        AuthConfig::registration_enabled_from_env(&env(&[(
+            "AUTH_REGISTRATION_ENABLED",
+            "maybe"
+        )])),
+        Err(AuthError::InvalidConfig(message))
+            if message == "invalid boolean value for AUTH_REGISTRATION_ENABLED"
+    ));
+}
+
+#[test]
+fn auth_service_provider_from_env_reads_registration_toggle() {
+    use laravel::config::Config;
+    use laravel::foundation::ServiceProvider;
+
+    let env: laravel::config::Env = [("AUTH_REGISTRATION_ENABLED", "false")]
+        .into_iter()
+        .collect();
+    let provider = AuthServiceProvider::from_env();
+    let mut config = Config::from_env(&env);
+    provider.config(&mut config, &env);
+    let resolved = config.get::<AuthConfig>().expect("auth config section");
+    assert!(!resolved.registration_enabled);
+    assert!(!resolved.can_register());
+
+    // An invalid value is a hard error that fails `boot` instead of silently
+    // choosing a side.
+    let bad_env: laravel::config::Env = [("AUTH_REGISTRATION_ENABLED", "nope")]
+        .into_iter()
+        .collect();
+    let bad_provider = AuthServiceProvider::from_env();
+    let mut bad_config = Config::from_env(&bad_env);
+    bad_provider.config(&mut bad_config, &bad_env);
+    let resolved = bad_config
+        .get::<AuthConfig>()
+        .expect("auth config section");
+    assert!(resolved.registration_enabled, "the fallback config stays open");
 }
 
 #[test]
@@ -611,7 +715,7 @@ fn export_auth_types_is_deterministic_and_self_contained() {
     expected.push("auth.ts".to_owned());
     expected.sort();
     assert_eq!(files, expected);
-    assert_eq!(files.len(), 10);
+    assert_eq!(files.len(), 11);
 
     // Second export produces byte-identical files.
     export_auth_types(second_dir.path()).expect("export again");
@@ -686,6 +790,22 @@ fn export_auth_types_is_deterministic_and_self_contained() {
     let passkey = std::fs::read_to_string(first_dir.path().join("PasskeyDto.ts")).unwrap();
     assert!(passkey.contains("id: string"));
     assert!(passkey.contains("signCount: number"));
+    let public_config =
+        std::fs::read_to_string(first_dir.path().join("AuthPublicConfigDto.ts")).unwrap();
+    assert!(public_config.contains("export type AuthPublicConfigDto"));
+    for field in [
+        "registrationEnabled: boolean",
+        "canRegister: boolean",
+        "canLogin: boolean",
+        "canResetPassword: boolean",
+        "canMagicLink: boolean",
+        "canPasskey: boolean",
+    ] {
+        assert!(
+            public_config.contains(field),
+            "AuthPublicConfigDto.ts is missing `{field}`: {public_config}"
+        );
+    }
     let magic_mode =
         std::fs::read_to_string(first_dir.path().join("MagicLinkPageMode.ts")).unwrap();
     assert!(magic_mode.contains("\"request\""));

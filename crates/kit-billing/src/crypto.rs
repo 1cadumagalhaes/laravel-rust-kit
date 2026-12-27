@@ -273,6 +273,22 @@ impl BillingPiiCipher {
         mac.update(normalized.as_bytes());
         hex::encode(mac.finalize().into_bytes())
     }
+
+    /// Compute a domain-separated, keyed lowercase-hex HMAC-SHA256 digest over
+    /// `"{domain}:{value}"` using the cipher's hash key.
+    #[must_use]
+    pub fn hash_scoped(&self, domain: &str, value: &str) -> String {
+        // RFC 2104: keys shorter than the 64-byte SHA-256 block size are
+        // zero-padded on the right, so constructing from the full block key is
+        // infallible and produces the same HMAC as `new_from_slice`.
+        let mut padded_key = [0_u8; 64];
+        padded_key[..self.hash_key.len()].copy_from_slice(&self.hash_key);
+        let mut mac = HmacSha256::new(&padded_key.into());
+        mac.update(domain.as_bytes());
+        mac.update(b":");
+        mac.update(value.as_bytes());
+        hex::encode(mac.finalize().into_bytes())
+    }
 }
 
 /// Recursively scrub sensitive payer/payment fields from a webhook JSON payload.
@@ -438,6 +454,37 @@ mod tests {
 
         let other_key = BillingPiiCipher::new("k1", key_a(), key_b()).unwrap();
         assert_ne!(a, other_key.hash_tax_id("12345678909"));
+    }
+
+    #[test]
+    fn hash_scoped_is_keyed_and_domain_separated() {
+        use sha2::Digest as _;
+
+        let cipher = BillingPiiCipher::new("k1", key_a(), hash_k()).unwrap();
+        let other_key = BillingPiiCipher::new("k1", key_a(), key_b()).unwrap();
+
+        let digest = cipher.hash_scoped("public_lead_ip", "203.0.113.10");
+        assert_eq!(digest.len(), 64);
+        assert!(
+            digest
+                .bytes()
+                .all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase())
+        );
+
+        let mut expected_mac = HmacSha256::new_from_slice(&hash_k()).unwrap();
+        expected_mac.update(b"public_lead_ip:203.0.113.10");
+        assert_eq!(digest, hex::encode(expected_mac.finalize().into_bytes()));
+
+        let unsalted_plain = hex::encode(Sha256::digest(b"203.0.113.10"));
+        let unsalted_scoped = hex::encode(Sha256::digest(b"public_lead_ip:203.0.113.10"));
+        assert_ne!(digest, unsalted_plain);
+        assert_ne!(digest, unsalted_scoped);
+
+        assert_ne!(
+            digest,
+            other_key.hash_scoped("public_lead_ip", "203.0.113.10")
+        );
+        assert_ne!(digest, cipher.hash_scoped("other_domain", "203.0.113.10"));
     }
 
     #[test]

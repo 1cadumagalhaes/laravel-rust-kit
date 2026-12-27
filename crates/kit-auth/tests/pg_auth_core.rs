@@ -1728,3 +1728,145 @@ async fn session_management_lists_revokes_and_keeps_the_current_session() {
     assert!(env.audit.has_action("auth.sessions_others_revoked"));
     assert!(user_by_email(&env, "ada@example.test").await.is_some());
 }
+
+#[tokio::test]
+async fn closed_registration_blocks_register_and_flashes_the_public_surface() {
+    let env = TestEnv::with_config(valid_config().registration_enabled(false)).await;
+
+    // Pure JSON callers get a `403` they can branch on, for both the page and the
+    // submit endpoint.
+    let json_page = env
+        .app
+        .get("/register")
+        .header("accept", "application/json")
+        .await;
+    json_page.assert_status(StatusCode::FORBIDDEN);
+    let body = json_page.json();
+    assert_eq!(body["code"], json!("registration_disabled"));
+    assert!(
+        body["message"]
+            .as_str()
+            .is_some_and(|message| message == "Registration is currently disabled."),
+        "unexpected message: {body}"
+    );
+
+    let json_submit = env
+        .app
+        .post("/register")
+        .header("accept", "application/json")
+        .json(json!({
+            "name": "Ada Lovelace",
+            "email": "ada@example.test",
+            "password": PASSWORD,
+            "password_confirmation": PASSWORD,
+        }))
+        .await;
+    json_submit.assert_status(StatusCode::FORBIDDEN);
+    assert_eq!(json_submit.json()["code"], json!("registration_disabled"));
+    assert_eq!(
+        db_i64(&env, "SELECT COUNT(*)::BIGINT FROM users").await,
+        0,
+        "a closed registration creates no user"
+    );
+    assert!(
+        !env.audit.has_action("auth.register"),
+        "a refused registration writes no audit event"
+    );
+
+    // Inertia visits and plain browser form posts get a `303` back to /login.
+    let inertia_page = env
+        .app
+        .get("/register")
+        .header("x-inertia", "true")
+        .await;
+    inertia_page.assert_status(StatusCode::SEE_OTHER);
+    assert_eq!(inertia_page.header("location"), Some("/login"));
+
+    let browser_page = env.app.get("/register").await;
+    browser_page.assert_status(StatusCode::SEE_OTHER);
+    assert_eq!(browser_page.header("location"), Some("/login"));
+
+    let inertia_submit = env
+        .app
+        .post("/register")
+        .header("x-inertia", "true")
+        .json(json!({
+            "name": "Ada Lovelace",
+            "email": "ada@example.test",
+            "password": PASSWORD,
+            "password_confirmation": PASSWORD,
+        }))
+        .await;
+    inertia_submit.assert_status(StatusCode::SEE_OTHER);
+    assert_eq!(inertia_submit.header("location"), Some("/login"));
+
+    let browser_submit = env
+        .app
+        .post("/register")
+        .header("accept", "text/html")
+        .header("content-type", "application/x-www-form-urlencoded")
+        .body("name=Grace+Hopper&email=grace%40example.test&password=correct+horse+battery&password_confirmation=correct+horse+battery")
+        .await;
+    browser_submit.assert_status(StatusCode::SEE_OTHER);
+    assert_eq!(browser_submit.header("location"), Some("/login"));
+    assert_eq!(
+        db_i64(&env, "SELECT COUNT(*)::BIGINT FROM users").await,
+        0,
+        "no refused submit creates a user"
+    );
+
+    // The login page carries the flashed sentence and both registration flags.
+    let login = env
+        .app
+        .get("/login")
+        .header("x-inertia", "true")
+        .with_cookies_from(&inertia_submit)
+        .await;
+    login.assert_ok();
+    let page = login.json();
+    let props = &page["props"];
+    assert_eq!(page["component"], json!("Auth/Login"), "{page}");
+    assert_eq!(
+        props["status"],
+        json!("Registration is currently disabled."),
+        "the flashed sentence reaches the login page: {props}"
+    );
+    assert_eq!(props["registrationEnabled"], json!(false));
+    assert_eq!(props["canRegister"], json!(false));
+    assert_eq!(props["canResetPassword"], json!(true));
+}
+
+#[tokio::test]
+async fn open_registration_renders_the_register_page_and_creates_users() {
+    let env = TestEnv::new().await;
+
+    let page = env
+        .app
+        .get("/register")
+        .header("x-inertia", "true")
+        .await;
+    page.assert_ok();
+    assert_eq!(
+        page.json()["component"],
+        json!("Auth/Register"),
+        "{}",
+        page.json()
+    );
+
+    let user = register_user(&env, "Ada Lovelace", "ada@example.test", PASSWORD).await;
+    assert_eq!(user.email, "ada@example.test");
+    assert!(env.audit.has_action("auth.register"));
+
+    let login = env
+        .app
+        .get("/login")
+        .header("x-inertia", "true")
+        .await;
+    login.assert_ok();
+    let page = login.json();
+    let props = &page["props"];
+    assert_eq!(page["component"], json!("Auth/Login"), "{page}");
+    assert_eq!(props["registrationEnabled"], json!(true));
+    assert_eq!(props["canRegister"], json!(true));
+    assert_eq!(props["status"], json!(null));
+}

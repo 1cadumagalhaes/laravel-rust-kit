@@ -1,7 +1,7 @@
 //! Inertia page props and TypeScript DTO contracts for the auth module.
 //!
 //! Every DTO serializes camelCase and exports to a deterministic `.ts` file.
-//! [`export_auth_types`] writes the nine DTO modules plus `auth.ts` and keeps
+//! [`export_auth_types`] writes the ten DTO modules plus `auth.ts` and keeps
 //! `import type` targets confined to [`AUTH_TYPE_FILES`].
 
 use std::fmt;
@@ -94,6 +94,28 @@ impl From<PasskeyId> for Uuid {
     fn from(value: PasskeyId) -> Self {
         value.0
     }
+}
+
+/// Public, brand-agnostic capability surface for auth frontends.
+///
+/// Unlike [`LoginPageProps`], this DTO carries no page component and no
+/// per-request state, so it can be embedded in any page or API payload.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+#[ts(export_to = "AuthPublicConfigDto.ts")]
+pub struct AuthPublicConfigDto {
+    /// Whether the registration endpoint accepts new accounts.
+    pub registration_enabled: bool,
+    /// Whether a visitor may create an account right now.
+    pub can_register: bool,
+    /// Whether email + password login is available.
+    pub can_login: bool,
+    /// Whether the password reset flow is available.
+    pub can_reset_password: bool,
+    /// Whether magic-link login is available.
+    pub can_magic_link: bool,
+    /// Whether passkey login is available.
+    pub can_passkey: bool,
 }
 
 /// A configured social login provider.
@@ -261,8 +283,9 @@ impl InertiaPage for SecuritySettingsPageProps {
     const COMPONENT: &'static str = "Settings/Security";
 }
 
-/// The nine exported auth DTO type filenames, in alphabetical order.
-pub const AUTH_TYPE_FILES: [&str; 9] = [
+/// The ten exported auth DTO type filenames, in alphabetical order.
+pub const AUTH_TYPE_FILES: [&str; 10] = [
+    "AuthPublicConfigDto.ts",
     "LoginPageProps.ts",
     "MagicLinkPageMode.ts",
     "MagicLinkPageProps.ts",
@@ -275,7 +298,8 @@ pub const AUTH_TYPE_FILES: [&str; 9] = [
 ];
 
 /// Names exported from the barrel, sorted alphabetically.
-const AUTH_TYPE_NAMES: [&str; 9] = [
+const AUTH_TYPE_NAMES: [&str; 10] = [
+    "AuthPublicConfigDto",
     "LoginPageProps",
     "MagicLinkPageMode",
     "MagicLinkPageProps",
@@ -289,7 +313,7 @@ const AUTH_TYPE_NAMES: [&str; 9] = [
 
 /// Export all auth DTOs and an `auth.ts` barrel into `out_dir`.
 ///
-/// Returns the sorted list of written filenames (the nine DTO files plus
+/// Returns the sorted list of written filenames (the ten DTO files plus
 /// `auth.ts`).
 ///
 /// # Errors
@@ -299,6 +323,7 @@ const AUTH_TYPE_NAMES: [&str; 9] = [
 pub fn export_auth_types(out_dir: &Path) -> Result<Vec<String>, ExportError> {
     fs::create_dir_all(out_dir)?;
     let config = ts_rs::Config::new().with_out_dir(out_dir);
+    AuthPublicConfigDto::export(&config)?;
     LoginPageProps::export(&config)?;
     MagicLinkPageMode::export(&config)?;
     MagicLinkPageProps::export(&config)?;

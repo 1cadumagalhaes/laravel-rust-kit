@@ -5,12 +5,12 @@ use std::sync::{Arc, Mutex};
 
 use kit_core::mail::AuthMailer;
 use kit_core::{
-    AuthMailConfig, AuthMailDriver, InertiaPage, KitCoreServiceProvider, ModuleDescriptor,
-    ModuleRegistryExt, NavItemDto, NavigationRegistryExt, PageContractDef,
+    AuditRegistry, AuthMailConfig, AuthMailDriver, InertiaPage, KitCoreServiceProvider,
+    ModuleDescriptor, ModuleRegistryExt, NavItemDto, NavigationRegistryExt, PageContractDef,
     PageContractRegistryExt, PermissionRegistryExt, PrivacyRegistryExt, render_page,
 };
 use kit_mail_smtp::{KitMailSmtpServiceProvider, SmtpConfig, SmtpTlsMode};
-use laravel::auth::{Authenticate, Authenticated};
+use laravel::auth::{Auth, Authenticate, Authenticated};
 use laravel::config::{Config, Env};
 use laravel::container::{Container, Inject, Registrar};
 use laravel::db;
@@ -315,6 +315,7 @@ fn resolve_env_auth_config(env: &Env) -> Result<AuthConfig, AuthError> {
     };
     Ok(AuthConfig {
         passkeys,
+        registration_enabled: AuthConfig::registration_enabled_from_env(env)?,
         email_verification: parse_optional_env_bool(env, "AUTH_EMAIL_VERIFICATION")?
             .unwrap_or(true),
         route_prefix: env_string(env, "AUTH_ROUTE_PREFIX").unwrap_or_default(),
@@ -514,10 +515,10 @@ impl ServiceProvider for AuthServiceProvider {
         let flags = config;
         app.routing().web(move |route| {
             if flags.email_password {
-                route.get(&route_path(&prefix, "/login"), crate::password::show_login);
+                route.get(&route_path(&prefix, "/login"), show_login_page);
                 route.post(&route_path(&prefix, "/login"), crate::password::login);
-                route.get(&route_path(&prefix, "/register"), crate::password::show_register);
-                route.post(&route_path(&prefix, "/register"), crate::password::register);
+                route.get(&route_path(&prefix, "/register"), show_register_guarded);
+                route.post(&route_path(&prefix, "/register"), register_guarded);
                 route
                     .post(&route_path(&prefix, "/logout"), crate::password::logout)
                     .middleware(Authenticate);
@@ -710,6 +711,97 @@ impl ServiceProvider for AuthServiceProvider {
         }
         Ok(())
     }
+}
+
+/// `GET /login` — render the login page with the registration capability flags.
+///
+/// `LoginPageProps` is built by `crate::password::show_login`, which cannot gain
+/// fields without its own change, so this handler renders the same shape plus
+/// `registrationEnabled` for the frontends that hide the sign-up link.
+async fn show_login_page(
+    service: Inject<PasswordAuthService>,
+    session: Session,
+) -> laravel::Result<Page> {
+    let config = service.config();
+    let registration_enabled = config.registration_enabled;
+    let can_register = config.can_register();
+    let can_reset_password = config.password_reset;
+    let can_magic_link = config.magic_links;
+    let can_passkey = config.passkeys;
+    let status = session.get::<String>("status");
+    Ok(laravel::inertia::render(
+        LoginPageProps::COMPONENT,
+        json!({
+            "canRegister": can_register,
+            "canResetPassword": can_reset_password,
+            "canMagicLink": can_magic_link,
+            "canPasskey": can_passkey,
+            "socialProviders": service.social_providers(),
+            "status": status,
+            "registrationEnabled": registration_enabled,
+        }),
+    ))
+}
+
+/// Answer a request that reached registration while it is closed.
+///
+/// Pure JSON callers get `403` with a stable `registration_disabled` code;
+/// browsers and Inertia visits get the same sentence flashed and a `303` back to
+/// the login page, which is where the sign-up link lives.
+fn registration_disabled_response(
+    request: &Request,
+    session: &Session,
+    config: &AuthConfig,
+) -> Response {
+    let message = laravel::lang::get!("Registration is currently disabled.");
+    if wants_pure_json(request) {
+        return Json(json!({
+            "message": message,
+            "code": "registration_disabled",
+        }))
+        .into_response()
+        .with_status(StatusCode::FORBIDDEN);
+    }
+    session.flash("status", &message);
+    let prefix = normalize_prefix(&config.route_prefix);
+    Redirect::to(route_path(&prefix, "/login"))
+        .status(StatusCode::SEE_OTHER)
+        .into_response()
+}
+
+/// `GET /register` — render the registration page unless registration is closed.
+async fn show_register_guarded(
+    service: Inject<PasswordAuthService>,
+    session: Session,
+    request: Request,
+) -> laravel::Result<Response> {
+    if !service.config().registration_enabled {
+        return Ok(registration_disabled_response(
+            &request,
+            &session,
+            service.config(),
+        ));
+    }
+    crate::password::show_register(service).await
+}
+
+/// `POST /register` — create an account unless registration is closed.
+async fn register_guarded(
+    service: Inject<PasswordAuthService>,
+    mail: Inject<AuthMailService>,
+    audit: Inject<AuditRegistry>,
+    auth: Auth<AuthUser>,
+    session: Session,
+    request: Request,
+) -> laravel::Result<Response> {
+    if !service.config().registration_enabled {
+        return Ok(registration_disabled_response(
+            &request,
+            &session,
+            service.config(),
+        ));
+    }
+    crate::password::register(service, mail, audit, auth, session, request).await
 }
 
 async fn show_security_settings(

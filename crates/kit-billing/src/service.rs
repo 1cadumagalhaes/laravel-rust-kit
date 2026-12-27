@@ -14,8 +14,9 @@ use kit_core::tenancy::AccountId;
 use {
     crate::crypto::{BillingPiiCipher, CryptoError, scrub_webhook_payload},
     crate::dto::{
-        BillingOverviewPageProps, EntitlementDto, PaymentDto, PlanDto, PlanPriceDto,
-        SubscriptionDto,
+        BillingIntervalDto, BillingOverviewPageProps, EntitlementDto, PaymentDto, PlanDto,
+        PlanPriceDto, PricingModeDto, PublicCheckoutOutcome, PublicCheckoutPageProps,
+        PublicCheckoutPlanDto, PublicLeadGrantDto, SubscriptionDto,
     },
     crate::provider::BillingConfig,
     crate::registry::BillingProviderRegistry,
@@ -82,6 +83,129 @@ pub enum BillingServiceError {
     /// Database error.
     #[error("billing database error: {0}")]
     Database(String),
+}
+
+/// Compute the lowercase hex SHA-256 digest of a raw public lead capability token.
+#[must_use]
+pub fn hash_public_lead_token(raw_token: &str) -> String {
+    use sha2::{Digest, Sha256};
+
+    hex::encode(Sha256::digest(raw_token.as_bytes()))
+}
+
+/// Validate a guest checkout email address after trimming and ASCII-lowercasing.
+#[must_use]
+pub fn is_valid_public_email(email: &str) -> bool {
+    let normalized = email.trim().to_ascii_lowercase();
+    if normalized.is_empty() || normalized.len() > 254 {
+        return false;
+    }
+    if normalized
+        .chars()
+        .any(|ch| ch.is_whitespace() || ch.is_control())
+    {
+        return false;
+    }
+    let Some((local, domain)) = normalized.split_once('@') else {
+        return false;
+    };
+    if domain.contains('@')
+        || local.is_empty()
+        || local.len() > 64
+        || local.starts_with('.')
+        || local.ends_with('.')
+        || local.contains("..")
+    {
+        return false;
+    }
+    domain.contains('.')
+        && !domain.starts_with('.')
+        && !domain.ends_with('.')
+        && domain
+            .split('.')
+            .all(|label| !label.is_empty() && !label.starts_with('-') && !label.ends_with('-'))
+}
+
+/// Extract an optional `public_lead_id` UUID from common webhook payload shapes.
+#[must_use]
+pub fn extract_public_lead_id(payload: &serde_json::Value) -> Option<uuid::Uuid> {
+    let parse = |value: &serde_json::Value| {
+        value
+            .as_str()
+            .map(str::trim)
+            .and_then(|raw| uuid::Uuid::parse_str(raw).ok())
+    };
+
+    if let Some(id) = payload
+        .get("metadata")
+        .and_then(|m| m.get("public_lead_id"))
+        .and_then(parse)
+    {
+        return Some(id);
+    }
+    if let Some(id) = payload
+        .get("data")
+        .and_then(|d| d.get("object"))
+        .and_then(|o| o.get("metadata"))
+        .and_then(|m| m.get("public_lead_id"))
+        .and_then(parse)
+    {
+        return Some(id);
+    }
+    if let Some(id) = payload
+        .get("data")
+        .and_then(|d| d.get("metadata"))
+        .and_then(|m| m.get("public_lead_id"))
+        .and_then(parse)
+    {
+        return Some(id);
+    }
+    if let Some(entries) = payload
+        .get("charge")
+        .and_then(|c| c.get("additionalInfo"))
+        .and_then(serde_json::Value::as_array)
+    {
+        for entry in entries {
+            if entry.get("key").and_then(serde_json::Value::as_str) == Some("public_lead_id")
+                && let Some(id) = entry.get("value").and_then(parse)
+            {
+                return Some(id);
+            }
+        }
+    }
+    None
+}
+
+#[cfg(feature = "postgres")]
+fn generate_public_lead_token() -> Result<(String, String), BillingServiceError> {
+    use base64::Engine as _;
+
+    let mut bytes = [0_u8; 32];
+    getrandom::fill(&mut bytes).map_err(|_| CryptoError::RandomnessFailed)?;
+    let raw_token = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(bytes);
+    let token_hash = hash_public_lead_token(&raw_token);
+    Ok((raw_token, token_hash))
+}
+
+#[cfg(feature = "postgres")]
+async fn set_public_lead_token_hash_tx(
+    tx: &mut db::Transaction<'_>,
+    token_hash: &str,
+) -> laravel::Result<()> {
+    let hash_param = token_hash.to_owned();
+    let applied = db::query!(
+        tx,
+        "SELECT set_config('app.public_lead_token_hash', {hash_param}, true)"
+    )
+    .scalar::<String>()
+    .await?;
+    if applied.as_deref() != Some(token_hash) {
+        return Err(laravel::abort_with(
+            laravel::http::StatusCode::INTERNAL_SERVER_ERROR,
+            "the public lead token scope could not be verified",
+        ));
+    }
+    Ok(())
 }
 
 /// Outcome of [`BillingService::ingest_webhook`].
@@ -685,6 +809,88 @@ struct RefundReservation {
 }
 
 #[cfg(feature = "postgres")]
+#[derive(Clone)]
+pub struct PublicCheckoutInput {
+    /// Guest email address.
+    pub email: String,
+    /// Optional guest display name.
+    pub name: Option<String>,
+    /// Optional catalog price row UUID (preferred over `plan_code`).
+    pub price_id: Option<Uuid>,
+    /// Optional catalog plan code / slug.
+    pub plan_code: Option<String>,
+    /// Chosen amount in minor units (`0` allowed only for `$0`-floor PWYW or free plans).
+    pub amount_minor: i64,
+    /// Optional provider constraint.
+    pub provider: Option<BillingProviderId>,
+    /// Optional environment constraint.
+    pub environment: Option<BillingEnvironment>,
+    /// Optional payment method override for paid checkouts.
+    pub payment_method: Option<PaymentMethodKind>,
+    /// Whether the guest opted in to marketing communications.
+    pub marketing_consent: bool,
+    /// Optional client IP address (hashed at rest with SHA-256).
+    pub ip_address: Option<String>,
+    /// Optional payer metadata merged with normalized email and optional name.
+    pub payer: Option<PayerMetadata>,
+    /// Validated application origin (`http(s)://host[:port]`) for PSP redirect URLs.
+    pub app_origin: String,
+}
+
+#[cfg(feature = "postgres")]
+impl std::fmt::Debug for PublicCheckoutInput {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PublicCheckoutInput")
+            .field("email", &"[redacted]")
+            .field("name", &self.name.as_ref().map(|_| "[redacted]"))
+            .field("price_id", &self.price_id)
+            .field("plan_code", &self.plan_code)
+            .field("amount_minor", &self.amount_minor)
+            .field("provider", &self.provider)
+            .field("environment", &self.environment)
+            .field("payment_method", &self.payment_method)
+            .field("marketing_consent", &self.marketing_consent)
+            .field("ip_address", &self.ip_address.as_ref().map(|_| "[redacted]"))
+            .field("payer", &self.payer)
+            .field("app_origin", &self.app_origin)
+            .finish()
+    }
+}
+
+#[cfg(feature = "postgres")]
+#[derive(Debug, db::FromRow)]
+struct PublicCatalogPriceRow {
+    price_id: Uuid,
+    plan_key: String,
+    provider: String,
+    environment: String,
+    provider_price_id: String,
+    interval: String,
+    amount_minor: i64,
+    currency: String,
+    is_free: bool,
+    pricing_mode: String,
+    min_amount_minor: i64,
+    max_amount_minor: Option<i64>,
+}
+
+#[cfg(feature = "postgres")]
+#[derive(Debug, db::FromRow)]
+struct PublicLeadRow {
+    id: Uuid,
+    email: String,
+    name: Option<String>,
+    plan_code: String,
+    currency: String,
+    amount_minor: i64,
+    pricing_mode: String,
+    provider: Option<String>,
+    status: String,
+    marketing_consent: bool,
+    created_at: jiff::Timestamp,
+}
+
+#[cfg(feature = "postgres")]
 #[derive(Debug, db::FromRow)]
 struct WebhookEventRow {
     provider: String,
@@ -692,6 +898,7 @@ struct WebhookEventRow {
     event_type: String,
     entity_external_id: Option<String>,
     status: String,
+    payload: serde_json::Value,
 }
 
 #[cfg(feature = "postgres")]
@@ -1205,6 +1412,10 @@ impl BillingService {
                 "checkout amount must be between 0 and {MAX_SAFE_MINOR_UNITS} minor units"
             )));
         }
+        // Prevent tenant checkouts (HTTP or programmatic) from smuggling
+        // `public_lead_id` into PSP metadata and hijacking public lead webhooks.
+        req.metadata
+            .retain(|k, _| !k.eq_ignore_ascii_case("public_lead_id"));
 
         // Server-authoritative catalog validation: look up the active catalog
         // price row before invoking any PSP so `$0` PWYW can short-circuit
@@ -2211,7 +2422,7 @@ impl BillingService {
             "UPDATE billing_webhook_events
             SET attempts = CASE WHEN status IN ('processed', 'ignored') THEN attempts ELSE attempts + 1 END
             WHERE id = {event_id}
-            RETURNING provider, environment, event_type, entity_external_id, status"
+            RETURNING provider, environment, event_type, entity_external_id, status, payload"
         )
         .select_one_as::<WebhookEventRow>()
         .await?
@@ -2236,15 +2447,22 @@ impl BillingService {
             return Ok(());
         };
 
+        let payload_public_lead_id = extract_public_lead_id(&row.payload);
+
         let outcome = match classify_webhook_event(&row.event_type) {
             WebhookRoute::Subscription => self
                 .reconcile_subscription_by_id(provider_id, environment, &entity_id)
                 .await
                 .map(|(account_id, _)| Some(account_id)),
-            WebhookRoute::Payment => self
-                .reconcile_payment_by_id(provider_id, environment, &entity_id)
+            WebhookRoute::Payment => {
+                self.reconcile_payment_or_public_lead(
+                    provider_id,
+                    environment,
+                    &entity_id,
+                    payload_public_lead_id,
+                )
                 .await
-                .map(|(account_id, _)| Some(account_id)),
+            }
             WebhookRoute::Ignored => {
                 self.mark_webhook_status(event_id, None, "ignored", None)
                     .await?;
@@ -2368,6 +2586,88 @@ impl BillingService {
 
         self.apply_canonical_payment(account_id, &canonical).await?;
         Ok((account_id, canonical))
+    }
+
+    async fn reconcile_payment_or_public_lead(
+        &self,
+        provider_id: BillingProviderId,
+        environment: BillingEnvironment,
+        entity_id: &str,
+        payload_public_lead_id: Option<Uuid>,
+    ) -> Result<Option<AccountId>, BillingServiceError> {
+        let provider = self.require_provider(provider_id, environment)?;
+        let canonical = provider.reconcile_payment(entity_id).await?;
+        if canonical.provider != provider_id || canonical.environment != environment {
+            return Err(BillingServiceError::InvalidRequest(format!(
+                "canonical payment provider/environment mismatch: expected `{provider_id}`/`{environment}`, got `{}`/`{}`",
+                canonical.provider, canonical.environment
+            )));
+        }
+
+        let candidate_lead_id = payload_public_lead_id
+            .or_else(|| {
+                canonical
+                    .correlation_id
+                    .as_deref()
+                    .and_then(|cid| cid.strip_prefix("public_lead:"))
+                    .and_then(|raw| Uuid::parse_str(raw.trim()).ok())
+            })
+            .or_else(|| canonical.account_id.map(|a| a.as_uuid()));
+
+        let provider_s = provider_id.as_str().to_owned();
+        let env_s = environment.as_str().to_owned();
+        let entity_id_s = entity_id.to_owned();
+        let mut matched_checkout_id = entity_id_s.clone();
+        let mut matched_lead = db::query!(
+            "SELECT billing_find_public_lead_for_webhook({provider_s}, {env_s}, {entity_id_s}, {candidate_lead_id})"
+        )
+        .scalar::<Option<Uuid>>()
+        .await?
+        .flatten();
+
+        if matched_lead.is_none() && canonical.provider_payment_id != entity_id {
+            let canonical_id_s = canonical.provider_payment_id.clone();
+            matched_lead = db::query!(
+                "SELECT billing_find_public_lead_for_webhook({provider_s}, {env_s}, {canonical_id_s}, {candidate_lead_id})"
+            )
+            .scalar::<Option<Uuid>>()
+            .await?
+            .flatten();
+            if matched_lead.is_some() {
+                matched_checkout_id = canonical.provider_payment_id.clone();
+            }
+        }
+
+        if let Some(lead_id) = matched_lead {
+            let new_status = match canonical.status {
+                PaymentStatus::Succeeded => Some("paid"),
+                PaymentStatus::Failed | PaymentStatus::Expired => Some("failed"),
+                _ => None,
+            };
+            if let Some(status_s) = new_status {
+                let status_param = status_s.to_owned();
+                let lead_opt = Some(lead_id);
+                db::query!(
+                    "SELECT billing_reconcile_public_lead({provider_s}, {env_s}, {matched_checkout_id}, {lead_opt}, {status_param})"
+                )
+                .scalar::<Option<Uuid>>()
+                .await?;
+            }
+            return Ok(None);
+        }
+
+        let account_id = self
+            .resolve_and_verify_account(
+                provider_id,
+                environment,
+                canonical.provider_customer_id.as_deref(),
+                canonical.provider_subscription_id.as_deref(),
+                Some(&canonical.provider_payment_id),
+                canonical.account_id,
+            )
+            .await?;
+        self.apply_canonical_payment(account_id, &canonical).await?;
+        Ok(Some(account_id))
     }
 
     /// Fetch canonical subscription state from the provider, verify account
@@ -3206,6 +3506,522 @@ impl BillingService {
             default_environment: self.config.default_environment,
         })
     }
+
+    /// Load props for the unauthenticated `Public/Checkout` Inertia page.
+    ///
+    /// Includes only active plans that have at least one active one-time (or
+    /// PWYW) price, and exposes only those one-time prices.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BillingServiceError::Database`] on SQL or decode failure.
+    pub async fn get_public_checkout_page(
+        &self,
+        grant: Option<PublicLeadGrantDto>,
+    ) -> Result<PublicCheckoutPageProps, BillingServiceError> {
+        let active_plans = self.list_active_plans().await?;
+        let mut plans = Vec::new();
+        let mut default_currency: Option<CurrencyCode> = None;
+
+        for plan in active_plans {
+            let one_time_prices: Vec<PlanPriceDto> = plan
+                .prices
+                .into_iter()
+                .filter(|price| {
+                    price.active
+                        && (price.interval == BillingIntervalDto::OneTime
+                            || price.pricing_mode == PricingModeDto::PayWhatYouWant)
+                })
+                .collect();
+            if one_time_prices.is_empty() {
+                continue;
+            }
+            if default_currency.is_none() {
+                default_currency = Some(one_time_prices[0].amount.currency);
+            }
+            plans.push(PublicCheckoutPlanDto {
+                id: plan.id,
+                plan_code: plan.plan_key,
+                name: plan.name,
+                description: plan.description,
+                features: plan.features,
+                prices: one_time_prices,
+            });
+        }
+
+        let providers = self.providers.capability_dtos(self.config.merchant_country);
+        let mut available_providers: Vec<BillingProviderId> = Vec::new();
+        for cap in &providers {
+            if !available_providers.contains(&cap.provider) {
+                available_providers.push(cap.provider);
+            }
+        }
+
+        Ok(PublicCheckoutPageProps {
+            plans,
+            default_currency: default_currency.unwrap_or(CurrencyCode::USD),
+            available_providers,
+            providers,
+            grant,
+        })
+    }
+
+    /// Create an anonymous (guest) one-time or PWYW checkout lead.
+    ///
+    /// For `$0` PWYW (or fixed free) prices, records a `'granted'` row storing
+    /// only the SHA-256 hash of the opaque capability token and skips PSP calls.
+    /// For paid checkouts, validates pricing bounds and provider policy, stores
+    /// a `'pending'` lead row, invokes the PSP with `public_lead_id` metadata,
+    /// and updates the row with `provider_checkout_id` (or `'failed'` on PSP error).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BillingServiceError`] on invalid input, catalog mismatch,
+    /// pricing bound violations, missing provider/capability, PSP failure, or
+    /// database failure.
+    pub async fn create_public_checkout(
+        &self,
+        input: PublicCheckoutInput,
+    ) -> Result<PublicCheckoutOutcome, BillingServiceError> {
+        let email = input.email.trim().to_ascii_lowercase();
+        if !is_valid_public_email(&email) {
+            return Err(BillingServiceError::InvalidRequest(
+                "invalid email address".to_owned(),
+            ));
+        }
+
+        let name = input
+            .name
+            .map(|raw| raw.trim().to_owned())
+            .filter(|trimmed| !trimmed.is_empty());
+        if name.as_ref().is_some_and(|n| n.chars().count() > 120) {
+            return Err(BillingServiceError::InvalidRequest(
+                "name must be at most 120 characters".to_owned(),
+            ));
+        }
+
+        if !(0..=MAX_SAFE_MINOR_UNITS).contains(&input.amount_minor) {
+            return Err(BillingServiceError::InvalidRequest(format!(
+                "checkout amount must be between 0 and {MAX_SAFE_MINOR_UNITS} minor units"
+            )));
+        }
+
+        let requested_plan_code = input
+            .plan_code
+            .map(|raw| raw.trim().to_owned())
+            .filter(|trimmed| !trimmed.is_empty());
+
+        let catalog_opt = if let Some(price_id) = input.price_id {
+            db::query!(
+                "SELECT bpp.id AS price_id,
+                        p.plan_key AS plan_key,
+                        bpp.provider AS provider,
+                        bpp.environment AS environment,
+                        bpp.provider_price_id AS provider_price_id,
+                        bpp.interval AS interval,
+                        bpp.amount_minor AS amount_minor,
+                        bpp.currency AS currency,
+                        p.is_free AS is_free,
+                        bpp.pricing_mode AS pricing_mode,
+                        bpp.min_amount_minor AS min_amount_minor,
+                        bpp.max_amount_minor AS max_amount_minor
+                 FROM billing_plan_prices bpp
+                 JOIN billing_plans p ON p.id = bpp.billing_plan_id
+                 WHERE bpp.id = {price_id}
+                   AND bpp.active = true
+                   AND p.active = true
+                   AND bpp.interval = 'one_time'
+                 LIMIT 1"
+            )
+            .select_one_as::<PublicCatalogPriceRow>()
+            .await?
+        } else if let Some(ref plan_code) = requested_plan_code {
+            let plan_code_q = plan_code.clone();
+            let provider_filter = input.provider.map(|p| p.as_str().to_owned());
+            let env_filter = input.environment.map(|e| e.as_str().to_owned());
+            db::query!(
+                "SELECT bpp.id AS price_id,
+                        p.plan_key AS plan_key,
+                        bpp.provider AS provider,
+                        bpp.environment AS environment,
+                        bpp.provider_price_id AS provider_price_id,
+                        bpp.interval AS interval,
+                        bpp.amount_minor AS amount_minor,
+                        bpp.currency AS currency,
+                        p.is_free AS is_free,
+                        bpp.pricing_mode AS pricing_mode,
+                        bpp.min_amount_minor AS min_amount_minor,
+                        bpp.max_amount_minor AS max_amount_minor
+                 FROM billing_plan_prices bpp
+                 JOIN billing_plans p ON p.id = bpp.billing_plan_id
+                 WHERE p.plan_key = {plan_code_q}
+                   AND bpp.active = true
+                   AND p.active = true
+                   AND bpp.interval = 'one_time'
+                   AND ({provider_filter}::text IS NULL OR bpp.provider = {provider_filter})
+                   AND ({env_filter}::text IS NULL OR bpp.environment = {env_filter})
+                 ORDER BY bpp.created_at DESC
+                 LIMIT 1"
+            )
+            .select_one_as::<PublicCatalogPriceRow>()
+            .await?
+        } else {
+            return Err(BillingServiceError::InvalidRequest(
+                "either price_id or plan_code is required".to_owned(),
+            ));
+        };
+
+        let Some(catalog) = catalog_opt else {
+            return Err(BillingServiceError::InvalidRequest(
+                "no active one-time catalog price matches public checkout".to_owned(),
+            ));
+        };
+
+        if let Some(ref req_code) = requested_plan_code
+            && req_code != &catalog.plan_key
+        {
+            return Err(BillingServiceError::InvalidRequest(format!(
+                "checkout plan_code `{req_code}` does not match catalog price plan `{}`",
+                catalog.plan_key
+            )));
+        }
+
+        let catalog_provider = catalog
+            .provider
+            .parse::<BillingProviderId>()
+            .map_err(BillingServiceError::Database)?;
+        let catalog_env = catalog
+            .environment
+            .parse::<BillingEnvironment>()
+            .map_err(BillingServiceError::Database)?;
+        let _catalog_interval = parse_billing_interval(&catalog.interval)?;
+        let currency = CurrencyCode::new(catalog.currency.trim())
+            .map_err(|e| BillingServiceError::Database(e.to_owned()))?;
+        let pricing_mode = parse_pricing_mode(&catalog.pricing_mode)?;
+
+        if let Some(requested_provider) = input.provider
+            && requested_provider != catalog_provider
+        {
+            return Err(BillingServiceError::InvalidRequest(format!(
+                "checkout provider `{requested_provider}` does not match catalog price provider `{catalog_provider}`"
+            )));
+        }
+        if let Some(requested_env) = input.environment
+            && requested_env != catalog_env
+        {
+            return Err(BillingServiceError::InvalidRequest(format!(
+                "checkout environment `{requested_env}` does not match catalog price environment `{catalog_env}`"
+            )));
+        }
+
+        match pricing_mode {
+            PricingMode::Fixed => {
+                if input.amount_minor != catalog.amount_minor {
+                    return Err(BillingServiceError::InvalidRequest(format!(
+                        "checkout amount {} does not match catalog price amount {}",
+                        input.amount_minor, catalog.amount_minor
+                    )));
+                }
+                if input.amount_minor == 0 && !catalog.is_free {
+                    return Err(BillingServiceError::InvalidRequest(
+                        "checkout amount must be greater than zero for a paid plan".to_owned(),
+                    ));
+                }
+            }
+            PricingMode::PayWhatYouWant => {
+                if input.amount_minor < catalog.min_amount_minor {
+                    return Err(BillingServiceError::InvalidRequest(format!(
+                        "checkout amount {} is below minimum allowed amount {}",
+                        input.amount_minor, catalog.min_amount_minor
+                    )));
+                }
+                if catalog
+                    .max_amount_minor
+                    .is_some_and(|max| input.amount_minor > max)
+                {
+                    return Err(BillingServiceError::InvalidRequest(format!(
+                        "checkout amount {} exceeds maximum allowed amount {}",
+                        input.amount_minor,
+                        catalog.max_amount_minor.unwrap_or_default()
+                    )));
+                }
+            }
+        }
+
+        let lead_id = Uuid::now_v7();
+        let (raw_token, token_hash) = generate_public_lead_token()?;
+        let ip_hash = input
+            .ip_address
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(|ip| self.cipher.hash_scoped("public_lead_ip", ip));
+        let thanks_url = format!("/checkout/public/thanks/{raw_token}");
+        let currency_s = currency.as_str().to_owned();
+        let pricing_mode_s = pricing_mode_as_str(pricing_mode).to_owned();
+        let meta_json = if pricing_mode == PricingMode::PayWhatYouWant {
+            serde_json::json!({
+                "pricing_mode": "pay_what_you_want",
+                "suggested_amount_minor": catalog.amount_minor,
+                "provider_price_id": catalog.provider_price_id,
+            })
+        } else {
+            serde_json::json!({
+                "provider_price_id": catalog.provider_price_id,
+            })
+        };
+
+        let is_free_grant = (pricing_mode == PricingMode::PayWhatYouWant
+            && input.amount_minor == 0
+            && catalog.min_amount_minor == 0)
+            || (pricing_mode == PricingMode::Fixed && input.amount_minor == 0 && catalog.is_free);
+
+        if is_free_grant {
+            let plan_code_ins = catalog.plan_key;
+            let price_id_ins = catalog.price_id;
+            let token_hash_ins = token_hash;
+            let email_ins = email;
+            let name_ins = name;
+            let ip_hash_ins = ip_hash;
+            let marketing_consent = input.marketing_consent;
+
+            db::transaction(async move |tx| {
+                set_public_lead_token_hash_tx(tx, &token_hash_ins).await?;
+                db::query!(
+                    tx,
+                    "INSERT INTO billing_public_leads (
+                        id, email, name, plan_code, price_id, currency, amount_minor,
+                        pricing_mode, provider, environment, provider_checkout_id, status,
+                        download_token_hash, marketing_consent, ip_hash, metadata_json
+                    )
+                    VALUES (
+                        {lead_id}, {email_ins}, {name_ins}, {plan_code_ins}, {price_id_ins},
+                        {currency_s}, 0, {pricing_mode_s}, NULL, NULL, NULL, 'granted',
+                        {token_hash_ins}, {marketing_consent}, {ip_hash_ins}, {meta_json}
+                    )"
+                )
+                .statement()
+                .await?;
+                Ok(())
+            })
+            .await?;
+
+            return Ok(PublicCheckoutOutcome {
+                lead_id,
+                status: "granted".to_owned(),
+                thanks_url,
+                checkout_url: None,
+                qr_code: None,
+                provider: None,
+            });
+        }
+
+        // Paid public checkout (> $0).
+        if pricing_mode == PricingMode::PayWhatYouWant {
+            let min_psp_floor = if currency == CurrencyCode::BRL {
+                100
+            } else {
+                50
+            };
+            if input.amount_minor < min_psp_floor {
+                return Err(BillingServiceError::InvalidRequest(format!(
+                    "checkout amount {} {} is below minimum payable floor of {min_psp_floor} minor units",
+                    input.amount_minor,
+                    currency.as_str()
+                )));
+            }
+        }
+
+        let origin = input.app_origin.trim().trim_end_matches('/');
+        if !origin.starts_with("http://") && !origin.starts_with("https://") {
+            return Err(BillingServiceError::InvalidRequest(
+                "invalid app_origin URL".to_owned(),
+            ));
+        }
+
+        let payment_method = input.payment_method.unwrap_or(match catalog_provider {
+            BillingProviderId::AbacatePay | BillingProviderId::Woovi => {
+                PaymentMethodKind::PixManual
+            }
+            BillingProviderId::Stripe | BillingProviderId::Polar => PaymentMethodKind::Card,
+        });
+
+        let mut payer = input.payer.unwrap_or_default();
+        payer.email.clone_from(&email);
+        if payer.name.as_deref().is_none_or(|s| s.trim().is_empty()) {
+            payer.name.clone_from(&name);
+        }
+
+        let mut metadata = std::collections::BTreeMap::new();
+        metadata.insert("public_lead_id".to_owned(), lead_id.to_string());
+        if pricing_mode == PricingMode::PayWhatYouWant {
+            metadata.insert("pricing_mode".to_owned(), "pay_what_you_want".to_owned());
+            metadata.insert(
+                "suggested_amount_minor".to_owned(),
+                catalog.amount_minor.to_string(),
+            );
+        }
+
+        let checkout_req = CreateCheckoutRequest {
+            account_id: AccountId::from_uuid(lead_id),
+            plan_key: catalog.plan_key.clone(),
+            provider_price_id: catalog.provider_price_id.clone(),
+            interval: BillingInterval::OneTime,
+            amount: Money::new(input.amount_minor, currency),
+            payment_method,
+            trial_days: None,
+            success_url: format!("{origin}{thanks_url}"),
+            cancel_url: format!("{origin}/checkout/public"),
+            payer: Some(payer),
+            correlation_id: Some(format!("public_lead:{lead_id}")),
+            metadata,
+        };
+
+        let provider =
+            self.validate_provider_and_policy(catalog_provider, catalog_env, &checkout_req)?;
+
+        let provider_s = catalog_provider.as_str().to_owned();
+        let env_s = catalog_env.as_str().to_owned();
+        let plan_code_ins = catalog.plan_key;
+        let price_id_ins = catalog.price_id;
+        let amount_minor = input.amount_minor;
+        let marketing_consent = input.marketing_consent;
+        let token_hash_ins = token_hash.clone();
+        let email_ins = email;
+        let name_ins = name;
+        let ip_hash_ins = ip_hash;
+        let currency_ins = currency_s;
+        let pricing_mode_ins = pricing_mode_s;
+
+        db::transaction(async move |tx| {
+            set_public_lead_token_hash_tx(tx, &token_hash_ins).await?;
+            db::query!(
+                tx,
+                "INSERT INTO billing_public_leads (
+                    id, email, name, plan_code, price_id, currency, amount_minor,
+                    pricing_mode, provider, environment, provider_checkout_id, status,
+                    download_token_hash, marketing_consent, ip_hash, metadata_json
+                )
+                VALUES (
+                    {lead_id}, {email_ins}, {name_ins}, {plan_code_ins}, {price_id_ins},
+                    {currency_ins}, {amount_minor}, {pricing_mode_ins}, {provider_s}, {env_s}, NULL, 'pending',
+                    {token_hash_ins}, {marketing_consent}, {ip_hash_ins}, {meta_json}
+                )"
+            )
+            .statement()
+            .await?;
+            Ok(())
+        })
+        .await?;
+
+        match provider.create_checkout(checkout_req).await {
+            Ok(session) => {
+                let checkout_id = session.external_id.clone();
+                let token_hash_upd = token_hash;
+                db::transaction(async move |tx| {
+                    set_public_lead_token_hash_tx(tx, &token_hash_upd).await?;
+                    db::query!(
+                        tx,
+                        "UPDATE billing_public_leads
+                         SET provider_checkout_id = {checkout_id},
+                             updated_at = now()
+                         WHERE id = {lead_id}"
+                    )
+                    .statement()
+                    .await?;
+                    Ok(())
+                })
+                .await?;
+
+                Ok(PublicCheckoutOutcome {
+                    lead_id,
+                    status: "pending".to_owned(),
+                    thanks_url,
+                    checkout_url: Some(session.url),
+                    qr_code: session.qr_code,
+                    provider: Some(catalog_provider),
+                })
+            }
+            Err(err) => {
+                let token_hash_upd = token_hash;
+                let _ = db::transaction(async move |tx| {
+                    set_public_lead_token_hash_tx(tx, &token_hash_upd).await?;
+                    db::query!(
+                        tx,
+                        "UPDATE billing_public_leads
+                         SET status = 'failed',
+                             updated_at = now()
+                         WHERE id = {lead_id}
+                           AND status = 'pending'"
+                    )
+                    .statement()
+                    .await?;
+                    Ok(())
+                })
+                .await;
+                Err(err.into())
+            }
+        }
+    }
+
+    /// Look up a sanitized public lead grant by its opaque raw capability token.
+    ///
+    /// Scopes the PostgreSQL transaction to `app.public_lead_token_hash` so RLS
+    /// returns only the matching row and never exposes `download_token_hash` or
+    /// `ip_hash`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`BillingServiceError::Database`] on SQL or decode failure.
+    pub async fn get_public_lead_by_token(
+        &self,
+        raw_token: &str,
+    ) -> Result<Option<PublicLeadGrantDto>, BillingServiceError> {
+        let token = raw_token.trim();
+        if token.is_empty() || token.len() > 256 {
+            return Ok(None);
+        }
+        let token_hash = hash_public_lead_token(token);
+
+        let row_opt = db::transaction(async move |tx| {
+            set_public_lead_token_hash_tx(tx, &token_hash).await?;
+            db::query!(
+                tx,
+                "SELECT id, email, name, plan_code, currency, amount_minor,
+                        pricing_mode, provider, status, marketing_consent, created_at
+                 FROM billing_public_leads
+                 WHERE download_token_hash = {token_hash}
+                 LIMIT 1"
+            )
+            .select_one_as::<PublicLeadRow>()
+            .await
+        })
+        .await?;
+
+        let Some(row) = row_opt else {
+            return Ok(None);
+        };
+        let pricing_mode = parse_pricing_mode(&row.pricing_mode)?;
+        let provider = row
+            .provider
+            .map(|raw| raw.parse::<BillingProviderId>())
+            .transpose()
+            .map_err(BillingServiceError::Database)?;
+
+        Ok(Some(PublicLeadGrantDto {
+            lead_id: row.id.to_string(),
+            email: row.email,
+            name: row.name,
+            plan_code: row.plan_code,
+            currency: row.currency,
+            amount_minor: row.amount_minor,
+            pricing_mode: pricing_mode.into(),
+            provider,
+            status: row.status,
+            marketing_consent: row.marketing_consent,
+            created_at: IsoDateTime::from_timestamp(row.created_at),
+        }))
+    }
 }
 
 #[cfg(feature = "postgres")]
@@ -3564,5 +4380,76 @@ mod tests {
         assert!(!one_time_payment_grants_entitlement(
             PaymentStatus::Disputed
         ));
+    }
+
+    #[test]
+    fn hash_public_lead_token_is_lowercase_sha256_hex() {
+        let hash = hash_public_lead_token("tok_example_123");
+        assert_eq!(hash.len(), 64);
+        assert!(hash.chars().all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase()));
+        assert_eq!(hash, hash_public_lead_token("tok_example_123"));
+        assert_ne!(hash, hash_public_lead_token("tok_example_124"));
+    }
+
+    #[test]
+    fn is_valid_public_email_accepts_valid_and_rejects_malformed() {
+        assert!(is_valid_public_email("ada@example.test"));
+        assert!(is_valid_public_email("  Ada.Lovelace+tag@Sub.Example.TEST "));
+        for bad in [
+            "",
+            "   ",
+            "missing-at.example.test",
+            "two@@example.test",
+            ".leading@example.test",
+            "trailing.@example.test",
+            "double..dot@example.test",
+            "user@localhost",
+            "user@.example.test",
+            "user@example.test.",
+            "user@bad..example.test",
+            "has space@example.test",
+            "has\nctrl@example.test",
+        ] {
+            assert!(!is_valid_public_email(bad), "expected invalid: {bad:?}");
+        }
+        let too_long = format!("{}@example.test", "a".repeat(250));
+        assert!(!is_valid_public_email(&too_long));
+    }
+
+    #[test]
+    fn extract_public_lead_id_supports_all_provider_payload_shapes() {
+        let id = uuid::Uuid::nil();
+        assert_eq!(
+            extract_public_lead_id(&serde_json::json!({ "metadata": { "public_lead_id": id.to_string() } })),
+            Some(id)
+        );
+        assert_eq!(
+            extract_public_lead_id(&serde_json::json!({
+                "data": { "object": { "metadata": { "public_lead_id": id.to_string() } } }
+            })),
+            Some(id)
+        );
+        assert_eq!(
+            extract_public_lead_id(&serde_json::json!({
+                "data": { "metadata": { "public_lead_id": id.to_string() } }
+            })),
+            Some(id)
+        );
+        assert_eq!(
+            extract_public_lead_id(&serde_json::json!({
+                "charge": {
+                    "additionalInfo": [
+                        { "key": "other", "value": "x" },
+                        { "key": "public_lead_id", "value": id.to_string() }
+                    ]
+                }
+            })),
+            Some(id)
+        );
+        assert_eq!(
+            extract_public_lead_id(&serde_json::json!({ "metadata": { "public_lead_id": "not-a-uuid" } })),
+            None
+        );
+        assert_eq!(extract_public_lead_id(&serde_json::json!({})), None);
     }
 }
