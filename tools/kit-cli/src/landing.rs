@@ -33,7 +33,8 @@ const LANDING_CONFIG_RS: &str = r##"//! Compiled landing page reader and theme a
 
 use std::fs;
 use std::path::PathBuf;
-use std::sync::OnceLock;
+use std::sync::{Mutex, OnceLock};
+use std::time::SystemTime;
 
 /// Allowlisted theme attributes extracted from `public/landing/index.html`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -51,6 +52,19 @@ impl Default for LpThemeAttrs {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum FileStamp {
+    Missing,
+    Present { modified: SystemTime, len: u64 },
+}
+
+struct DebugCache {
+    path: PathBuf,
+    stamp: FileStamp,
+    html: Option<String>,
+    attrs: LpThemeAttrs,
+}
+
 fn landing_index_path() -> PathBuf {
     let base_path =
         std::env::var("APP_BASE_PATH").unwrap_or_else(|_| env!("CARGO_MANIFEST_DIR").to_owned());
@@ -61,15 +75,63 @@ fn read_landing_html_from_disk() -> Option<String> {
     fs::read_to_string(landing_index_path()).ok()
 }
 
+fn read_debug_cached() -> (Option<String>, LpThemeAttrs) {
+    static CACHE: Mutex<Option<DebugCache>> = Mutex::new(None);
+
+    let path = landing_index_path();
+    let current_stamp = match fs::metadata(&path) {
+        Ok(meta) => meta
+            .modified()
+            .ok()
+            .map(|modified| FileStamp::Present {
+                modified,
+                len: meta.len(),
+            }),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Some(FileStamp::Missing),
+        Err(_) => None,
+    };
+
+    if let Some(stamp) = current_stamp {
+        let guard = CACHE.lock().unwrap_or_else(|err| err.into_inner());
+        if let Some(cached) = guard.as_ref() {
+            if cached.path == path && cached.stamp == stamp {
+                return (cached.html.clone(), cached.attrs);
+            }
+        }
+    }
+
+    let html = if current_stamp == Some(FileStamp::Missing) {
+        None
+    } else {
+        fs::read_to_string(&path).ok()
+    };
+    let attrs = html
+        .as_deref()
+        .map_or_else(LpThemeAttrs::default, parse_theme_attrs);
+
+    if let Some(stamp) = current_stamp {
+        let mut guard = CACHE.lock().unwrap_or_else(|err| err.into_inner());
+        *guard = Some(DebugCache {
+            path,
+            stamp,
+            html: html.clone(),
+            attrs,
+        });
+    }
+
+    (html, attrs)
+}
+
 /// Return the compiled `public/landing/index.html`, if it has been built.
 ///
 /// Outside `APP_DEBUG=true`, the compiled document is cached in process memory
 /// on first read, matching Laravel Rust's root-view caching behavior. Restart
-/// the server after rebuilding `public/landing/` in production.
+/// the server after rebuilding `public/landing/` in production. When
+/// `APP_DEBUG=true`, the file is re-read only when its `(mtime, len)` changes.
 #[must_use]
 pub fn landing_html() -> Option<String> {
     if laravel::config().app.debug {
-        return read_landing_html_from_disk();
+        return read_debug_cached().0;
     }
     static CACHED: OnceLock<Option<String>> = OnceLock::new();
     CACHED.get_or_init(read_landing_html_from_disk).clone()
@@ -80,9 +142,7 @@ pub fn landing_html() -> Option<String> {
 #[must_use]
 pub fn theme_attrs() -> LpThemeAttrs {
     if laravel::config().app.debug {
-        return read_landing_html_from_disk()
-            .as_deref()
-            .map_or_else(LpThemeAttrs::default, parse_theme_attrs);
+        return read_debug_cached().1;
     }
     static CACHED: OnceLock<LpThemeAttrs> = OnceLock::new();
     *CACHED.get_or_init(|| {
@@ -244,14 +304,7 @@ mod tests {
 }
 "##;
 
-const WELCOME_HANDLER_RS: &str = r#"use kit_core::{ActorContext, ModuleRegistry, tenancy::AccountMode};
-use laravel::http::{Request, Response, StatusCode};
-use laravel::inertia::{self, Page, props};
-use laravel::view::Html;
-
-use crate::config::{kit, landing};
-
-/// The public landing page.
+const WELCOME_SHOW_FN_RS: &str = r#"/// The public landing page.
 ///
 /// Serves the compiled static SEO HTML (`public/landing/index.html`) for
 /// standard browser visits. Inertia SPA visits (`X-Inertia: true`) receive
@@ -272,50 +325,7 @@ pub async fn show(request: Request) -> Response {
         None => Response::new("Landing page has not been built yet. Run `npm run build`.")
             .with_status(StatusCode::SERVICE_UNAVAILABLE),
     }
-}
-
-/// The signed-in dashboard.
-///
-/// The page itself reads the shell props that
-/// `http::middleware::HandleInertiaRequests` shares on every response.
-pub async fn dashboard(request: Request) -> Page {
-    let actor = request
-        .extension::<ActorContext>()
-        .cloned()
-        .unwrap_or_default();
-    let (has_billing, has_tenancy) = match laravel::resolve::<ModuleRegistry>().await {
-        Ok(modules) => (modules.contains("billing"), modules.contains("tenancy")),
-        Err(_) => (false, false),
-    };
-
-    let can_access_billing = has_billing && actor.has_permission("billing.read");
-    let can_access_organization_settings = kit::ACCOUNT_MODE != AccountMode::PersonalOnly
-        && has_tenancy
-        && actor.has_permission("account.read");
-    let range = match query_param(request.uri().query(), "range") {
-        Some("7d") => "7d",
-        Some("90d") => "90d",
-        _ => "30d",
-    };
-    let metrics = crate::modules::registered::dashboard_metrics_json(&actor, range).await;
-
-    inertia::render(
-        "Dashboard",
-        props! {
-            canAccessBilling => can_access_billing,
-            canAccessOrganizationSettings => can_access_organization_settings,
-            metrics => metrics,
-        },
-    )
-}
-
-fn query_param<'a>(query: Option<&'a str>, name: &str) -> Option<&'a str> {
-    query?.split('&').find_map(|pair| {
-        let (key, value) = pair.split_once('=')?;
-        if key == name { Some(value) } else { None }
-    })
-}
-"#;
+}"#;
 
 const HANDLE_INERTIA_REQUESTS_RS: &str = r#"use kit_core::{
     ActorContext, FlashMessageDto, LocaleDto, ModuleRegistry, NavigationRegistry, ShellProps,
@@ -429,7 +439,7 @@ impl inertia::Middleware for HandleInertiaRequests {
 
 const GENERATED_LANDING_DOC: &str = r#"# Landing Page Integration
 
-This application was generated with `kit-cli new --landing`. The landing page compiler lives standalone in [`landing/`](../landing/) and is owned entirely by this repository.
+This application was generated with `kit-cli new --landing`. Only the standalone landing page compiler and assets (excluding the `originals/` design gallery and `*.test.mjs` tests) were copied into [`landing/`](../landing/) and are owned entirely by this repository.
 
 ## Build commands
 
@@ -498,14 +508,11 @@ pub fn stage_landing_integration(staged: &mut BTreeMap<String, Vec<u8>>) -> Resu
     patch_ignore_file(staged, ".dockerignore", "public/build/", "public/landing/")?;
     patch_app_html(staged)?;
     patch_config_mod(staged)?;
+    patch_welcome_handler(staged)?;
 
     staged.insert(
         "src/config/landing.rs".to_owned(),
         LANDING_CONFIG_RS.as_bytes().to_vec(),
-    );
-    staged.insert(
-        "src/http/handlers/welcome.rs".to_owned(),
-        WELCOME_HANDLER_RS.as_bytes().to_vec(),
     );
     staged.insert(
         "src/http/middleware/handle_inertia_requests.rs".to_owned(),
@@ -656,4 +663,149 @@ fn patch_config_mod(staged: &mut BTreeMap<String, Vec<u8>>) -> Result<(), KitErr
     }
     staged.insert("src/config/mod.rs".to_owned(), text.into_bytes());
     Ok(())
+}
+
+fn find_matching_brace(text: &str, open_brace_idx: usize) -> Option<usize> {
+    let mut depth = 0usize;
+    for (offset, ch) in text[open_brace_idx..].char_indices() {
+        match ch {
+            '{' => depth += 1,
+            '}' => {
+                depth = depth.checked_sub(1)?;
+                if depth == 0 {
+                    return Some(open_brace_idx + offset);
+                }
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+fn patch_welcome_handler(staged: &mut BTreeMap<String, Vec<u8>>) -> Result<(), KitError> {
+    let path = "src/http/handlers/welcome.rs";
+    let mut text = read_staged_utf8(staged, path)?;
+
+    if !text.contains("use laravel::http::{Request, Response, StatusCode};") {
+        let http_import = "use laravel::http::Request;";
+        if !text.contains(http_import) {
+            return Err(KitError::InvalidOption {
+                message: format!("template `{path}` is missing `{http_import}`"),
+            });
+        }
+        text = text.replacen(
+            http_import,
+            "use laravel::http::{Request, Response, StatusCode};",
+            1,
+        );
+    }
+
+    if !text.contains("use laravel::view::Html;") {
+        let inertia_import = "use laravel::inertia::{self, Page, props};";
+        if !text.contains(inertia_import) {
+            return Err(KitError::InvalidOption {
+                message: format!("template `{path}` is missing `{inertia_import}`"),
+            });
+        }
+        text = text.replacen(
+            inertia_import,
+            &format!("{inertia_import}\nuse laravel::view::Html;"),
+            1,
+        );
+    }
+
+    if !text.contains("use crate::config::{kit, landing};") {
+        let kit_import = "use crate::config::kit;";
+        if !text.contains(kit_import) {
+            return Err(KitError::InvalidOption {
+                message: format!("template `{path}` is missing `{kit_import}`"),
+            });
+        }
+        text = text.replacen(kit_import, "use crate::config::{kit, landing};", 1);
+    }
+
+    if !text.contains("pub async fn show(request: Request) -> Response {") {
+        let doc_and_sig = "/// The public landing page.\npub async fn show() -> Page {";
+        let sig_only = "pub async fn show() -> Page {";
+        let (replace_start, sig_start) = if let Some(idx) = text.find(doc_and_sig) {
+            (idx, idx + "/// The public landing page.\n".len())
+        } else if let Some(idx) = text.find(sig_only) {
+            (idx, idx)
+        } else {
+            return Err(KitError::InvalidOption {
+                message: format!("template `{path}` is missing `{sig_only}`"),
+            });
+        };
+        let open_brace = sig_start + sig_only.len() - 1;
+        let close_brace = find_matching_brace(&text, open_brace).ok_or_else(|| {
+            KitError::InvalidOption {
+                message: format!("template `{path}` has an unclosed `{sig_only}` block"),
+            }
+        })?;
+        text.replace_range(replace_start..=close_brace, WELCOME_SHOW_FN_RS);
+    }
+
+    staged.insert(path.to_owned(), text.into_bytes());
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeMap;
+
+    use super::patch_welcome_handler;
+
+    const VUE_WELCOME_RS: &str =
+        include_str!("../../../templates/vue-shell/src/http/handlers/welcome.rs");
+
+    #[test]
+    fn patch_welcome_handler_updates_show_and_preserves_rest_verbatim() {
+        let mut staged = BTreeMap::new();
+        staged.insert(
+            "src/http/handlers/welcome.rs".to_owned(),
+            VUE_WELCOME_RS.as_bytes().to_vec(),
+        );
+
+        patch_welcome_handler(&mut staged).expect("patch welcome.rs");
+        let patched = String::from_utf8(staged["src/http/handlers/welcome.rs"].clone())
+            .expect("valid UTF-8");
+
+        assert!(patched.contains("use laravel::http::{Request, Response, StatusCode};"));
+        assert!(patched.contains("use laravel::view::Html;"));
+        assert!(patched.contains("use crate::config::{kit, landing};"));
+        assert!(!patched.contains("pub async fn show() -> Page {"));
+        assert!(patched.contains("pub async fn show(request: Request) -> Response {"));
+        assert!(patched.contains("x-inertia-location"));
+        assert!(patched.contains("landing::landing_html()"));
+        assert!(patched.contains("StatusCode::SERVICE_UNAVAILABLE"));
+
+        // `dashboard()` and `query_param()` must remain byte-for-byte identical.
+        let marker = "/// The signed-in dashboard.";
+        let original_tail = VUE_WELCOME_RS
+            .split_once(marker)
+            .expect("template contains dashboard")
+            .1;
+        let patched_tail = patched
+            .split_once(marker)
+            .expect("patched contains dashboard")
+            .1;
+        assert_eq!(patched_tail, original_tail);
+
+        // Calling again is a no-op.
+        patch_welcome_handler(&mut staged).expect("idempotent re-patch");
+        let repatched = String::from_utf8(staged["src/http/handlers/welcome.rs"].clone())
+            .expect("valid UTF-8");
+        assert_eq!(repatched, patched);
+    }
+
+    #[test]
+    fn patch_welcome_handler_errors_when_show_missing() {
+        let mut staged = BTreeMap::new();
+        staged.insert(
+            "src/http/handlers/welcome.rs".to_owned(),
+            b"use laravel::http::Request;\nuse laravel::inertia::{self, Page, props};\nuse crate::config::kit;\n"
+                .to_vec(),
+        );
+        assert!(patch_welcome_handler(&mut staged).is_err());
+    }
 }

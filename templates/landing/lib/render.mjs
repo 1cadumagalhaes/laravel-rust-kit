@@ -898,7 +898,7 @@ function renderWaitlistConversion(waitlist) {
   const method = (waitlist.method || 'post').toLowerCase();
   const formAttrs = isDemo
     ? 'data-lp-form data-demo="true"'
-    : `method="${escapeAttr(method)}" action="${escapeAttr(waitlist.action)}" data-lp-form data-demo="false"`;
+    : `method="${escapeAttr(method)}" action="${escapeAttr(sanitizeHref(waitlist.action, '#'))}" data-lp-form data-demo="false"`;
   const submitBtn = isDemo
     ? `<button type="submit" class="btn btn-primary" disabled data-demo-submit>${escapeHtml(waitlist.submitLabel)}</button>`
     : `<button type="submit" class="btn btn-primary">${escapeHtml(waitlist.submitLabel)}</button>`;
@@ -981,7 +981,7 @@ function renderLeadConversion(lead) {
   const method = (lead.method || 'post').toLowerCase();
   const formAttrs = isDemo
     ? 'data-lp-form data-demo="true"'
-    : `method="${escapeAttr(method)}" action="${escapeAttr(lead.action)}" data-lp-form data-demo="false"`;
+    : `method="${escapeAttr(method)}" action="${escapeAttr(sanitizeHref(lead.action, '#'))}" data-lp-form data-demo="false"`;
   const submitBtn = isDemo
     ? `<button type="submit" class="btn btn-primary" disabled data-demo-submit>${escapeHtml(lead.submitLabel)}</button>`
     : `<button type="submit" class="btn btn-primary">${escapeHtml(lead.submitLabel)}</button>`;
@@ -1090,7 +1090,7 @@ function renderSaleConversion(sale) {
           .map((plan) => {
             const hasLiveCheckout = !isDemo && isHttpsUrl(plan.checkoutUrl);
             const cta = hasLiveCheckout
-              ? `<a class="btn ${plan.recommended ? 'btn-primary' : 'btn-secondary'}" href="${escapeAttr(plan.checkoutUrl)}" rel="noopener noreferrer">${escapeHtml(plan.ctaLabel)}</a>`
+              ? `<a class="btn ${plan.recommended ? 'btn-primary' : 'btn-secondary'}" href="${escapeAttr(sanitizeHref(plan.checkoutUrl, '#demo-checkout-status'))}" rel="noopener noreferrer">${escapeHtml(plan.ctaLabel)}</a>`
               : `<a class="btn ${plan.recommended ? 'btn-primary' : 'btn-secondary'}" href="#demo-checkout-status" data-demo-checkout data-plan-name="${escapeAttr(plan.name)}" data-status-id="demo-checkout-status">${escapeHtml(plan.ctaLabel)}</a>`;
             return `<article class="plan-card${plan.recommended ? ' plan-card--recommended' : ''}">
           <div class="plan-head">
@@ -1186,7 +1186,7 @@ function buildStructuredData(config) {
 /**
  * Render a full standalone HTML5 landing page document.
  * @param {import('../types.d.ts').LandingConfig} rawConfig
- * @param {{ assetBase?: string, noindex?: boolean, extraHead?: string }} [options]
+ * @param {{ assetBase?: string, noindex?: boolean }} [options]
  */
 export function renderPage(rawConfig, options = {}) {
   const config = validateConfig(rawConfig);
@@ -1237,7 +1237,6 @@ export function renderPage(rawConfig, options = {}) {
   <link rel="stylesheet" href="${escapeAttr(`${assetBase}assets/theme.css`)}">
   <link rel="stylesheet" href="${escapeAttr(`${assetBase}assets/landing.css`)}">
   <script type="application/ld+json">${safeJsonForScript(buildStructuredData(config))}</script>
-  ${options.extraHead || ''}
 </head>
 <body>
   <a class="skip-link" href="#main">Skip to content</a>

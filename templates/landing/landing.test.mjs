@@ -10,6 +10,7 @@ import { promisify } from 'node:util';
 import vm from 'node:vm';
 
 import { buildLanding, DEFAULT_CONFIG, renderPage, validateConfig } from './build.mjs';
+import { sanitizeHref } from './lib/html.mjs';
 import { VALID_MODES, VALID_THEMES } from './lib/validate.mjs';
 
 const execFileAsync = promisify(execFile);
@@ -686,6 +687,37 @@ test('reordering and omitting sections plus XSS escaping work cleanly', () => {
   assert.match(html, /&lt;script&gt;alert\(1\)&lt;\/script&gt;/);
   assert.doesNotMatch(html, /javascript:alert/);
   assertStrictCspAndNoExternalAssets(html, 'xss-escaped');
+});
+
+test('unsafe schemes in waitlist, lead, and checkout URLs are neutralized and rejected', () => {
+  for (const unsafe of ['javascript:alert(1)', 'data:text/html,<script>alert(1)</script>', 'vbscript:msgbox(1)', '//evil.example/steal']) {
+    assert.equal(sanitizeHref(unsafe, '#'), '#', `sanitizeHref must neutralize ${unsafe}`);
+    assert.equal(
+      sanitizeHref(unsafe, '#demo-checkout-status'),
+      '#demo-checkout-status',
+      `sanitizeHref must neutralize checkout ${unsafe}`,
+    );
+  }
+  assert.equal(sanitizeHref('/api/waitlist', '#'), '/api/waitlist');
+  assert.equal(sanitizeHref('https://pay.example.com/checkout', '#'), 'https://pay.example.com/checkout');
+
+  const badWaitlist = structuredClone(DEFAULT_CONFIG);
+  badWaitlist.mode = 'waitlist';
+  badWaitlist.conversion.waitlist.demo = false;
+  badWaitlist.conversion.waitlist.action = 'javascript:alert(1)';
+  assert.throws(() => renderPage(badWaitlist), /conversion\.waitlist\.action/);
+
+  const badLead = structuredClone(DEFAULT_CONFIG);
+  badLead.mode = 'lead';
+  badLead.conversion.lead.demo = false;
+  badLead.conversion.lead.action = 'javascript:alert(2)';
+  assert.throws(() => renderPage(badLead), /conversion\.lead\.action/);
+
+  const badSale = structuredClone(DEFAULT_CONFIG);
+  badSale.mode = 'sale';
+  badSale.conversion.sale.demo = false;
+  badSale.conversion.sale.plans[0].checkoutUrl = 'javascript:alert(3)';
+  assert.throws(() => renderPage(badSale), /checkoutUrl/);
 });
 
 test('theme.css maps all app shell CSS variables and satisfies WCAG 2.2 AA contrast', async () => {

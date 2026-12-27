@@ -1622,6 +1622,26 @@ fn landing_opt_in_default_off_unchanged() {
     assert!(welcome.contains("inertia::render("));
     assert!(welcome.contains("\"Welcome\""));
     assert!(!welcome.contains("landing::landing_html"));
+
+    let status = stdout_json(&run_cli(&[
+        "status",
+        "--app",
+        app_dir.to_str().unwrap(),
+        "--json",
+    ]));
+    assert_eq!(status["landing"], false);
+
+    let doctor = stdout_json(&run_cli(&[
+        "doctor",
+        "--app",
+        app_dir.to_str().unwrap(),
+        "--json",
+    ]));
+    let checks = doctor["checks"].as_array().expect("doctor checks array");
+    assert!(
+        !checks.iter().any(|check| check["id"] == "landing_page"),
+        "doctor must omit landing_page check when landing is disabled"
+    );
 }
 
 #[test]
@@ -1691,6 +1711,14 @@ fn landing_opt_in_all_three_frontends() {
         assert!(
             !app_dir.join("public/landing").exists(),
             "{frontend}: kit new must not run Node or pre-emit public/landing"
+        );
+        assert!(
+            !app_dir.join("landing/originals").exists(),
+            "{frontend}: kit new must exclude landing/originals"
+        );
+        assert!(
+            !app_dir.join("landing/landing.test.mjs").exists(),
+            "{frontend}: kit new must exclude landing/landing.test.mjs"
         );
 
         let pkg: Value =
@@ -1776,6 +1804,33 @@ fn landing_opt_in_all_three_frontends() {
         let status = stdout_json(&run_cli(&["status", "--app", app_arg, "--json"]));
         assert_eq!(status["managedFilesClean"], true);
         assert_eq!(status["frontend"], frontend);
+        assert_eq!(status["landing"], true);
+
+        let status_text_out = run_cli(&["status", "--app", app_arg]);
+        assert!(
+            status_text_out.status.success(),
+            "status text failed for {frontend}"
+        );
+        assert!(
+            String::from_utf8_lossy(&status_text_out.stdout).contains("landing: enabled"),
+            "{frontend}: status text output must include `landing: enabled`"
+        );
+
+        let doctor = stdout_json(&run_cli(&["doctor", "--app", app_arg, "--json"]));
+        let landing_check = doctor["checks"]
+            .as_array()
+            .expect("doctor checks array")
+            .iter()
+            .find(|check| check["id"] == "landing_page")
+            .expect("doctor includes landing_page check");
+        assert_eq!(landing_check["status"], "warn");
+        assert!(
+            landing_check["message"]
+                .as_str()
+                .unwrap_or_default()
+                .contains("npm run build"),
+            "{frontend}: landing_page warning must hint `npm run build`"
+        );
 
         cargo_check_all_targets(&app_dir.join("Cargo.toml"), &target_dir, &app_name);
         maybe_run_npm_check(&app_dir, &app_name);

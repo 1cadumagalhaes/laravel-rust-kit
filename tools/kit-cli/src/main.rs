@@ -355,6 +355,9 @@ fn render_status_human(report: &StatusReport) -> String {
         "installed modules: {}\n",
         report.installed_modules.join(", ")
     ));
+    if report.landing {
+        out.push_str("landing: enabled\n");
+    }
     out.push_str(&format!(
         "managed files clean: {}\n",
         report.managed_files_clean
