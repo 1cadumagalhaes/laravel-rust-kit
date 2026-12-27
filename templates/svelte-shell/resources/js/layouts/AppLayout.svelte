@@ -2,6 +2,7 @@
   import { Link } from '@inertiajs/svelte';
   import { Bell, ChevronRight, ExternalLink, X } from '@lucide/svelte';
   import type { Snippet } from 'svelte';
+  import ChatWidget from '@/components/chat/ChatWidget.svelte';
   import AppSidebar from '@/components/shell/AppSidebar.svelte';
   import FlashBanner from '@/components/shell/FlashBanner.svelte';
   import { useI18n } from '@/lib/i18n.svelte';
@@ -76,6 +77,15 @@
   const isExternalToastHref = $derived(
     toastHref.startsWith('http://') || toastHref.startsWith('https://'),
   );
+
+  const showChatWidget = $derived.by(() => {
+    if (!shell.user) {
+      return false;
+    }
+    const cleanPath = shell.url.split('?')[0]?.split('#')[0] ?? '/';
+    const normalized = cleanPath.replace(/\/+$/, '') || '/';
+    return normalized !== '/chat' && !normalized.startsWith('/chat/');
+  });
 </script>
 
 <div class="flex min-h-dvh flex-col bg-sidebar text-foreground md:flex-row">
@@ -161,4 +171,8 @@
       </button>
     </div>
   </div>
+{/if}
+
+{#if showChatWidget}
+  <ChatWidget />
 {/if}
