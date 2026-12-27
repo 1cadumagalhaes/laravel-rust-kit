@@ -643,13 +643,16 @@ const adminNavItems = computed<NavLinkItem[]>(() => {
 const hasBillingModule = computed(
   () =>
     (shell.value.installedModules ?? []).includes('billing') ||
-    sortedNavigation.value.some((i) => normalizePath(i.href).startsWith('/billing')),
+    sortedNavigation.value.some((i) => pathMatches(normalizePath(i.href), '/billing')),
 );
 
 const hasPaidPlan = computed(() => {
   const propsRecord = (page.props ?? {}) as Record<string, unknown>;
   if (propsRecord.hasPaidPlan === true) {
     return true;
+  }
+  if (pathMatches(normalizePath(page.url ?? '/'), '/admin')) {
+    return false;
   }
   const subscriptions = propsRecord.subscriptions;
   if (!Array.isArray(subscriptions)) {
@@ -664,7 +667,7 @@ const hasPaidPlan = computed(() => {
   });
 });
 
-const isOnBillingRoute = computed(() => normalizePath(page.url ?? '/').startsWith('/billing'));
+const isOnBillingRoute = computed(() => pathMatches(normalizePath(page.url ?? '/'), '/billing'));
 
 const showUpgradeCue = computed(
   () =>

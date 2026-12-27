@@ -971,7 +971,7 @@ async function submitCheckout(): Promise<void> {
 </script>
 
 <template>
-  <AppLayout>
+  <AppLayout max-width="6xl">
     <Head :title="t('billing.plans.title')" />
 
     <div class="flex flex-col gap-6">

@@ -125,13 +125,13 @@ async function copyOutput(target: 'text' | 'source', content: string): Promise<v
   >
     <!-- Preview Controls Bar -->
     <div
-      class="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-muted/35 px-3 py-2.5 @[580px]:flex-nowrap"
+      class="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-muted/35 px-3 py-2.5 @[620px]:flex-nowrap"
     >
       <!-- Output Mode Segmented Tabs -->
       <div
         role="tablist"
         :aria-label="t('admin.mail.studio.modeLabel')"
-        class="inline-flex shrink-0 flex-wrap items-center gap-0.5 rounded-lg bg-muted p-0.5 @[580px]:flex-nowrap"
+        class="inline-flex shrink-0 flex-wrap items-center gap-0.5 rounded-lg bg-muted p-0.5 @[620px]:flex-nowrap"
       >
         <button
           v-for="tab in modeTabs"
@@ -155,7 +155,7 @@ async function copyOutput(target: 'text' | 'source', content: string): Promise<v
       </div>
 
       <!-- Status Pill + Viewport Switcher + Manual Refresh -->
-      <div class="flex shrink-0 flex-wrap items-center gap-2 @[580px]:flex-nowrap">
+      <div class="flex shrink-0 flex-wrap items-center gap-2 @[620px]:flex-nowrap">
         <span
           role="status"
           :class="[

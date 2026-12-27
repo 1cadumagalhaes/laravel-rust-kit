@@ -162,7 +162,7 @@ function formatLocaleLabel(loc: string): string {
       <div
         role="group"
         :aria-label="t('admin.mail.studio.templatesAria')"
-        class="flex min-w-0 flex-wrap items-center gap-1.5 py-0.5 lg:flex-nowrap lg:overflow-x-auto"
+        class="flex min-w-0 flex-wrap items-center gap-1.5 px-0.5 py-0.5 lg:flex-nowrap lg:overflow-x-auto"
       >
         <button
           v-for="item in props.templates"
