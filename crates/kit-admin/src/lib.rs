@@ -20,6 +20,7 @@ pub mod authz;
 pub mod dto;
 pub mod error;
 pub mod exports;
+pub mod mail_templates;
 pub mod provider;
 
 #[cfg(feature = "postgres")]

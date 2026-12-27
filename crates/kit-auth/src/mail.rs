@@ -13,6 +13,7 @@ use kit_core::mail::{
     AuthMailConfig, AuthMailDriver, AuthMailer, EmailVerificationMail, LaravelAuthMailer,
     MagicLinkMail, PasswordResetMail,
 };
+use kit_core::mail_postmark::{POSTMARK_DRIVER_NAME, PostmarkConfig, postmark_mailer_config};
 use kit_mail_smtp::SmtpConfig;
 use laravel::config::mail::{MailerConfig, Resend, Ses};
 use laravel::mail::Address;
@@ -21,7 +22,8 @@ use crate::error::AuthError;
 
 /// Configuration for the auth module's outbound mail.
 ///
-/// The `Debug` implementation redacts SMTP credentials and the Resend API key.
+/// The `Debug` implementation redacts SMTP credentials, the Resend API key,
+/// and the Postmark server token.
 #[derive(Clone)]
 pub struct AuthMailSettings {
     /// Driver and sender identity used by `LaravelAuthMailer`.
@@ -32,6 +34,8 @@ pub struct AuthMailSettings {
     pub resend_api_key: Option<String>,
     /// Optional Amazon SES region, used for [`AuthMailDriver::Ses`].
     pub ses_region: Option<String>,
+    /// Postmark server token, required for [`AuthMailDriver::Postmark`].
+    pub postmark_token: Option<String>,
 }
 
 impl fmt::Debug for AuthMailSettings {
@@ -44,6 +48,10 @@ impl fmt::Debug for AuthMailSettings {
                 &self.resend_api_key.as_ref().map(|_| "[redacted]"),
             )
             .field("ses_region", &self.ses_region)
+            .field(
+                "postmark_token",
+                &self.postmark_token.as_ref().map(|_| "[redacted]"),
+            )
             .finish()
     }
 }
@@ -55,6 +63,7 @@ impl AuthMailSettings {
             smtp: None,
             resend_api_key: None,
             ses_region: None,
+            postmark_token: None,
         }
     }
 
@@ -88,6 +97,15 @@ impl AuthMailSettings {
         Self {
             ses_region: Some(region.into()),
             ..Self::for_driver(AuthMailDriver::Ses, from)
+        }
+    }
+
+    /// Postmark settings.
+    #[must_use]
+    pub fn postmark(from: impl Into<String>, server_token: impl Into<String>) -> Self {
+        Self {
+            postmark_token: Some(server_token.into()),
+            ..Self::for_driver(AuthMailDriver::Postmark, from)
         }
     }
 
@@ -140,6 +158,19 @@ impl AuthMailSettings {
                 }) {
                     return Err(AuthError::InvalidConfig(
                         "ses region must be non-empty without whitespace or control characters"
+                            .to_owned(),
+                    ));
+                }
+            }
+            AuthMailDriver::Postmark => {
+                let token = self.postmark_token.as_deref().ok_or_else(|| {
+                    AuthError::InvalidConfig("postmark driver requires a server token".to_owned())
+                })?;
+                if token.trim().is_empty()
+                    || token.chars().any(|c| c.is_whitespace() || c.is_control())
+                {
+                    return Err(AuthError::InvalidConfig(
+                        "postmark server token must be non-empty without whitespace or control characters"
                             .to_owned(),
                     ));
                 }
@@ -209,6 +240,15 @@ pub fn configure_auth_mail(
             }
             config.mail.add_mailer("ses", ses);
             config.mail.default = "ses".to_owned();
+        }
+        AuthMailDriver::Postmark => {
+            let token = settings.postmark_token.as_deref().ok_or_else(|| {
+                AuthError::InvalidConfig("postmark driver requires a server token".to_owned())
+            })?;
+            config
+                .mail
+                .add_mailer(POSTMARK_DRIVER_NAME, postmark_mailer_config(PostmarkConfig::new(token)));
+            config.mail.default = POSTMARK_DRIVER_NAME.to_owned();
         }
         AuthMailDriver::Custom(name) => {
             if !config.mail.mailers.contains_key(name.as_str()) {
@@ -299,5 +339,92 @@ impl AuthMailService {
             .send_magic_link(mail)
             .await
             .map_err(|error| AuthError::Mail(error.to_string()))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use laravel::config::Env;
+
+    use super::*;
+
+    const SERVER_TOKEN: &str = "PM-SERVER-TOKEN-SENTINEL-9f3a";
+
+    #[test]
+    fn postmark_settings_select_the_driver_and_redact_the_token() {
+        let settings = AuthMailSettings::postmark("auth@example.test", SERVER_TOKEN);
+        assert_eq!(settings.mail.driver, AuthMailDriver::Postmark);
+        assert_eq!(settings.mail.driver.mailer_name(), POSTMARK_DRIVER_NAME);
+        assert_eq!(settings.postmark_token.as_deref(), Some(SERVER_TOKEN));
+        assert!(settings.validate().is_ok());
+
+        let debug = format!("{settings:?}");
+        assert!(!debug.contains(SERVER_TOKEN), "{debug}");
+        assert!(debug.contains("[redacted]"), "{debug}");
+        assert!(debug.contains("auth@example.test"), "{debug}");
+
+        // A driver constructed through `for_driver` starts with no secrets.
+        let log = AuthMailSettings::log("auth@example.test");
+        assert!(log.postmark_token.is_none());
+        assert!(log.resend_api_key.is_none());
+        assert!(log.smtp.is_none());
+        assert!(log.ses_region.is_none());
+    }
+
+    #[test]
+    fn postmark_validation_fails_closed_without_a_usable_token() {
+        let missing = AuthMailSettings {
+            postmark_token: None,
+            ..AuthMailSettings::postmark("auth@example.test", SERVER_TOKEN)
+        };
+        let error = missing
+            .validate()
+            .expect_err("postmark needs a server token");
+        assert!(error.to_string().contains("server token"), "{error}");
+        assert!(configure_auth_mail_into_default(&missing).is_err());
+
+        for token in ["", "   ", "tok en", "tok\ten", "tok\nen"] {
+            let settings = AuthMailSettings::postmark("auth@example.test", token);
+            assert!(
+                settings.validate().is_err(),
+                "{token:?} must be rejected"
+            );
+        }
+    }
+
+    fn configure_auth_mail_into_default(
+        settings: &AuthMailSettings,
+    ) -> Result<(), AuthError> {
+        let mut config = laravel::config::Config::from_env(&Env::default());
+        configure_auth_mail(&mut config, settings)
+    }
+
+    #[test]
+    fn configure_auth_mail_registers_the_postmark_mailer_as_default() {
+        let settings = AuthMailSettings::postmark("auth@example.test", SERVER_TOKEN)
+            .with_from_name("Kit Auth");
+        let mut config = laravel::config::Config::from_env(&Env::default());
+
+        configure_auth_mail(&mut config, &settings).expect("configure postmark mail");
+
+        assert_eq!(config.mail.default, POSTMARK_DRIVER_NAME);
+        assert_eq!(
+            config
+                .mail
+                .mailers
+                .get(POSTMARK_DRIVER_NAME)
+                .map(|mailer| mailer.driver()),
+            Some(POSTMARK_DRIVER_NAME)
+        );
+        assert_eq!(config.mail.from.email(), "auth@example.test");
+        assert_eq!(config.mail.from.name(), Some("Kit Auth"));
+
+        // The server token must not reach the config's `Debug` output.
+        let debug = format!("{:?}", config.mail.mailers);
+        assert!(!debug.contains(SERVER_TOKEN), "{debug}");
+
+        // The auth mailer built from the same settings names the postmark mailer.
+        let mailer = AuthMailService::from_config(settings.mail.clone()).expect("a valid mailer");
+        assert_eq!(format!("{mailer:?}"), "AuthMailService { mailer: \"postmark\" }");
     }
 }
