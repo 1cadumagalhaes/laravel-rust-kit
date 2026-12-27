@@ -5,6 +5,7 @@ import { Bell, ChevronRight, ExternalLink, X } from 'lucide-vue-next';
 import AppSidebar from '@/components/shell/AppSidebar.vue';
 import ConsentBanner from '@/components/privacy/ConsentBanner.vue';
 import FlashBanner from '@/components/shell/FlashBanner.vue';
+import PullToRefresh from '@/components/shell/PullToRefresh.vue';
 import ChatWidget from '@/components/chat/ChatWidget.vue';
 import { useI18n } from '@/composables/useI18n';
 import { useShell } from '@/composables/useShell';
@@ -103,6 +104,7 @@ const isExternalToastHref = computed(
       <div
         class="flex min-h-0 flex-1 flex-col bg-background md:rounded-xl md:border md:border-sidebar-border/80 md:shadow-2xs"
       >
+        <PullToRefresh />
         <FlashBanner class="mx-4 mt-4 sm:mx-6" />
 
         <main

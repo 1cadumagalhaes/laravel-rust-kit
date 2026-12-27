@@ -591,6 +591,32 @@ function resolveActiveTheme(): 'light' | 'dark' {
   return preference.value;
 }
 
+function syncThemeColorMeta(): void {
+  if (typeof document === 'undefined') {
+    return;
+  }
+  const presetMeta =
+    THEME_PRESETS.find((entry) => entry.id === presetState.value) ?? DEFAULT_THEME_PRESET;
+  const color = presetMeta[resolveActiveTheme()].background;
+  document.documentElement.style.backgroundColor = color;
+
+  const head = document.head;
+  if (!head) {
+    return;
+  }
+  const metas = Array.from(head.querySelectorAll('meta[name="theme-color"]'));
+  const primary = metas[0] ?? document.createElement('meta');
+  primary.setAttribute('name', 'theme-color');
+  primary.setAttribute('content', color);
+  primary.removeAttribute('media');
+  if (!primary.parentNode) {
+    head.appendChild(primary);
+  }
+  for (let i = 1; i < metas.length; i += 1) {
+    metas[i]?.remove();
+  }
+}
+
 function applyThemeToDocument(): void {
   if (typeof document === 'undefined') {
     return;
@@ -600,6 +626,7 @@ function applyThemeToDocument(): void {
   root.classList.toggle('dark', resolved === 'dark');
   root.classList.toggle('light', resolved === 'light');
   root.style.colorScheme = resolved;
+  syncThemeColorMeta();
 }
 
 function applyPresetToDocument(): void {
@@ -607,6 +634,7 @@ function applyPresetToDocument(): void {
     return;
   }
   document.documentElement.dataset.theme = presetState.value;
+  syncThemeColorMeta();
 }
 
 function applyStyleAxesToDocument(): void {

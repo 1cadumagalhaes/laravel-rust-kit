@@ -16,6 +16,26 @@
 import { escapeAttr, escapeHtml, formatAttrs, isHttpsUrl, safeId, safeJsonForScript, sanitizeHref } from './html.mjs';
 import { normalizeAssetBase, resolveSections, VALID_SECTIONS, validateConfig } from './validate.mjs';
 
+const THEME_COLORS = {
+  precision: { light: '#f6f8fc', dark: '#05070e' },
+  editorial: { light: '#f7f5f0', dark: '#131210' },
+  playful: { light: '#faf8f4', dark: '#141210' },
+};
+
+function renderThemeColorMeta(theme, defaultScheme) {
+  const palette = THEME_COLORS[theme] ?? THEME_COLORS.precision;
+  if (defaultScheme === 'light') {
+    return `<meta name="theme-color" content="${palette.light}">`;
+  }
+  if (defaultScheme === 'dark') {
+    return `<meta name="theme-color" content="${palette.dark}">`;
+  }
+  return [
+    `<meta name="theme-color" content="${palette.light}" media="(prefers-color-scheme: light)">`,
+    `<meta name="theme-color" content="${palette.dark}" media="(prefers-color-scheme: dark)">`,
+  ].join('\n  ');
+}
+
 const PRECISION_LAYERS = [
   { id: 'shell', label: 'Inertia Shell', title: 'Vue 3.5 · React 19 · Svelte 5', detail: 'Source-owned pages sharing one design token contract and layout shell.', x: '68%', y: '17%' },
   { id: 'dto', label: 'Typed DTO Bridge', title: 'Rust → TypeScript Contracts', detail: 'Generated Inertia prop shapes eliminate silent JSON drift across frontends.', x: '18%', y: '34%' },
@@ -1539,11 +1559,14 @@ export function renderPage(rawConfig, options = {}) {
     metaTags.push(`<meta property="og:image" content="${escapeAttr(config.seo.ogImage)}">`);
   }
 
+  const themeColorMeta = renderThemeColorMeta(config.theme, config.defaultScheme);
+
   return `<!doctype html>
 <html lang="${escapeAttr(config.seo.lang)}" data-lp-theme="${escapeAttr(config.theme)}" data-lp-mode="${escapeAttr(config.mode)}" data-default-scheme="${escapeAttr(config.defaultScheme)}"${rootSchemeClass}>
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  ${themeColorMeta}
   <title>${escapeHtml(config.seo.title)}</title>
   ${metaTags.join('\n  ')}
   <link rel="icon" type="image/svg+xml" href="${escapeAttr(`${assetBase}assets/favicon.svg`)}">

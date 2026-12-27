@@ -1525,3 +1525,180 @@ test('review regressions: PWYW min=0 with allowZero, human aria-labels, partial 
   assert.equal(amountInput.getAttribute('aria-invalid'), null, 'preset click must clear aria-invalid');
   assert.equal(amountErr.textContent, '', 'preset click must clear prior error message');
 });
+
+test('renderPage emits theme-accurate meta theme-color for every theme and defaultScheme', () => {
+  const expected = {
+    precision: { light: '#f6f8fc', dark: '#05070e' },
+    editorial: { light: '#f7f5f0', dark: '#131210' },
+    playful: { light: '#faf8f4', dark: '#141210' },
+  };
+
+  for (const theme of VALID_THEMES) {
+    const lightCfg = structuredClone(DEFAULT_CONFIG);
+    lightCfg.theme = theme;
+    lightCfg.defaultScheme = 'light';
+    const lightHtml = renderPage(lightCfg);
+    const lightTags = lightHtml.match(/<meta\s+name="theme-color"[^>]*>/gi) || [];
+    assert.equal(lightTags.length, 1, `${theme}/light must emit a single theme-color tag`);
+    assert.equal(
+      lightTags[0],
+      `<meta name="theme-color" content="${expected[theme].light}">`,
+      `${theme}/light theme-color mismatch`,
+    );
+
+    const darkCfg = structuredClone(DEFAULT_CONFIG);
+    darkCfg.theme = theme;
+    darkCfg.defaultScheme = 'dark';
+    const darkHtml = renderPage(darkCfg);
+    const darkTags = darkHtml.match(/<meta\s+name="theme-color"[^>]*>/gi) || [];
+    assert.equal(darkTags.length, 1, `${theme}/dark must emit a single theme-color tag`);
+    assert.equal(
+      darkTags[0],
+      `<meta name="theme-color" content="${expected[theme].dark}">`,
+      `${theme}/dark theme-color mismatch`,
+    );
+
+    const systemCfg = structuredClone(DEFAULT_CONFIG);
+    systemCfg.theme = theme;
+    systemCfg.defaultScheme = 'system';
+    const systemHtml = renderPage(systemCfg);
+    const systemTags = systemHtml.match(/<meta\s+name="theme-color"[^>]*>/gi) || [];
+    assert.equal(systemTags.length, 2, `${theme}/system must emit media-scoped light and dark tags`);
+    assert.equal(
+      systemTags[0],
+      `<meta name="theme-color" content="${expected[theme].light}" media="(prefers-color-scheme: light)">`,
+      `${theme}/system light tag mismatch`,
+    );
+    assert.equal(
+      systemTags[1],
+      `<meta name="theme-color" content="${expected[theme].dark}" media="(prefers-color-scheme: dark)">`,
+      `${theme}/system dark tag mismatch`,
+    );
+    assertStrictCspAndNoExternalAssets(systemHtml, `${theme}/system theme-color`);
+  }
+});
+
+test('theme-init.js and landing.js sync a single theme-color meta and root backgroundColor', async () => {
+  const initSrc = await readFile(path.join(MODULE_DIR, 'src', 'theme-init.js'), 'utf8');
+  const landingSrc = await readFile(path.join(MODULE_DIR, 'src', 'landing.js'), 'utf8');
+
+  function makeDom({ theme, defaultScheme, preference, initialMetas }) {
+    const classes = new Set();
+    const root = createVmElement('html', {
+      'data-lp-theme': theme,
+      'data-default-scheme': defaultScheme,
+      ...(preference ? { 'data-scheme-preference': preference } : {}),
+    });
+    root.classList = {
+      contains: (cls) => classes.has(cls),
+      toggle: (cls, force) => {
+        if (force) classes.add(cls);
+        else classes.delete(cls);
+      },
+    };
+    const metas = initialMetas.map((attrs) => {
+      const m = createVmElement('meta', attrs);
+      m.remove = () => {
+        const idx = metas.indexOf(m);
+        if (idx >= 0) metas.splice(idx, 1);
+      };
+      return m;
+    });
+    const head = {
+      querySelectorAll: (sel) => (sel === 'meta[name="theme-color"]' ? [...metas] : []),
+      appendChild: (el) => {
+        el.remove = () => {
+          const idx = metas.indexOf(el);
+          if (idx >= 0) metas.splice(idx, 1);
+        };
+        metas.push(el);
+        return el;
+      },
+    };
+    const doc = {
+      documentElement: root,
+      head,
+      createElement: (tag) => createVmElement(tag),
+      getElementById: () => null,
+      querySelector: () => null,
+      querySelectorAll: () => [],
+    };
+    return { root, metas, doc };
+  }
+
+  // 1. theme-init.js consolidates media-scoped duplicates for editorial dark
+  const initDom = makeDom({
+    theme: 'editorial',
+    defaultScheme: 'system',
+    initialMetas: [
+      { name: 'theme-color', content: '#f7f5f0', media: '(prefers-color-scheme: light)' },
+      { name: 'theme-color', content: '#131210', media: '(prefers-color-scheme: dark)' },
+    ],
+  });
+  vm.runInNewContext(initSrc, {
+    document: initDom.doc,
+    window: {
+      localStorage: { getItem: () => 'dark' },
+      matchMedia: () => ({ matches: false }),
+    },
+  });
+  assert.equal(initDom.root.style.backgroundColor, '#131210');
+  assert.equal(initDom.metas.length, 1, 'theme-init.js must remove duplicate theme-color tags');
+  assert.equal(initDom.metas[0].getAttribute('content'), '#131210');
+  assert.equal(initDom.metas[0].getAttribute('media'), null);
+
+  // 2. landing.js updates backgroundColor and meta when toggling scheme for playful
+  const toggleBtn = createVmElement('button', { 'data-scheme-toggle': '' });
+  const toggleDom = makeDom({
+    theme: 'playful',
+    defaultScheme: 'light',
+    preference: 'light',
+    initialMetas: [
+      { name: 'theme-color', content: '#faf8f4', media: '(prefers-color-scheme: light)' },
+      { name: 'theme-color', content: '#141210', media: '(prefers-color-scheme: dark)' },
+    ],
+  });
+  toggleDom.doc.querySelectorAll = (sel) => (sel === '[data-scheme-toggle]' ? [toggleBtn] : []);
+
+  vm.runInNewContext(landingSrc, {
+    document: toggleDom.doc,
+    window: {
+      localStorage: { setItem: () => {} },
+      matchMedia: () => ({ matches: false, addEventListener: () => {} }),
+      setTimeout: () => {},
+    },
+    navigator: {},
+    URL,
+  });
+  assert.equal(toggleDom.root.style.backgroundColor, '#faf8f4');
+  assert.equal(toggleDom.metas.length, 1);
+  assert.equal(toggleDom.metas[0].getAttribute('content'), '#faf8f4');
+  assert.equal(toggleDom.metas[0].getAttribute('media'), null);
+
+  toggleBtn.dispatch('click');
+  assert.equal(toggleDom.root.style.backgroundColor, '#141210');
+  assert.equal(toggleDom.metas.length, 1);
+  assert.equal(toggleDom.metas[0].getAttribute('content'), '#141210');
+  assert.equal(toggleDom.metas[0].getAttribute('media'), null);
+
+  // 3. landing.js creates meta if head had none (precision dark)
+  const emptyDom = makeDom({
+    theme: 'precision',
+    defaultScheme: 'dark',
+    preference: 'dark',
+    initialMetas: [],
+  });
+  vm.runInNewContext(landingSrc, {
+    document: emptyDom.doc,
+    window: {
+      localStorage: { setItem: () => {} },
+      matchMedia: () => ({ matches: true, addEventListener: () => {} }),
+      setTimeout: () => {},
+    },
+    navigator: {},
+    URL,
+  });
+  assert.equal(emptyDom.root.style.backgroundColor, '#05070e');
+  assert.equal(emptyDom.metas.length, 1);
+  assert.equal(emptyDom.metas[0].getAttribute('content'), '#05070e');
+});

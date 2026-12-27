@@ -7,9 +7,46 @@
   'use strict';
 
   var STORAGE_KEY = 'lrk-landing:scheme';
+  var THEME_COLORS = {
+    precision: { light: '#f6f8fc', dark: '#05070e' },
+    editorial: { light: '#f7f5f0', dark: '#131210' },
+    playful: { light: '#faf8f4', dark: '#141210' },
+  };
   var prefersReducedMotion =
     typeof window.matchMedia === 'function' &&
     window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+  function syncThemeColor(resolved) {
+    var root = document.documentElement;
+    var theme = root.getAttribute('data-lp-theme') || 'precision';
+    var palette = THEME_COLORS[theme] || THEME_COLORS.precision;
+    var color = resolved === 'dark' ? palette.dark : palette.light;
+    root.style.backgroundColor = color;
+
+    var head = document.head;
+    if (!head || typeof head.querySelectorAll !== 'function') {
+      return;
+    }
+    var metas = Array.prototype.slice.call(head.querySelectorAll('meta[name="theme-color"]'));
+    var primary = metas[0];
+    if (!primary) {
+      if (typeof document.createElement !== 'function' || typeof head.appendChild !== 'function') {
+        return;
+      }
+      primary = document.createElement('meta');
+      primary.setAttribute('name', 'theme-color');
+      head.appendChild(primary);
+    }
+    primary.setAttribute('content', color);
+    primary.removeAttribute('media');
+    for (var i = 1; i < metas.length; i += 1) {
+      if (typeof metas[i].remove === 'function') {
+        metas[i].remove();
+      } else if (typeof head.removeChild === 'function') {
+        head.removeChild(metas[i]);
+      }
+    }
+  }
 
   function getResolvedScheme() {
     var root = document.documentElement;
@@ -35,6 +72,7 @@
     root.classList.toggle('light', resolved === 'light');
     root.style.colorScheme = resolved;
     root.setAttribute('data-scheme-preference', next);
+    syncThemeColor(resolved);
 
     if (persist) {
       try {
