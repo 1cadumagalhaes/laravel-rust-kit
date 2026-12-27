@@ -20,7 +20,9 @@ use kit_core::extensions::{
     PrivacyOperationReport, PrivacyRegistry, PrivacySubject,
 };
 use kit_core::i18n::IsoDateTime;
-use kit_core::storage::{SignedUrlMethod, SignedUrlOptions, StorageDriver, TenantScopedStorage};
+use kit_core::storage::{
+    BatchDeleteResult, SignedUrlMethod, SignedUrlOptions, StorageDriver, TenantScopedStorage,
+};
 use kit_core::tenancy::{AccountId, ActorContext, UserId, with_tenant_tx};
 use laravel::db;
 use serde_json::{Value, json};
@@ -453,6 +455,64 @@ impl PrivacyService {
         .await
         .map_err(db_error)?;
         Ok(rows.into_iter().map(ExportRow::into_dto).collect())
+    }
+
+    /// Purge the stored objects of this account's export requests whose retention window closed.
+    ///
+    /// Every completed request past `expires_at` is marked `expired` inside the
+    /// tenant transaction, and the staged objects it points at are removed with
+    /// one batched delete per backend instead of one request per object. A key
+    /// the backend refuses is reported in [`BatchDeleteResult::failures`] and
+    /// logged, never a reason to keep the rest of the sweep out of the bucket.
+    ///
+    /// The number of requests swept is `deleted_count() + failures.len()`: both
+    /// sides of the result name objects that only expired requests pointed at.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`PrivacyServiceError::Database`] when the tenant transaction
+    /// fails, or [`PrivacyServiceError::Storage`] when the batch itself fails.
+    pub async fn purge_expired_exports(
+        &self,
+        account_id: AccountId,
+    ) -> Result<BatchDeleteResult, PrivacyServiceError> {
+        let rows = with_tenant_tx(account_id, async move |tx| {
+            db::query!(
+                tx,
+                "UPDATE privacy_export_requests
+                 SET status = 'expired', updated_at = now()
+                 WHERE status = 'completed'
+                   AND expires_at IS NOT NULL
+                   AND expires_at <= now()
+                   AND storage_object_key IS NOT NULL
+                 RETURNING storage_object_key"
+            )
+            .select_as::<ExportObjectKeyRow>()
+            .await
+        })
+        .await
+        .map_err(db_error)?;
+
+        let keys: Vec<String> = rows
+            .into_iter()
+            .filter_map(|row| row.storage_object_key)
+            .collect();
+        if keys.is_empty() {
+            return Ok(BatchDeleteResult::default());
+        }
+
+        let tenant_storage = TenantScopedStorage::new(account_id, self.storage.clone());
+        let result = tenant_storage.delete_many(&keys).await?;
+        for failure in &result.failures {
+            tracing::warn!(
+                account_id = %account_id,
+                object_key = %failure.key,
+                code = ?failure.code,
+                error = %failure.message,
+                "expired privacy export object could not be deleted"
+            );
+        }
+        Ok(result)
     }
 
     // -----------------------------------------------------------------
@@ -1695,6 +1755,11 @@ impl DeletionRow {
 #[derive(Debug, Clone, db::FromRow)]
 struct AccountIdRow {
     account_id: Uuid,
+}
+
+#[derive(Debug, Clone, db::FromRow)]
+struct ExportObjectKeyRow {
+    storage_object_key: Option<String>,
 }
 
 #[derive(Debug, Clone, db::FromRow)]

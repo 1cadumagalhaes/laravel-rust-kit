@@ -285,6 +285,89 @@ impl SignedUrlOptions {
     }
 }
 
+/// One key a batched delete could not remove.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BatchDeleteFailure {
+    /// The object key the backend refused.
+    pub key: String,
+    /// The backend's error code, when it reports one (S3's `Code`, for example).
+    pub code: Option<String>,
+    /// The backend's message, truncated for readability.
+    pub message: String,
+}
+
+impl BatchDeleteFailure {
+    /// Build a failure for `key`.
+    #[must_use]
+    pub fn new(
+        key: impl Into<String>,
+        code: Option<String>,
+        message: impl Into<String>,
+    ) -> Self {
+        Self {
+            key: key.into(),
+            code,
+            message: message.into(),
+        }
+    }
+}
+
+/// What a batched delete removed and what it refused.
+///
+/// `deleted` holds the keys the backend reported deleted, in request order;
+/// `failures` holds one entry per key the backend refused. A driver without a
+/// native batch API reports the same shape by walking single deletes, so
+/// callers never have to branch on the backend to learn about partial success.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BatchDeleteResult {
+    /// Keys the backend reported deleted.
+    pub deleted: Vec<String>,
+    /// Keys the backend refused, with its per-key reason.
+    pub failures: Vec<BatchDeleteFailure>,
+}
+
+impl BatchDeleteResult {
+    /// How many keys were deleted.
+    #[must_use]
+    pub fn deleted_count(&self) -> usize {
+        self.deleted.len()
+    }
+
+    /// Whether at least one key failed.
+    #[must_use]
+    pub fn is_partial(&self) -> bool {
+        !self.failures.is_empty()
+    }
+
+    /// Fold another batch outcome into this one.
+    pub fn extend(&mut self, other: Self) {
+        self.deleted.extend(other.deleted);
+        self.failures.extend(other.failures);
+    }
+
+    /// Rewrite every key to be relative to `prefix_root`, dropping foreign keys.
+    ///
+    /// Mirrors `TenantScopedStorage::list`: a backend that reports a key outside
+    /// the tenant prefix can never leak it back to the caller.
+    fn into_relative(self, prefix_root: &str) -> Self {
+        Self {
+            deleted: self
+                .deleted
+                .into_iter()
+                .filter_map(|key| key.strip_prefix(prefix_root).map(ToOwned::to_owned))
+                .collect(),
+            failures: self
+                .failures
+                .into_iter()
+                .filter_map(|failure| {
+                    let key = failure.key.strip_prefix(prefix_root)?.to_owned();
+                    Some(BatchDeleteFailure { key, ..failure })
+                })
+                .collect(),
+        }
+    }
+}
+
 /// The operations a disk needs from an object store.
 #[async_trait]
 pub trait StorageDriver: Send + Sync + 'static {
@@ -336,6 +419,33 @@ pub trait StorageDriver: Send + Sync + 'static {
     ///
     /// Returns [`StorageError`] when the key is invalid or the delete fails.
     async fn delete(&self, key: &str) -> StorageResult<()>;
+
+    /// Delete several objects, reporting per-key failures instead of stopping at the first.
+    ///
+    /// Drivers with a native batch API override this (S3's multi-object delete,
+    /// for example). The default walks [`StorageDriver::delete`] in order, so a
+    /// driver that can't batch still reports partial success honestly, and a
+    /// key that is already gone counts as deleted because `delete` treats a
+    /// missing object as success.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`StorageError`] when a key is invalid or the batch itself fails.
+    /// Per-key refusals come back in [`BatchDeleteResult::failures`].
+    async fn delete_many(&self, keys: &[String]) -> StorageResult<BatchDeleteResult> {
+        let mut result = BatchDeleteResult::default();
+        for key in keys {
+            match self.delete(key).await {
+                Ok(()) | Err(StorageError::NotFound { .. }) => result.deleted.push(key.clone()),
+                Err(error) => result.failures.push(BatchDeleteFailure::new(
+                    key.clone(),
+                    None,
+                    error.to_string(),
+                )),
+            }
+        }
+        Ok(result)
+    }
 
     /// The object's size in bytes.
     ///
@@ -498,6 +608,21 @@ impl<D: StorageDriver> StorageDriver for TenantScopedStorage<D> {
 
     async fn delete(&self, key: &str) -> StorageResult<()> {
         self.driver.delete(&self.key(key)?).await
+    }
+
+    async fn delete_many(&self, keys: &[String]) -> StorageResult<BatchDeleteResult> {
+        let prefix_root = tenant_storage_prefix(&self.account_id)?;
+        let scoped = keys
+            .iter()
+            .map(|key| self.key(key))
+            .collect::<StorageResult<Vec<String>>>()?;
+        // Fail closed like `list`: a key outside this tenant's prefix is dropped
+        // rather than handed back to the caller.
+        Ok(self
+            .driver
+            .delete_many(&scoped)
+            .await?
+            .into_relative(&prefix_root))
     }
 
     async fn size(&self, key: &str) -> StorageResult<u64> {
@@ -872,5 +997,55 @@ mod tests {
         }
         assert!(TenantScopedStorage::from_segment("acme corp", MemoryDriver::default()).is_err());
         assert!(TenantScopedStorage::from_segment("acme", MemoryDriver::default()).is_ok());
+    }
+
+    #[tokio::test]
+    async fn delete_many_scopes_keys_and_reports_relative_results() {
+        let alice_id = AccountId::new();
+        let bob_id = AccountId::new();
+        let alice = TenantScopedStorage::new(alice_id, MemoryDriver::default());
+        let bob = TenantScopedStorage::new(bob_id, MemoryDriver::default());
+        for key in ["a.txt", "b.txt", "dir/c.txt"] {
+            alice.put(key, Bytes::from_static(b"x"), None).await.unwrap();
+        }
+        bob.put("b.txt", Bytes::from_static(b"bob"), None).await.unwrap();
+
+        let result = alice
+            .delete_many(&["a.txt".to_owned(), "dir/c.txt".to_owned()])
+            .await
+            .unwrap();
+        assert_eq!(result.deleted, vec!["a.txt", "dir/c.txt"], "keys stay tenant-relative");
+        assert_eq!(result.deleted_count(), 2);
+        assert!(!result.is_partial());
+
+        let remaining: Vec<String> = alice.list("").await.unwrap().into_iter().map(|o| o.key).collect();
+        assert_eq!(remaining, vec!["b.txt"]);
+        assert!(bob.exists("b.txt").await.unwrap(), "another tenant is untouched");
+
+        // A key outside the scope is rejected before any backend call.
+        let error = alice
+            .delete_many(&["../bob/b.txt".to_owned()])
+            .await
+            .unwrap_err();
+        assert!(matches!(error, StorageError::InvalidPath { .. }), "{error:?}");
+    }
+
+    #[tokio::test]
+    async fn default_delete_many_walks_single_deletes_and_counts_missing_keys() {
+        let driver = MemoryDriver::default();
+        driver
+            .put("kept.txt", Bytes::from_static(b"kept"), None)
+            .await
+            .unwrap();
+        let result = driver
+            .delete_many(&[
+                "kept.txt".to_owned(),
+                "already-gone.txt".to_owned(),
+            ])
+            .await
+            .unwrap();
+        assert_eq!(result.deleted, vec!["kept.txt", "already-gone.txt"]);
+        assert!(result.failures.is_empty(), "{result:?}");
+        assert!(!driver.exists("kept.txt").await.unwrap());
     }
 }
