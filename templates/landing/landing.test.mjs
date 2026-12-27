@@ -1702,3 +1702,47 @@ test('theme-init.js and landing.js sync a single theme-color meta and root backg
   assert.equal(emptyDom.metas.length, 1);
   assert.equal(emptyDom.metas[0].getAttribute('content'), '#05070e');
 });
+
+test('hero microcopyByMode resolves pwyw click trigger across themes and preserves other modes', () => {
+  const expectedDefaultByTheme = {
+    precision: 'MIT licensed · PostgreSQL 17 · Pure-Rust TLS',
+    editorial: 'Plain Rust &amp; Inertia source. Zero runtime plugins. Zero cloud lock-in.',
+    playful: 'MIT license · Docker-ready · Zero SaaS tax',
+  };
+
+  for (const theme of VALID_THEMES) {
+    const pwywCfg = structuredClone(DEFAULT_CONFIG);
+    pwywCfg.theme = theme;
+    pwywCfg.mode = 'pwyw';
+    const pwywHtml = renderPage(pwywCfg);
+    assert.match(
+      pwywHtml,
+      /<p class="hero-micro">Start from \$0 · No credit card · MIT source-owned<\/p>/,
+      `${theme}/pwyw must render microcopyByMode.pwyw`,
+    );
+
+    for (const mode of ['waitlist', 'lead', 'sale']) {
+      const cfg = structuredClone(DEFAULT_CONFIG);
+      cfg.theme = theme;
+      cfg.mode = mode;
+      const html = renderPage(cfg);
+      assert.ok(
+        html.includes(`<p class="hero-micro">${expectedDefaultByTheme[theme]}</p>`),
+        `${theme}/${mode} must keep its existing theme microcopy`,
+      );
+    }
+  }
+
+  // Theme-level microcopyByMode overrides hero.default.microcopyByMode
+  const overrideCfg = structuredClone(DEFAULT_CONFIG);
+  overrideCfg.theme = 'precision';
+  overrideCfg.mode = 'pwyw';
+  overrideCfg.hero.byTheme.precision.microcopyByMode = {
+    pwyw: 'Pay $0 to evaluate · Full source owned',
+  };
+  const overrideHtml = renderPage(overrideCfg);
+  assert.match(
+    overrideHtml,
+    /<p class="hero-micro">Pay \$0 to evaluate · Full source owned<\/p>/,
+  );
+});

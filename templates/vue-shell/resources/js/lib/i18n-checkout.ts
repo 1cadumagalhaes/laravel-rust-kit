@@ -44,6 +44,10 @@ export const checkoutEnMessages: Readonly<Record<string, string>> = {
   'public.checkout.v2.pixRefLabel': 'Reference',
   'public.checkout.v2.pixCodeLabel': 'PIX copy-and-paste code',
   'public.checkout.v2.receiptMeta': 'Order receipt',
+  'public.checkout.v2.secureHeaderBadge': 'Secure checkout',
+  'public.checkout.v2.addOptionalName': 'Add your name (optional)',
+  'public.checkout.v2.ctaClickTriggerFree': 'Secure access · No card for {amount} · Instant delivery',
+  'public.checkout.v2.ctaClickTriggerPaid': 'Secure payment · Instant delivery · No hidden fees',
 };
 
 /**
@@ -90,4 +94,8 @@ export const checkoutPtBrMessages: Readonly<Record<string, string>> = {
   'public.checkout.v2.pixRefLabel': 'Referência',
   'public.checkout.v2.pixCodeLabel': 'Código PIX copia e cola',
   'public.checkout.v2.receiptMeta': 'Recibo do pedido',
+  'public.checkout.v2.secureHeaderBadge': 'Compra segura',
+  'public.checkout.v2.addOptionalName': 'Adicionar seu nome (opcional)',
+  'public.checkout.v2.ctaClickTriggerFree': 'Acesso seguro · Sem cartão para {amount} · Entrega imediata',
+  'public.checkout.v2.ctaClickTriggerPaid': 'Pagamento seguro · Entrega imediata · Sem cobranças ocultas',
 };

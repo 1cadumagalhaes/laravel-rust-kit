@@ -57,12 +57,17 @@ function resolveHeroCopy(config) {
     override.primaryCtaLabel ??
     base.primaryCtaByMode?.[config.mode] ??
     base.primaryCtaLabel;
+  const modeMicrocopy =
+    override.microcopyByMode?.[config.mode] ??
+    base.microcopyByMode?.[config.mode] ??
+    override.microcopy ??
+    base.microcopy;
   return {
     headline: override.headline ?? base.headline,
     subheadline: override.subheadline ?? base.subheadline,
     primaryCtaLabel: modeCta,
     secondaryCta: override.secondaryCta ?? base.secondaryCta,
-    microcopy: override.microcopy ?? base.microcopy,
+    microcopy: modeMicrocopy,
   };
 }
 

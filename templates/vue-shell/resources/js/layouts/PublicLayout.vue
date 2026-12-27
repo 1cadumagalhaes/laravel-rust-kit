@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue';
 import { Link } from '@inertiajs/vue3';
-import { Moon, Sun } from 'lucide-vue-next';
+import { Lock, Moon, Sun } from 'lucide-vue-next';
 import ConsentBanner from '@/components/privacy/ConsentBanner.vue';
 import FlashBanner from '@/components/shell/FlashBanner.vue';
 import PullToRefresh from '@/components/shell/PullToRefresh.vue';
@@ -26,10 +26,12 @@ const props = withDefaults(
   defineProps<{
     appName?: string;
     maxWidth?: PublicMaxWidth;
+    checkoutMode?: boolean;
   }>(),
   {
     appName: undefined,
     maxWidth: '4xl',
+    checkoutMode: false,
   },
 );
 
@@ -91,6 +93,14 @@ const footerLinkClass =
         </Link>
 
         <div class="flex flex-wrap items-center gap-1.5 sm:gap-2">
+          <span
+            v-if="props.checkoutMode"
+            class="inline-flex min-h-8 items-center gap-1.5 rounded-full border border-border/80 bg-muted/50 px-2.5 text-xs font-medium text-muted-foreground"
+          >
+            <Lock class="size-3.5 shrink-0 text-success" aria-hidden="true" />
+            <span>{{ t('public.checkout.v2.secureHeaderBadge') }}</span>
+          </span>
+
           <div
             role="group"
             :aria-label="t('public.layout.localeLabel')"
@@ -139,16 +149,18 @@ const footerLinkClass =
             <Sun v-else class="size-4" aria-hidden="true" />
           </Button>
 
-          <Link v-if="user" href="/dashboard" :class="primaryLinkClass">
-            {{ t('public.layout.dashboard') }}
-          </Link>
-          <template v-else>
-            <Link href="/login" :class="navLinkClass">
-              {{ t('public.layout.signIn') }}
+          <template v-if="!props.checkoutMode">
+            <Link v-if="user" href="/dashboard" :class="primaryLinkClass">
+              {{ t('public.layout.dashboard') }}
             </Link>
-            <Link v-if="registrationEnabled" href="/register" :class="primaryLinkClass">
-              {{ t('public.layout.register') }}
-            </Link>
+            <template v-else>
+              <Link href="/login" :class="navLinkClass">
+                {{ t('public.layout.signIn') }}
+              </Link>
+              <Link v-if="registrationEnabled" href="/register" :class="primaryLinkClass">
+                {{ t('public.layout.register') }}
+              </Link>
+            </template>
           </template>
         </div>
       </div>
@@ -184,11 +196,13 @@ const footerLinkClass =
         >
           <Link href="/terms" :class="footerLinkClass">{{ t('public.layout.terms') }}</Link>
           <Link href="/privacy" :class="footerLinkClass">{{ t('public.layout.privacy') }}</Link>
-          <Link href="/contact" :class="footerLinkClass">{{ t('public.layout.contact') }}</Link>
-          <Link href="/status" :class="footerLinkClass">{{ t('public.layout.status') }}</Link>
-          <Link href="/checkout/public" :class="footerLinkClass">
-            {{ t('public.layout.checkout') }}
-          </Link>
+          <template v-if="!props.checkoutMode">
+            <Link href="/contact" :class="footerLinkClass">{{ t('public.layout.contact') }}</Link>
+            <Link href="/status" :class="footerLinkClass">{{ t('public.layout.status') }}</Link>
+            <Link href="/checkout/public" :class="footerLinkClass">
+              {{ t('public.layout.checkout') }}
+            </Link>
+          </template>
         </nav>
       </div>
     </footer>

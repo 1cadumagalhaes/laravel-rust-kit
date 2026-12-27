@@ -1,7 +1,15 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from 'vue';
 import { Head, Link, router } from '@inertiajs/vue3';
-import { Check, CheckCircle2, CircleAlert, Loader2, ShieldCheck } from 'lucide-vue-next';
+import {
+  Check,
+  CheckCircle2,
+  CircleAlert,
+  Loader2,
+  Lock,
+  ShieldCheck,
+  UserPlus,
+} from 'lucide-vue-next';
 import CheckoutAmountControl from '@/components/checkout/CheckoutAmountControl.vue';
 import CheckoutReceipt, {
   type PixReceiptOutcome,
@@ -448,6 +456,24 @@ const isFreeAccess = computed<boolean>(
     selectedPrice.value.minAmountMinor === 0 &&
     parsedPwywMinor.value === 0,
 );
+
+const optionalNameExpanded = ref(false);
+const showOptionalName = computed<boolean>(
+  () => !isFreeAccess.value || optionalNameExpanded.value || name.value.trim() !== '',
+);
+
+watch(isFreeAccess, (free) => {
+  if (!free) {
+    optionalNameExpanded.value = true;
+  }
+});
+
+function expandOptionalName(): void {
+  optionalNameExpanded.value = true;
+  void nextTick(() => {
+    document.getElementById('public-checkout-name')?.focus();
+  });
+}
 
 const canSwitchToFree = computed<boolean>(
   () =>
@@ -897,7 +923,7 @@ const outlineLinkClass =
 </script>
 
 <template>
-  <PublicLayout max-width="6xl">
+  <PublicLayout max-width="6xl" :checkout-mode="true">
     <Head
       :title="
         props.grant !== null
@@ -1281,7 +1307,7 @@ const outlineLinkClass =
                 </p>
               </div>
 
-              <div class="grid gap-4 sm:grid-cols-2">
+              <div :class="cn('grid gap-4', showOptionalName && 'sm:grid-cols-2')">
                 <div class="grid gap-2">
                   <Label for="public-checkout-email">
                     {{ t('public.checkout.emailLabel') }}
@@ -1313,7 +1339,7 @@ const outlineLinkClass =
                   </p>
                 </div>
 
-                <div class="grid gap-2">
+                <div v-if="showOptionalName" class="grid gap-2">
                   <Label for="public-checkout-name">
                     {{ t('public.checkout.nameLabel') }}
                   </Label>
@@ -1327,6 +1353,17 @@ const outlineLinkClass =
                     :placeholder="t('public.checkout.namePlaceholder')"
                   />
                 </div>
+              </div>
+
+              <div v-if="!showOptionalName">
+                <button
+                  type="button"
+                  class="inline-flex min-h-11 items-center gap-1.5 rounded-md px-2 text-sm font-medium text-muted-foreground transition-colors hover:bg-muted/60 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background sm:min-h-10"
+                  @click="expandOptionalName"
+                >
+                  <UserPlus class="size-4 shrink-0" aria-hidden="true" />
+                  <span>{{ t('public.checkout.v2.addOptionalName') }}</span>
+                </button>
               </div>
 
               <label
@@ -1360,10 +1397,15 @@ const outlineLinkClass =
                 <span>{{ submitCtaLabel }}</span>
               </Button>
 
-              <p class="text-center text-xs text-muted-foreground lg:hidden">
-                {{ t('public.checkout.v2.trustNoCard', { amount: formattedZero }) }} ·
-                {{ t('public.checkout.v2.trustInstant') }} ·
-                {{ t('public.checkout.v2.trustNoHiddenFees') }}
+              <p class="flex flex-wrap items-center justify-center gap-1.5 text-center text-xs text-muted-foreground">
+                <Lock class="size-3.5 shrink-0" aria-hidden="true" />
+                <span>
+                  {{
+                    isFreeAccess
+                      ? t('public.checkout.v2.ctaClickTriggerFree', { amount: formattedZero })
+                      : t('public.checkout.v2.ctaClickTriggerPaid')
+                  }}
+                </span>
               </p>
             </div>
           </section>

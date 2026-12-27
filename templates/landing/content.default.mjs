@@ -59,6 +59,9 @@ export const DEFAULT_CONFIG = {
         href: '#proof',
       },
       microcopy: 'MIT source ownership · Self-host anywhere',
+      microcopyByMode: {
+        pwyw: 'Start from $0 · No credit card · MIT source-owned',
+      },
     },
     byTheme: {
       precision: {
