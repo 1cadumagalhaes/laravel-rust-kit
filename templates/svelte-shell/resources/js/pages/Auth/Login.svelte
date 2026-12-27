@@ -18,6 +18,7 @@
   import PasswordInput from '@/components/ui/PasswordInput.svelte';
   import Separator from '@/components/ui/Separator.svelte';
   import { useI18n } from '@/lib/i18n.svelte';
+  import { useShell } from '@/lib/shell.svelte';
   import { isValidEmail } from '@/lib/validation';
   import {
     csrfHeaders,
@@ -37,8 +38,10 @@
     status = null,
   }: LoginPageProps = $props();
 
+  const shell = useShell();
   const i18n = useI18n();
   const t = i18n.t;
+  const showRegistration = $derived(canRegister && shell.registrationEnabled);
 
   const form = useForm({
     email: '',
@@ -571,7 +574,7 @@
       {/if}
     </CardContent>
 
-    {#if canRegister}
+    {#if showRegistration}
       <CardFooter class="flex-wrap justify-center gap-1 text-sm">
         <span class="text-muted-foreground">{t('auth.noAccount')}</span>
         <Link href="/register" class={inlineLinkClass}>

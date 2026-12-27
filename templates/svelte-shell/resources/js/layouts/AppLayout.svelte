@@ -3,6 +3,7 @@
   import { Bell, ChevronRight, ExternalLink, X } from '@lucide/svelte';
   import type { Snippet } from 'svelte';
   import ChatWidget from '@/components/chat/ChatWidget.svelte';
+  import ConsentBanner from '@/components/privacy/ConsentBanner.svelte';
   import AppSidebar from '@/components/shell/AppSidebar.svelte';
   import FlashBanner from '@/components/shell/FlashBanner.svelte';
   import { useI18n } from '@/lib/i18n.svelte';
@@ -176,3 +177,5 @@
 {#if showChatWidget}
   <ChatWidget />
 {/if}
+
+<ConsentBanner />

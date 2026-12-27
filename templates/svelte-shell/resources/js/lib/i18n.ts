@@ -1,5 +1,6 @@
 import type { LocaleDto, Money } from '@/types/generated';
 import { adminEnMessages, adminPtBrMessages } from './i18n-admin';
+import { publicEnMessages, publicPtBrMessages } from './i18n-public';
 
 /*
  * Tiny message catalog and Intl helpers. The Rust server owns locale
@@ -55,6 +56,8 @@ export const defaultMessages: Readonly<Record<string, string>> = {
   'nav.admin.flags': 'Feature flags',
   'nav.admin.audit': 'Audit log',
   'nav.admin.jobs': 'Jobs',
+  'nav.admin.leads': 'Leads',
+  'nav.admin.mail': 'Mail templates',
   'nav.signOut': 'Sign out',
   'nav.group.workspace': 'Workspace',
   'nav.group.organization': 'Organization',
@@ -1148,6 +1151,7 @@ export const defaultMessages: Readonly<Record<string, string>> = {
     'Create an organization to invite teammates.',
 
   ...adminEnMessages,
+  ...publicEnMessages,
 };
 
 /**
@@ -1192,6 +1196,8 @@ export const ptBrMessages: Readonly<Record<string, string>> = {
   'nav.admin.flags': 'Feature flags',
   'nav.admin.audit': 'Auditoria',
   'nav.admin.jobs': 'Jobs',
+  'nav.admin.leads': 'Leads',
+  'nav.admin.mail': 'Templates de e-mail',
   'nav.signOut': 'Sair',
   'nav.group.workspace': 'Workspace',
   'nav.group.organization': 'Organização',
@@ -2316,6 +2322,7 @@ export const ptBrMessages: Readonly<Record<string, string>> = {
     'Crie uma organização para convidar sua equipe.',
 
   ...adminPtBrMessages,
+  ...publicPtBrMessages,
 };
 
 const catalogs = new Map<string, Record<string, string>>([

@@ -20,6 +20,7 @@
   const formatNumber = i18n.formatNumber;
 
   const signedIn = $derived(shell.user !== null);
+  const showRegistration = $derived(canRegister && shell.registrationEnabled);
   const accountModeLabel = $derived(t(`welcome.accountMode.${shell.props.accountMode}`));
   const moduleCount = $derived(formatNumber(shell.props.installedModules.length));
   const brandInitial = $derived.by(() => {
@@ -109,12 +110,12 @@
             {t('auth.signIn')}
           </Link>
         {/if}
-        {#if canRegister}
+        {#if showRegistration}
           <Link href="/register" class={outlineLinkClass}>
             {t('auth.register')}
           </Link>
         {/if}
-        {#if !canLogin && !canRegister}
+        {#if !canLogin && !showRegistration}
           <p class="text-center text-sm text-muted-foreground">
             {t('welcome.authUnavailable')}
           </p>

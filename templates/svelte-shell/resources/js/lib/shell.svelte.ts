@@ -7,7 +7,7 @@ import type {
   NavItemDto,
   ShellProps,
 } from '@/types/generated';
-import type { LiveNotificationToastDto } from '@/types/pages';
+import type { LiveNotificationToastDto, TelemetryPublicDto } from '@/types/pages';
 import { csrfHeaders } from '@/lib/webauthn';
 
 /**
@@ -21,6 +21,8 @@ export type ExtendedShellProps = ShellProps & {
   activeFlags?: Record<string, boolean>;
   activeExperiments?: Record<string, string>;
   canSimulateNotifications?: boolean;
+  registrationEnabled?: boolean;
+  telemetry?: TelemetryPublicDto | null;
 };
 
 /** Window event emitted whenever the unread badge or toast baseline changes. */
@@ -561,6 +563,14 @@ export function useShell() {
     /** Whether the actor may trigger the notification simulator. */
     get canSimulateNotifications(): boolean {
       return Boolean(readLocalProps().canSimulateNotifications);
+    },
+    /** Whether self-service registration is enabled in this deployment. */
+    get registrationEnabled(): boolean {
+      return readLocalProps().registrationEnabled ?? true;
+    },
+    /** Public telemetry config (only populated when enabled/consented). */
+    get telemetry(): TelemetryPublicDto | null {
+      return readLocalProps().telemetry ?? null;
     },
     /** Toast currently shown by the live notification region. */
     get activeToast(): LiveNotificationToastDto | null {
