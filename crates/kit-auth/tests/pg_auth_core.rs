@@ -1803,12 +1803,9 @@ async fn closed_registration_blocks_register_and_flashes_the_public_surface() {
     let browser_submit = env
         .app
         .post("/register")
-        .json(json!({
-            "name": "Grace Hopper",
-            "email": "grace@example.test",
-            "password": PASSWORD,
-            "password_confirmation": PASSWORD,
-        }))
+        .header("accept", "text/html")
+        .header("content-type", "application/x-www-form-urlencoded")
+        .body("name=Grace+Hopper&email=grace%40example.test&password=correct+horse+battery&password_confirmation=correct+horse+battery")
         .await;
     browser_submit.assert_status(StatusCode::SEE_OTHER);
     assert_eq!(browser_submit.header("location"), Some("/login"));

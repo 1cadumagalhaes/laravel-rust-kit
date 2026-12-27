@@ -8287,6 +8287,11 @@ async fn pwyw_fixed_plan_regression_rejects_zero_and_wrong_amount() {
 // Public (guest) PWYW checkout & billing_public_leads RLS tests
 // ---------------------------------------------------------------------------
 
+#[derive(Debug)]
+struct PublicInertia;
+
+impl laravel::inertia::Middleware for PublicInertia {}
+
 fn public_test_app(service: BillingService) -> Application {
     Application::configure()
         .replace_env(Env::default())
@@ -8303,6 +8308,9 @@ fn public_test_app(service: BillingService) -> Application {
             config
                 .database
                 .add_connection("superuser", ConnectionConfig::new(super_db_url()));
+        })
+        .with_middleware(|middleware, _| {
+            middleware.append(laravel::inertia::middleware(PublicInertia));
         })
         .with_providers(|providers| {
             providers.add(BillingServiceProvider);
