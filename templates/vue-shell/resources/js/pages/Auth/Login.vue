@@ -19,6 +19,7 @@ import Input from '@/components/ui/Input.vue';
 import PasswordInput from '@/components/ui/PasswordInput.vue';
 import Separator from '@/components/ui/Separator.vue';
 import { useI18n } from '@/composables/useI18n';
+import { useShell } from '@/composables/useShell';
 import { isValidEmail } from '@/lib/validation';
 import {
   csrfHeaders,
@@ -32,6 +33,7 @@ import type { LoginPageProps } from '@/types/auth';
 const props = defineProps<LoginPageProps>();
 
 const { t } = useI18n();
+const { registrationEnabled } = useShell();
 
 const form = useForm({
   email: '',
@@ -539,7 +541,7 @@ function requestMagicLink(): void {
         </template>
       </CardContent>
 
-      <CardFooter v-if="props.canRegister" class="flex-wrap justify-center gap-1 text-sm">
+      <CardFooter v-if="props.canRegister && registrationEnabled" class="flex-wrap justify-center gap-1 text-sm">
         <span class="text-muted-foreground">{{ t('auth.noAccount') }}</span>
         <Link href="/register" :class="inlineLinkClass">
           {{ t('auth.register') }}

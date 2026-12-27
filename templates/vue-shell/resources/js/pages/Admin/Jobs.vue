@@ -2,11 +2,14 @@
 import { computed, ref } from 'vue';
 import { Head, router } from '@inertiajs/vue3';
 import {
+  CheckCircle2,
   ChevronLeft,
   ChevronRight,
   Eye,
   Inbox,
   ListChecks,
+  Loader2,
+  RotateCcw,
   Search,
   ServerCrash,
   TriangleAlert,
@@ -28,6 +31,7 @@ import Tabs from '@/components/ui/Tabs.vue';
 import type { TabItem } from '@/components/ui';
 import AppLayout from '@/layouts/AppLayout.vue';
 import { useI18n } from '@/composables/useI18n';
+import { csrfHeaders, extractErrorMessage } from '@/lib/webauthn';
 import type {
   AdminFailedJobDto,
   AdminJobsPageProps,
@@ -41,6 +45,11 @@ const activeTab = ref<string>('queued');
 const queueInput = ref<string>(props.queueFilter ?? '');
 const errorOpen = ref(false);
 const errorJob = ref<AdminFailedJobDto | null>(null);
+const retryDialogOpen = ref(false);
+const pendingRetryJob = ref<AdminFailedJobDto | null>(null);
+const retryingJobId = ref<string | null>(null);
+const retrySuccess = ref('');
+const retryError = ref('');
 
 const tabs = computed<TabItem[]>(() => [
   {
@@ -101,6 +110,56 @@ function goToPage(page: number, totalPages: number): void {
 function openError(job: AdminFailedJobDto): void {
   errorJob.value = job;
   errorOpen.value = true;
+}
+
+function openRetryDialog(job: AdminFailedJobDto): void {
+  retrySuccess.value = '';
+  retryError.value = '';
+  pendingRetryJob.value = job;
+  retryDialogOpen.value = true;
+}
+
+async function confirmRetry(): Promise<void> {
+  const job = pendingRetryJob.value;
+  if (!job || retryingJobId.value !== null) {
+    return;
+  }
+  retryingJobId.value = job.jobId;
+  retrySuccess.value = '';
+  retryError.value = '';
+  try {
+    const response = await fetch(`/admin/jobs/${encodeURIComponent(job.jobId)}/retry`, {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: csrfHeaders(),
+      body: JSON.stringify({}),
+    });
+    let payload: unknown = null;
+    try {
+      payload = await response.json();
+    } catch {
+      payload = null;
+    }
+    if (!response.ok) {
+      retryError.value = extractErrorMessage(
+        payload,
+        t('admin.jobs.retryError', { jobId: job.jobId }),
+      );
+      retryDialogOpen.value = false;
+      return;
+    }
+    retryDialogOpen.value = false;
+    pendingRetryJob.value = null;
+    retrySuccess.value = t('admin.jobs.retrySuccess', { jobId: job.jobId });
+    router.reload({
+      only: ['jobs', 'failedJobs', 'jobsPagination', 'failedJobsPagination'],
+    });
+  } catch {
+    retryError.value = t('admin.jobs.retryError', { jobId: job.jobId });
+    retryDialogOpen.value = false;
+  } finally {
+    retryingJobId.value = null;
+  }
 }
 </script>
 
@@ -284,6 +343,16 @@ function openError(job: AdminFailedJobDto): void {
             </CardHeader>
 
             <CardContent class="grid gap-4">
+              <Alert v-if="retrySuccess" variant="success" role="status">
+                <CheckCircle2 class="mt-0.5 size-5 shrink-0 text-success" aria-hidden="true" />
+                <AlertDescription class="text-foreground/90">{{ retrySuccess }}</AlertDescription>
+              </Alert>
+
+              <Alert v-if="retryError" variant="destructive" role="alert">
+                <TriangleAlert class="mt-0.5 size-5 shrink-0 text-destructive" aria-hidden="true" />
+                <AlertDescription class="text-foreground/90">{{ retryError }}</AlertDescription>
+              </Alert>
+
               <div
                 v-if="props.failedJobs.length === 0"
                 class="flex flex-col items-center gap-2 rounded-lg border border-dashed border-border px-6 py-10 text-center"
@@ -301,6 +370,7 @@ function openError(job: AdminFailedJobDto): void {
                     <th scope="col">{{ t('admin.jobs.queue') }}</th>
                     <th scope="col">{{ t('admin.jobs.errorSummary') }}</th>
                     <th scope="col">{{ t('admin.jobs.failedAt') }}</th>
+                    <th v-if="props.canRetry" scope="col">{{ t('admin.jobs.colActions') }}</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -330,6 +400,27 @@ function openError(job: AdminFailedJobDto): void {
                     </td>
                     <td class="whitespace-nowrap tabular-nums">
                       {{ formatDate(job.failedAt) || t('admin.dash') }}
+                    </td>
+                    <td v-if="props.canRetry" class="whitespace-nowrap">
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        :disabled="retryingJobId !== null"
+                        @click="openRetryDialog(job)"
+                      >
+                        <Loader2
+                          v-if="retryingJobId === job.jobId"
+                          class="size-4 animate-spin"
+                          aria-hidden="true"
+                        />
+                        <RotateCcw v-else class="size-4" aria-hidden="true" />
+                        {{
+                          retryingJobId === job.jobId
+                            ? t('admin.jobs.retrying')
+                            : t('admin.jobs.retry')
+                        }}
+                        <span class="sr-only">{{ job.jobId }}</span>
+                      </Button>
                     </td>
                   </tr>
                 </tbody>
@@ -417,6 +508,33 @@ function openError(job: AdminFailedJobDto): void {
         </div>
         <template #footer>
           <Button variant="outline" @click="errorOpen = false">{{ t('admin.close') }}</Button>
+        </template>
+      </Dialog>
+
+      <Dialog v-model:open="retryDialogOpen" :title="t('admin.jobs.retryTitle')">
+        <p class="text-sm text-muted-foreground">
+          {{
+            pendingRetryJob
+              ? t('admin.jobs.retryDescription', {
+                  jobId: pendingRetryJob.jobId,
+                  queue: pendingRetryJob.queue,
+                })
+              : ''
+          }}
+        </p>
+        <template #footer>
+          <Button
+            variant="outline"
+            :disabled="retryingJobId !== null"
+            @click="retryDialogOpen = false"
+          >
+            {{ t('admin.actions.cancel') }}
+          </Button>
+          <Button :disabled="retryingJobId !== null" @click="confirmRetry">
+            <Loader2 v-if="retryingJobId !== null" class="size-4 animate-spin" aria-hidden="true" />
+            <RotateCcw v-else class="size-4" aria-hidden="true" />
+            {{ retryingJobId !== null ? t('admin.jobs.retrying') : t('admin.jobs.retryConfirm') }}
+          </Button>
         </template>
       </Dialog>
     </div>
