@@ -94,7 +94,7 @@ impl ServiceProvider for ChatServiceProvider {
             "ChatIndexPageProps",
             MODULE_ID,
         ));
-        app.instance(ChatResponderRegistry::new(Arc::new(WorkspaceChatResponder)));
+        app.instance(ChatResponderRegistry::new(default_chat_responder_from_env()));
     }
 }
 
@@ -322,6 +322,167 @@ impl ChatResponder for WorkspaceChatResponder {
                 build_assistant_reply(ctx, &snapshot, is_pt)
             }
         })
+    }
+}
+
+/// Environment flag that opts into the AI-backed responder (`false` by default).
+const AI_CHAT_ENABLED_ENV: &str = "AI_CHAT_ENABLED";
+/// Optional provider name for [`LaravelAiChatResponder`], such as `openai`.
+const AI_PROVIDER_ENV: &str = "AI_PROVIDER";
+/// Optional model id for [`LaravelAiChatResponder`].
+const AI_MODEL_ENV: &str = "AI_MODEL";
+/// Prior conversation turns replayed to the provider, newest kept.
+#[cfg(feature = "ai")]
+const AI_HISTORY_LIMIT: usize = 20;
+#[cfg(feature = "ai")]
+const ROLE_USER: &str = "user";
+#[cfg(feature = "ai")]
+const ROLE_ASSISTANT: &str = "assistant";
+
+/// Opt-in responder that answers through `laravel::ai` when available.
+///
+/// [`default_chat_responder_from_env`] only selects it when `AI_CHAT_ENABLED`
+/// is truthy *and* the application was built with `--features ai`. Every other
+/// path — the flag left off, a binary without the feature, a provider error, or
+/// an empty completion — degrades to [`WorkspaceChatResponder`], so the chat
+/// page keeps working with zero API keys.
+#[derive(Debug, Default, Clone)]
+// `provider`/`model` are only read on the feature-gated AI path.
+#[cfg_attr(not(feature = "ai"), allow(dead_code))]
+pub struct LaravelAiChatResponder {
+    fallback: WorkspaceChatResponder,
+    provider: Option<String>,
+    model: Option<String>,
+}
+
+impl LaravelAiChatResponder {
+    /// Build the responder from `AI_PROVIDER`/`AI_MODEL`, trimming blanks to
+    /// `None` so an empty variable never reaches the provider call.
+    #[must_use]
+    pub fn from_env() -> Self {
+        Self {
+            fallback: WorkspaceChatResponder,
+            provider: trimmed_env(AI_PROVIDER_ENV),
+            model: trimmed_env(AI_MODEL_ENV),
+        }
+    }
+
+    /// Keep an AI reply, or report `None` so the caller falls back.
+    ///
+    /// Provider failures and empty completions are logged without the API key
+    /// or prompt, and never propagate as an `unimplemented`/panic path.
+    #[cfg(feature = "ai")]
+    fn accept_ai_reply(outcome: laravel::Result<Option<ChatReply>>) -> Option<ChatReply> {
+        match outcome {
+            Ok(Some(reply)) => Some(reply),
+            Ok(None) => {
+                tracing::warn!(
+                    "chat: ai responder produced an empty reply; answering with WorkspaceChatResponder"
+                );
+                None
+            }
+            Err(error) => {
+                tracing::warn!(
+                    error = %error,
+                    "chat: ai responder call failed; answering with WorkspaceChatResponder"
+                );
+                None
+            }
+        }
+    }
+
+    /// Ask the configured provider, reusing the same tenant snapshot and
+    /// history the zero-key responder reads.
+    #[cfg(feature = "ai")]
+    async fn complete_with_ai(&self, ctx: &ChatReplyContext) -> laravel::Result<Option<ChatReply>> {
+        let snapshot = gather_workspace_snapshot(ctx).await;
+        let is_pt = is_pt_locale(&ctx.locale);
+
+        let mut request = laravel::ai::agent(ai_system_instructions(ctx, &snapshot, is_pt));
+        if let Some(provider) = self.provider.as_deref() {
+            request = request.provider(provider);
+        }
+        if let Some(model) = self.model.as_deref() {
+            request = request.model(model);
+        }
+        let history = ai_history_messages(ctx).await?;
+        if !history.is_empty() {
+            request = request.messages(history);
+        }
+
+        let response = request.prompt(ctx.prompt.clone()).await?;
+        let content = response.output.trim().to_owned();
+        if content.is_empty() {
+            return Ok(None);
+        }
+
+        Ok(Some(ChatReply {
+            content,
+            sources: snapshot.sources.clone(),
+            action_links: Vec::new(),
+            ticket_ref: (ctx.mode == MODE_SUPPORT).then(|| format_ticket_ref(ctx.conversation_id)),
+        }))
+    }
+}
+
+impl ChatResponder for LaravelAiChatResponder {
+    fn name(&self) -> &'static str {
+        "LaravelAiChatResponder"
+    }
+
+    fn respond<'a>(&'a self, ctx: &'a ChatReplyContext) -> ChatResponderFuture<'a> {
+        Box::pin(async move {
+            #[cfg(feature = "ai")]
+            if let Some(reply) = Self::accept_ai_reply(self.complete_with_ai(ctx).await) {
+                return reply;
+            }
+
+            #[cfg(not(feature = "ai"))]
+            tracing::warn!(
+                "chat: built without `--features ai`; answering with WorkspaceChatResponder"
+            );
+
+            self.fallback.respond(ctx).await
+        })
+    }
+}
+
+/// Read an optional environment variable, mapping blank values to `None`.
+fn trimmed_env(key: &str) -> Option<String> {
+    std::env::var(key)
+        .ok()
+        .map(|value| value.trim().to_owned())
+        .filter(|value| !value.is_empty())
+}
+
+/// Whether an `AI_CHAT_ENABLED` value opts into the AI responder.
+fn parse_ai_chat_enabled(raw: Option<&str>) -> bool {
+    raw.map(str::trim)
+        .is_some_and(|value| value.eq_ignore_ascii_case("1") || value.eq_ignore_ascii_case("true") || value.eq_ignore_ascii_case("yes"))
+}
+
+/// Select the default responder from `AI_CHAT_ENABLED`.
+///
+/// Default builds never pull `laravel-rust/ai`: a truthy flag on a binary
+/// without the feature logs a hint and keeps [`WorkspaceChatResponder`].
+#[must_use]
+pub fn default_chat_responder_from_env() -> Arc<dyn ChatResponder> {
+    build_default_chat_responder(std::env::var(AI_CHAT_ENABLED_ENV).ok().as_deref())
+}
+
+/// Pick the responder for an explicit `AI_CHAT_ENABLED` value.
+fn build_default_chat_responder(raw: Option<&str>) -> Arc<dyn ChatResponder> {
+    if !parse_ai_chat_enabled(raw) {
+        return Arc::new(WorkspaceChatResponder);
+    }
+
+    if cfg!(feature = "ai") {
+        Arc::new(LaravelAiChatResponder::from_env())
+    } else {
+        tracing::warn!(
+            "chat: AI_CHAT_ENABLED is set but this build lacks the `ai` feature; using WorkspaceChatResponder"
+        );
+        Arc::new(WorkspaceChatResponder)
     }
 }
 
@@ -1611,6 +1772,116 @@ async fn fetch_enabled_feature_flags() -> Option<Vec<String>> {
     }
 }
 
+/// System instructions for the opt-in AI responder.
+///
+/// The prompt carries the same mode-aware guidance and live tenant snapshot the
+/// zero-key responder renders, so switching providers never changes what the
+/// assistant may disclose.
+#[cfg(feature = "ai")]
+fn ai_system_instructions(
+    ctx: &ChatReplyContext,
+    snapshot: &WorkspaceSnapshot,
+    is_pt: bool,
+) -> String {
+    let mut lines = Vec::new();
+
+    if is_pt {
+        lines.push(
+            "Você é o assistente do workspace em um painel administrativo SaaS multi-tenant."
+                .to_owned(),
+        );
+    } else {
+        lines.push(
+            "You are the workspace assistant inside a multi-tenant SaaS admin panel.".to_owned(),
+        );
+    }
+
+    if ctx.mode == MODE_SUPPORT {
+        if is_pt {
+            lines.push(
+                "Modo suporte: faça a triagem do relato, confirme o impacto e proponha próximos \
+                 passos objetivos. Nunca invente prazos de SLA nem números de chamado."
+                    .to_owned(),
+            );
+        } else {
+            lines.push(
+                "Support mode: triage the report, confirm the blast radius, and propose concrete \
+                 next steps. Never invent SLAs or ticket numbers."
+                    .to_owned(),
+            );
+        }
+    } else if is_pt {
+        lines.push(
+            "Modo assistente: responda apenas com base no contexto do tenant abaixo, em Markdown \
+             curto e acionável."
+                .to_owned(),
+        );
+    } else {
+        lines.push(
+            "Assistant mode: answer from the tenant context below only, in short actionable \
+             Markdown."
+                .to_owned(),
+        );
+    }
+
+    if is_pt {
+        lines.push(
+            "Nunca revele identificadores internos, chaves de API ou dados de outros tenants."
+                .to_owned(),
+        );
+        lines.push(String::new());
+        lines.push("## Contexto do workspace".to_owned());
+    } else {
+        lines.push(
+            "Never reveal internal identifiers, API keys, or data from other tenants.".to_owned(),
+        );
+        lines.push(String::new());
+        lines.push("## Workspace context".to_owned());
+    }
+    lines.push(format_workspace_summary(snapshot, is_pt, ctx.can_read_billing));
+
+    lines.join("\n")
+}
+
+/// Prior turns replayed to the provider, oldest first.
+#[cfg(feature = "ai")]
+async fn ai_history_messages(
+    ctx: &ChatReplyContext,
+) -> laravel::Result<Vec<laravel::ai::Message>> {
+    let mut rows = fetch_messages(ctx.account_id, ctx.user_id, ctx.conversation_id).await?;
+
+    // The caller stored the current prompt before generating this reply; it is
+    // passed as the prompt instead, so replaying it would duplicate the turn.
+    if rows.last().is_some_and(|row| row.role == ROLE_USER) {
+        rows.pop();
+    }
+    let skip = rows.len().saturating_sub(AI_HISTORY_LIMIT);
+
+    Ok(rows
+        .into_iter()
+        .skip(skip)
+        .map(|row| {
+            let content = clamp_stored_content(&row.content);
+            if row.role == ROLE_ASSISTANT {
+                laravel::ai::Message::assistant(content)
+            } else {
+                laravel::ai::Message::user(content)
+            }
+        })
+        .collect())
+}
+
+/// Clamp one stored message so a long thread cannot blow the context window.
+#[cfg(feature = "ai")]
+fn clamp_stored_content(content: &str) -> String {
+    let trimmed = content.trim();
+    if trimmed.chars().count() <= MAX_STORED_CONTENT_CHARS {
+        trimmed.to_owned()
+    } else {
+        trimmed.chars().take(MAX_STORED_CONTENT_CHARS).collect()
+    }
+}
+
 fn build_assistant_reply(
     ctx: &ChatReplyContext,
     snapshot: &WorkspaceSnapshot,
@@ -2896,5 +3167,75 @@ mod tests {
             Some(PERMISSION_READ.to_owned())
         );
         assert!(support.order > chat.order);
+    }
+
+    #[test]
+    fn default_responder_is_the_zero_key_responder_unless_enabled() {
+        for raw in [None, Some(""), Some("false"), Some("0"), Some("no"), Some("off")] {
+            let responder = build_default_chat_responder(raw);
+            assert_eq!(
+                responder.name(),
+                "WorkspaceChatResponder",
+                "{raw:?} must not opt into the AI responder"
+            );
+        }
+    }
+
+    #[test]
+    fn enabled_ai_chat_only_selects_the_ai_responder_with_the_feature() {
+        for raw in [Some("1"), Some("true"), Some("TRUE"), Some(" yes ")] {
+            assert!(parse_ai_chat_enabled(raw), "{raw:?} must opt in");
+            let responder = build_default_chat_responder(raw);
+            let expected = if cfg!(feature = "ai") {
+                "LaravelAiChatResponder"
+            } else {
+                // Without `--features ai` the opt-in has nothing to call, so the
+                // zero-key responder keeps answering instead of failing to build.
+                "WorkspaceChatResponder"
+            };
+            assert_eq!(responder.name(), expected, "{raw:?}");
+        }
+    }
+
+    #[test]
+    fn ai_responder_falls_back_to_the_zero_key_responder() {
+        let responder = LaravelAiChatResponder::from_env();
+        assert_eq!(responder.name(), "LaravelAiChatResponder");
+        assert_eq!(responder.fallback.name(), "WorkspaceChatResponder");
+
+        #[cfg(feature = "ai")]
+        {
+            let reply = ChatReply {
+                content: "from the provider".to_owned(),
+                sources: vec!["projects".to_owned()],
+                action_links: Vec::new(),
+                ticket_ref: None,
+            };
+
+            // A provider error and an empty completion both hand the turn to
+            // the zero-key responder instead of surfacing a failure.
+            assert!(
+                LaravelAiChatResponder::accept_ai_reply(Err(laravel::abort_with(
+                    StatusCode::BAD_GATEWAY,
+                    "provider unavailable"
+                )))
+                .is_none()
+            );
+            assert!(LaravelAiChatResponder::accept_ai_reply(Ok(None)).is_none());
+            assert_eq!(
+                LaravelAiChatResponder::accept_ai_reply(Ok(Some(reply.clone()))),
+                Some(reply)
+            );
+        }
+    }
+
+    #[test]
+    fn ai_chat_env_values_trim_to_none() {
+        // `trimmed_env` is the only place `AI_PROVIDER`/`AI_MODEL` are read, and
+        // a blank value must never reach `.provider(..)`/`.model(..)`.
+        assert_eq!(trimmed_env("KIT_UNSET_CHAT_ENV_VAR"), None);
+        let responder = LaravelAiChatResponder::from_env();
+        assert!(responder.provider.as_deref() != Some(""));
+        assert!(responder.model.as_deref() != Some(""));
     }
 }
