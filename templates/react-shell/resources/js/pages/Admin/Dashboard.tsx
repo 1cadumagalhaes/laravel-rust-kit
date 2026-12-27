@@ -6,7 +6,9 @@ import {
   CreditCard,
   Flag,
   FlaskConical,
+  Inbox,
   ListChecks,
+  Mail,
   ScrollText,
   TriangleAlert,
   Users,
@@ -141,6 +143,18 @@ export default function Dashboard(props: AdminDashboardPageProps) {
       title: t('admin.nav.jobs'),
       description: t('admin.dashboard.links.jobsDesc'),
       icon: ListChecks,
+    },
+    {
+      href: '/admin/leads',
+      title: t('admin.nav.leads'),
+      description: t('admin.dashboard.links.leadsDesc'),
+      icon: Inbox,
+    },
+    {
+      href: '/admin/mail',
+      title: t('admin.nav.mail'),
+      description: t('admin.dashboard.links.mailDesc'),
+      icon: Mail,
     },
   ];
 

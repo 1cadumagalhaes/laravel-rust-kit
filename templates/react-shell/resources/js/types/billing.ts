@@ -19,6 +19,9 @@ export type {
   PlanPriceDto,
   PricingModeDto,
   ProviderCapabilityDto,
+  PublicCheckoutPageProps,
+  PublicCheckoutPlanDto,
+  PublicLeadGrantDto,
   SubscriptionDto,
   SubscriptionStatusDto,
 } from './generated/billing';
