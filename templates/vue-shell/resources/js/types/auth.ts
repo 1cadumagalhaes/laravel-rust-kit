@@ -5,6 +5,7 @@
  * that do not yet have a `ts-rs` struct in Rust define tiny local interfaces.
  */
 export type {
+  AuthPublicConfigDto,
   LoginPageProps,
   MagicLinkPageMode,
   MagicLinkPageProps,

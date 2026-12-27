@@ -313,3 +313,75 @@ export type ShellCoreDto =
   | ProviderCapabilities
   | ShellProps
   | TaxIdPolicy;
+
+/* -------------------------------------------------------------------------- */
+/* Public legal, contact, status, and telemetry contracts (v1.3)              */
+/* -------------------------------------------------------------------------- */
+
+export interface LegalMeta {
+  appName: string;
+  appUrl: string;
+  companyName: string;
+  contactEmail: string;
+  updatedAt: string;
+}
+
+export interface LegalSectionDto {
+  id: string;
+  heading: string;
+  body: string;
+}
+
+export interface LegalDocumentProps {
+  title: string;
+  subtitle: string;
+  updatedAt: string;
+  locale: string;
+  meta: LegalMeta;
+  sections: LegalSectionDto[];
+}
+
+export interface ContactLimitsDto {
+  nameMax: number;
+  emailMax: number;
+  subjectMax: number;
+  messageMin: number;
+  messageMax: number;
+}
+
+export interface ContactPageProps {
+  appName: string;
+  contactEmail: string;
+  supportNotice: string;
+  honeypotField: string;
+  limits: ContactLimitsDto;
+}
+
+export type ComponentHealth = 'operational' | 'degraded';
+
+export interface StatusComponentDto {
+  key: string;
+  label: string;
+  status: ComponentHealth;
+  summary: string;
+}
+
+export interface StatusPageProps {
+  appName: string;
+  overall: ComponentHealth;
+  checkedAt: string;
+  components: StatusComponentDto[];
+}
+
+export type AnalyticsProvider = 'none' | 'plausible' | 'posthog' | 'umami';
+
+export interface TelemetryPublicDto {
+  enabled: boolean;
+  consentPolicyVersion: string;
+  sentryDsn: string | null;
+  sentryEnvironment: string | null;
+  sentryTracesSampleRate: number;
+  analyticsProvider: AnalyticsProvider;
+  analyticsScriptUrl: string | null;
+  analyticsSiteId: string | null;
+}

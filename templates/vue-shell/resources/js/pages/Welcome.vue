@@ -15,10 +15,11 @@ import type { WelcomePageProps } from '@/types/pages';
 
 const props = defineProps<WelcomePageProps>();
 
-const { shell, user } = useShell();
+const { shell, user, registrationEnabled } = useShell();
 const { t, formatNumber } = useI18n();
 
 const signedIn = computed(() => user.value !== null);
+const canRegister = computed(() => props.canRegister && registrationEnabled.value);
 const accountModeLabel = computed(() => t(`welcome.accountMode.${shell.value.accountMode}`));
 const moduleCount = computed(() => formatNumber(shell.value.installedModules.length));
 const brandInitial = computed(() => {
@@ -106,11 +107,11 @@ const outlineLinkClass =
           <Link v-if="props.canLogin" href="/login" :class="primaryLinkClass">
             {{ t('auth.signIn') }}
           </Link>
-          <Link v-if="props.canRegister" href="/register" :class="outlineLinkClass">
+          <Link v-if="canRegister" href="/register" :class="outlineLinkClass">
             {{ t('auth.register') }}
           </Link>
           <p
-            v-if="!props.canLogin && !props.canRegister"
+            v-if="!props.canLogin && !canRegister"
             class="text-center text-sm text-muted-foreground"
           >
             {{ t('welcome.authUnavailable') }}
