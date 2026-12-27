@@ -996,6 +996,15 @@ struct AppearanceThemeAxes {
     theme_icon_stroke: Option<String>,
 }
 
+/// Whether the appearance payload explicitly clears the Theme Studio style
+/// pack, as `"themeStyle": null` does when the UI resets to no pack.
+///
+/// An omitted key means "leave the stored pack alone", which keeps older
+/// clients that never send `themeStyle` backward compatible.
+fn clears_theme_style(input: &Map<String, Value>) -> bool {
+    matches!(input.get("themeStyle"), Some(Value::Null))
+}
+
 fn parse_appearance_theme_axes(
     input: &Map<String, Value>,
     errors: &mut ValidationErrors,
@@ -1189,6 +1198,10 @@ async fn update_appearance_settings(
     }
     if let Some(style) = &axes.theme_style {
         session.put(THEME_STYLE_SESSION_KEY, style);
+    } else if clears_theme_style(&input) {
+        // An explicit JSON `null` asks for the pack to be cleared; an omitted key
+        // keeps the stored pack so older clients stay compatible.
+        session.forget(THEME_STYLE_SESSION_KEY);
     }
     if let Some(radius) = &axes.theme_radius {
         session.put(THEME_RADIUS_SESSION_KEY, radius);
@@ -1593,6 +1606,31 @@ mod tests {
 
         assert!(errors.is_empty(), "unexpected errors: {:?}", errors.iter().collect::<Vec<_>>());
         assert_eq!(axes, AppearanceThemeAxes::default());
+    }
+
+    #[test]
+    fn appearance_theme_style_distinguishes_omitted_null_and_valid() {
+        // Omitted: older clients keep whatever pack the session already holds.
+        let (axes, errors) = parse_axes(&json!({"theme": "dark"}));
+        assert!(errors.is_empty());
+        assert_eq!(axes.theme_style, None);
+        assert!(!clears_theme_style(&appearance_input(&json!({"theme": "dark"}))));
+
+        // Explicit `null`: nothing is stored and the session key is cleared.
+        let (axes, errors) = parse_axes(&json!({"theme": "dark", "themeStyle": null}));
+        assert!(errors.is_empty());
+        assert_eq!(axes.theme_style, None);
+        assert!(clears_theme_style(&appearance_input(
+            &json!({"theme": "dark", "themeStyle": null})
+        )));
+
+        // Valid pack: parsed for storage, never treated as a clear.
+        let (axes, errors) = parse_axes(&json!({"theme": "dark", "themeStyle": "editorial"}));
+        assert!(errors.is_empty());
+        assert_eq!(axes.theme_style.as_deref(), Some("editorial"));
+        assert!(!clears_theme_style(&appearance_input(
+            &json!({"theme": "dark", "themeStyle": "editorial"})
+        )));
     }
 
     #[test]

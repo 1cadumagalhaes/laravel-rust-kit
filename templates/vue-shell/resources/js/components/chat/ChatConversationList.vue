@@ -288,7 +288,7 @@ watch(deleteDialogOpen, (isOpen) => {
         <button
           v-if="searchQuery.length > 0"
           type="button"
-          class="absolute end-0 inline-flex min-h-10 min-w-10 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
+          class="absolute end-0 inline-flex min-h-10 min-w-10 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-card"
           :aria-label="t('chat.sidebar.clearSearch')"
           @click="resetSearch"
         >
