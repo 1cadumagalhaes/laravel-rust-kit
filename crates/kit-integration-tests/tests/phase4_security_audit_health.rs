@@ -38,6 +38,8 @@ const MAIN_APP_PORT: u16 = 18017;
 const DEGRADED_DB_PORT: u16 = 18018;
 const BOOT_FAIL_PORT: u16 = 18019;
 const NO_APP_KEY_PORT: u16 = 18020;
+const V13_APP_PORT: u16 = 18021;
+const REG_DISABLED_PORT: u16 = 18022;
 
 const OAUTH_ENCRYPTION_KEY: &str = "MzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzMzM=";
 const STORAGE_LOCAL_SIGNING_SECRET: &str = "phase4-sec-local-storage-signing-secret";
@@ -66,6 +68,12 @@ const ALL_RLS_TABLES: [&str; 23] = [
     "projects",
     "chat_conversations",
     "chat_messages",
+];
+
+const PLATFORM_PUBLIC_RLS_TABLES: [&str; 3] = [
+    "billing_public_leads",
+    "contact_submissions",
+    "kit_email_templates",
 ];
 
 // ---------------------------------------------------------------------------
@@ -521,7 +529,7 @@ async fn spawn_for_probe(
     }
 }
 
-/// Seed >= 1 real row for `account_id` in every one of the 23 RLS tables.
+/// Seed >= 1 real row for `account_id` in every one of the 23 tenant-scoped RLS tables.
 /// Returns `(role_id, project_id)` created for this tenant.
 async fn seed_all_rls_tables(
     app: &Application,
@@ -727,9 +735,10 @@ async fn assert_tenant_isolation(
 }
 
 // ---------------------------------------------------------------------------
-// Test 1: RLS (all 23 tables), pool stress, privileges, CSRF, MCP, APP_URL
+// Test 1: RLS (all 26 tables), pool stress, privileges, CSRF, MCP, APP_URL
 // (the function name keeps its original `all_21` wording because Phase 4 docs
-// reference it; the schema has 23 `ENABLE + FORCE` RLS tables since v1.2.)
+// reference it; the schema has 26 `ENABLE + FORCE` RLS tables since v1.3:
+// 23 tenant-scoped + 3 platform/public.)
 // ---------------------------------------------------------------------------
 
 #[tokio::test]
@@ -818,7 +827,8 @@ async fn test_p4_sec_01_rls_all_21_tables_pool_interleaving_privileges_csrf_mcp_
         "app_user DELETE on public.migrations must fail with 42501"
     );
 
-    // 2. Verify ENABLE + FORCE RLS on all 23 tables and seed Tenant A + Tenant B.
+    // 2. Verify ENABLE + FORCE RLS on all 26 tables (23 tenant-scoped + 3 platform/public)
+    //    and seed Tenant A + Tenant B.
     let rls_table_count = scalar_i64(
         &app,
         "admin",
@@ -828,7 +838,11 @@ async fn test_p4_sec_01_rls_all_21_tables_pool_interleaving_privileges_csrf_mcp_
            AND c.relrowsecurity AND c.relforcerowsecurity",
     )
     .await;
-    assert_eq!(rls_table_count, 23, "expected 23 ENABLE+FORCE RLS tables");
+    let expected_rls_tables = (ALL_RLS_TABLES.len() + PLATFORM_PUBLIC_RLS_TABLES.len()) as i64;
+    assert_eq!(
+        rls_table_count, expected_rls_tables,
+        "expected {expected_rls_tables} ENABLE+FORCE RLS tables"
+    );
 
     let password = "Password123!";
     let alice_user_id = register_user(&alice, "Alice Sec", "alice.sec@example.test", password).await;
@@ -902,6 +916,272 @@ async fn test_p4_sec_01_rls_all_21_tables_pool_interleaving_privileges_csrf_mcp_
         "tenant_b",
     )
     .await;
+
+    // 2b-ii. Platform/public RLS isolation on all 3 tables in PLATFORM_PUBLIC_RLS_TABLES.
+    let lead_1_id = Uuid::now_v7();
+    let lead_2_id = Uuid::now_v7();
+    let lead_1_hash = sha256_hex(format!("p4-lead-1-{lead_1_id}").as_bytes());
+    let lead_2_hash = sha256_hex(format!("p4-lead-2-{lead_2_id}").as_bytes());
+    exec_sql(
+        &app,
+        "admin",
+        &format!(
+            "INSERT INTO billing_public_leads (
+                id, email, name, plan_code, currency, amount_minor,
+                pricing_mode, status, download_token_hash
+            ) VALUES
+            ('{lead_1_id}'::uuid, 'lead1@example.test', 'Lead One', 'ebook', 'USD', 0, 'pay_what_you_want', 'granted', '{lead_1_hash}'),
+            ('{lead_2_id}'::uuid, 'lead2@example.test', 'Lead Two', 'ebook', 'USD', 1500, 'pay_what_you_want', 'pending', '{lead_2_hash}')"
+        ),
+    )
+    .await;
+
+    let tpl_enabled_id = Uuid::now_v7();
+    let tpl_disabled_id = Uuid::now_v7();
+    exec_sql(
+        &app,
+        "admin",
+        &format!(
+            "INSERT INTO kit_email_templates (
+                id, template_key, locale, subject, body_markdown, enabled
+            ) VALUES
+            ('{tpl_enabled_id}'::uuid, 'rls_enabled', 'en', 'Enabled Subject', 'Enabled body', TRUE),
+            ('{tpl_disabled_id}'::uuid, 'rls_disabled', 'en', 'Disabled Subject', 'Disabled body', FALSE)"
+        ),
+    )
+    .await;
+
+    let contact_ok_id = Uuid::now_v7();
+    let contact_bad_id = Uuid::now_v7();
+    let contact_ip_hash = sha256_hex(b"p4-sec-contact-ip");
+    // contact_submissions: app_user INSERT with status = 'new' (NO RETURNING) succeeds.
+    exec_sql(
+        &app_user,
+        "app",
+        &format!(
+            "INSERT INTO contact_submissions (
+                id, name, email, subject, message, ip_hash, status
+            ) VALUES (
+                '{contact_ok_id}'::uuid, 'Contact Ok', 'contact-ok@example.test',
+                'Allowed Status', 'Valid contact submission inserted by app_user.',
+                '{contact_ip_hash}', 'new'
+            )"
+        ),
+    )
+    .await;
+    // contact_submissions: app_user INSERT with status = 'reviewed' fails with 42501.
+    assert_eq!(
+        sqlstate_of_statement(
+            &app_user,
+            "app",
+            &format!(
+                "INSERT INTO contact_submissions (
+                    id, name, email, subject, message, ip_hash, status
+                ) VALUES (
+                    '{contact_bad_id}'::uuid, 'Contact Bad', 'contact-bad@example.test',
+                    'Denied Status', 'Disallowed status must fail RLS WITH CHECK.',
+                    '{contact_ip_hash}', 'reviewed'
+                )"
+            ),
+        )
+        .await
+        .as_deref(),
+        Some("42501"),
+        "app_user INSERT into contact_submissions with status='reviewed' must fail with 42501"
+    );
+
+    // kit_email_templates: unscoped app_user INSERT fails with 42501.
+    let tpl_denied_id = Uuid::now_v7();
+    assert_eq!(
+        sqlstate_of_statement(
+            &app_user,
+            "app",
+            &format!(
+                "INSERT INTO kit_email_templates (
+                    id, template_key, locale, subject, body_markdown, enabled
+                ) VALUES (
+                    '{tpl_denied_id}'::uuid, 'rls_denied', 'en', 'Denied', 'Body', TRUE
+                )"
+            ),
+        )
+        .await
+        .as_deref(),
+        Some("42501"),
+        "unscoped app_user INSERT into kit_email_templates must fail with 42501"
+    );
+
+    // Unscoped SELECT/UPDATE/DELETE checks & scoped SET LOCAL checks across all 3 tables.
+    let lead_1_hash_check = lead_1_hash.clone();
+    app_user
+        .scope(async move || -> laravel::Result<()> {
+            // billing_public_leads
+            assert_eq!(
+                db::query!("SELECT count(*) FROM billing_public_leads")
+                    .scalar::<i64>()
+                    .await?
+                    .unwrap_or(-1),
+                0,
+                "unscoped app_user SELECT on billing_public_leads must return 0"
+            );
+            db::transaction(async move |tx| {
+                tx.query(AssertSqlSafe(format!(
+                    "SET LOCAL app.public_lead_token_hash = '{lead_1_hash_check}'"
+                )))
+                .statement()
+                .await?;
+                let visible_total = tx
+                    .query("SELECT count(*) FROM billing_public_leads")
+                    .scalar::<i64>()
+                    .await?
+                    .unwrap_or(-1);
+                let visible_lead_1 = tx
+                    .query(AssertSqlSafe(format!(
+                        "SELECT count(*) FROM billing_public_leads WHERE id = '{lead_1_id}'::uuid"
+                    )))
+                    .scalar::<i64>()
+                    .await?
+                    .unwrap_or(-1);
+                let visible_lead_2 = tx
+                    .query(AssertSqlSafe(format!(
+                        "SELECT count(*) FROM billing_public_leads WHERE id = '{lead_2_id}'::uuid"
+                    )))
+                    .scalar::<i64>()
+                    .await?
+                    .unwrap_or(-1);
+                assert_eq!(visible_total, 1, "token-scoped app_user must see exactly 1 lead");
+                assert_eq!(visible_lead_1, 1, "token-scoped app_user must see lead 1");
+                assert_eq!(visible_lead_2, 0, "token-scoped app_user must see 0 rows for lead 2");
+                Ok(())
+            })
+            .await?;
+
+            // Unscoped UPDATE and DELETE on billing_public_leads affect 0 rows.
+            let upd = db::query!(
+                "UPDATE billing_public_leads SET status = 'failed'"
+            )
+            .statement()
+            .await?;
+            assert_eq!(
+                upd.rows_affected(),
+                0,
+                "unscoped app_user UPDATE on billing_public_leads must affect 0 rows"
+            );
+            let del = db::query!("DELETE FROM billing_public_leads")
+                .statement()
+                .await?;
+            assert_eq!(
+                del.rows_affected(),
+                0,
+                "unscoped app_user DELETE on billing_public_leads must affect 0 rows"
+            );
+
+            // contact_submissions: unscoped SELECT = 0, UPDATE/DELETE = 0 rows affected.
+            assert_eq!(
+                db::query!("SELECT count(*) FROM contact_submissions")
+                    .scalar::<i64>()
+                    .await?
+                    .unwrap_or(-1),
+                0,
+                "unscoped app_user SELECT on contact_submissions must return 0"
+            );
+            let c_upd = db::query!("UPDATE contact_submissions SET status = 'spam'")
+                .statement()
+                .await?;
+            assert_eq!(
+                c_upd.rows_affected(),
+                0,
+                "unscoped app_user UPDATE on contact_submissions must affect 0 rows"
+            );
+            let c_del = db::query!("DELETE FROM contact_submissions")
+                .statement()
+                .await?;
+            assert_eq!(
+                c_del.rows_affected(),
+                0,
+                "unscoped app_user DELETE on contact_submissions must affect 0 rows"
+            );
+
+            // kit_email_templates: unscoped SELECT sees ONLY enabled = TRUE rows; UPDATE/DELETE = 0.
+            let tpl_enabled_seen = db::query!(
+                "SELECT count(*) FROM kit_email_templates WHERE enabled = TRUE AND id = {tpl_enabled_id}"
+            )
+            .scalar::<i64>()
+            .await?
+            .unwrap_or(-1);
+            let tpl_disabled_seen = db::query!(
+                "SELECT count(*) FROM kit_email_templates WHERE enabled = FALSE"
+            )
+            .scalar::<i64>()
+            .await?
+            .unwrap_or(-1);
+            assert_eq!(
+                tpl_enabled_seen, 1,
+                "unscoped app_user SELECT on kit_email_templates must return enabled row"
+            );
+            assert_eq!(
+                tpl_disabled_seen, 0,
+                "unscoped app_user SELECT on kit_email_templates must return 0 disabled rows"
+            );
+            let t_upd = db::query!("UPDATE kit_email_templates SET subject = 'Tampered'")
+                .statement()
+                .await?;
+            assert_eq!(
+                t_upd.rows_affected(),
+                0,
+                "unscoped app_user UPDATE on kit_email_templates must affect 0 rows"
+            );
+            let t_del = db::query!("DELETE FROM kit_email_templates")
+                .statement()
+                .await?;
+            assert_eq!(
+                t_del.rows_affected(),
+                0,
+                "unscoped app_user DELETE on kit_email_templates must affect 0 rows"
+            );
+
+            // platform_admin = 'true' reads all seeded rows across all 3 tables.
+            db::transaction(async move |tx| {
+                tx.query("SET LOCAL app.platform_admin = 'true'")
+                    .statement()
+                    .await?;
+                let leads_admin = tx
+                    .query("SELECT count(*) FROM billing_public_leads")
+                    .scalar::<i64>()
+                    .await?
+                    .unwrap_or(-1);
+                let contacts_admin = tx
+                    .query("SELECT count(*) FROM contact_submissions")
+                    .scalar::<i64>()
+                    .await?
+                    .unwrap_or(-1);
+                let templates_admin = tx
+                    .query(AssertSqlSafe(format!(
+                        "SELECT count(*) FROM kit_email_templates \
+                         WHERE id IN ('{tpl_enabled_id}'::uuid, '{tpl_disabled_id}'::uuid)"
+                    )))
+                    .scalar::<i64>()
+                    .await?
+                    .unwrap_or(-1);
+                assert!(
+                    leads_admin >= 2,
+                    "platform_admin must see >= 2 billing_public_leads rows, got {leads_admin}"
+                );
+                assert!(
+                    contacts_admin >= 1,
+                    "platform_admin must see >= 1 contact_submissions rows, got {contacts_admin}"
+                );
+                assert_eq!(
+                    templates_admin, 2,
+                    "platform_admin must see both enabled and disabled kit_email_templates rows, got {templates_admin}"
+                );
+                Ok(())
+            })
+            .await?;
+
+            Ok(())
+        })
+        .await
+        .expect("platform/public RLS isolation checks");
 
     // 2c. Cross-tenant write denial & nested tx guard inside with_tenant_tx(tenant_a).
     let tenant_b_clone = tenant_b_str.clone();
@@ -1273,7 +1553,7 @@ async fn test_p4_sec_01_rls_all_21_tables_pool_interleaving_privileges_csrf_mcp_
     }
 
     println!(
-        "PROOF phase4_sec_01_rls_pool_csrf_mcp_app_url: app_user_privs=ok migrations_42501=4/4 rls_tables=23 cross_tenant_writes=denied nested_tx=blocked pool_stress=640tx/4conn/0leaks csrf=403 sec_headers=ok mcp_evil_origin=5x403(-32003)/0rows mcp_allowed=2x200+429 prod_loopback_urls=4/4_rejected"
+        "PROOF phase4_sec_01_rls_pool_csrf_mcp_app_url: app_user_privs=ok migrations_42501=4/4 rls_tables=26 cross_tenant_writes=denied nested_tx=blocked pool_stress=640tx/4conn/0leaks csrf=403 sec_headers=ok mcp_evil_origin=5x403(-32003)/0rows mcp_allowed=2x200+429 prod_loopback_urls=4/4_rejected"
     );
 }
 
@@ -1940,5 +2220,532 @@ async fn test_p4_sec_03_health_readiness_liveness_and_fail_closed_env_config() {
 
     println!(
         "PROOF phase4_sec_03_health_and_env: healthy=200/200 degraded=200/503 unconfigured_db={unconf_behavior} app_key={app_key_behavior} smtp_tls=2/2_rejected oauth_key=2/2_rejected billing_pii=3/3_rejected partial_webhooks=4/4_rejected"
+    );
+}
+
+// ---------------------------------------------------------------------------
+// Test 4: v1.3 PWYW guest checkout, admin leads/CSV, mail templates, SEO,
+//         status, contact intake, and AUTH_REGISTRATION_ENABLED=false
+// ---------------------------------------------------------------------------
+
+#[tokio::test]
+async fn test_p4_sec_04_v1_3_pwyw_leads_registration_mail_and_public_routes() {
+    let _guard = E2E_LOCK.lock().await;
+    let app_handle = phase4_sec_app().await;
+    let db_name = "kit_p4_sec_04";
+    prepare_database(db_name).await;
+    run_app_migrate(&app_handle.binary, &app_handle.app_dir, db_name);
+
+    let app = db_app(db_name);
+    let app_user = db_app_as_app_user(db_name, 2);
+
+    // Seed an active PWYW one-time plan + price with min_amount_minor = 0.
+    let plan_id = Uuid::now_v7();
+    let price_id = Uuid::now_v7();
+    exec_sql(
+        &app,
+        "admin",
+        &format!(
+            "INSERT INTO billing_plans (id, plan_key, name, description, is_free, active, sort_order)
+             VALUES ('{plan_id}'::uuid, 'pwyw-ebook', 'PWYW Ebook', 'Pay what you want ebook', false, true, 1)"
+        ),
+    )
+    .await;
+    exec_sql(
+        &app,
+        "admin",
+        &format!(
+            "INSERT INTO billing_plan_prices (
+                id, billing_plan_id, provider, environment,
+                provider_product_id, provider_price_id, interval,
+                amount_minor, currency, active, pricing_mode,
+                min_amount_minor, max_amount_minor, preset_amounts_minor
+            ) VALUES (
+                '{price_id}'::uuid, '{plan_id}'::uuid, 'stripe', 'sandbox',
+                'prod_pwyw_v13', 'price_pwyw_v13', 'one_time',
+                1000, 'USD', true, 'pay_what_you_want',
+                0, 50000, '[0, 500, 1000, 2500]'::jsonb
+            )"
+        ),
+    )
+    .await;
+
+    let app_url = format!("http://127.0.0.1:{V13_APP_PORT}");
+    let envs = base_envs(db_name);
+    let (server, guest) = boot_server(app_handle, V13_APP_PORT, &envs).await;
+
+    // 1. Guest PWYW $0 lead with CSV formula-injection name.
+    let checkout_resp = guest
+        .request(
+            Method::GET,
+            "/checkout/public",
+            &[("x-inertia", "true")],
+            None,
+            false,
+        )
+        .await;
+    let checkout_status = checkout_resp.status();
+    let has_xsrf_cookie = checkout_resp
+        .headers()
+        .get_all(reqwest::header::SET_COOKIE)
+        .iter()
+        .any(|v| v.to_str().is_ok_and(|s| s.starts_with("XSRF-TOKEN=")));
+    let checkout_body = checkout_resp.text().await.unwrap_or_default();
+    let checkout_page = json_body(&checkout_body);
+    assert_eq!(checkout_status, StatusCode::OK, "GET /checkout/public: {checkout_body}");
+    assert_eq!(checkout_page["component"], "Public/Checkout");
+    assert!(has_xsrf_cookie, "GET /checkout/public must issue XSRF-TOKEN cookie");
+
+    let submit_resp = guest
+        .post_json(
+            "/checkout/public",
+            json!({
+                "email": "pwyw-lead@example.test",
+                "name": "=CMD('calc')",
+                "priceId": price_id.to_string(),
+                "planCode": "pwyw-ebook",
+                "amountMinor": 0,
+                "marketingConsent": true,
+            }),
+        )
+        .await;
+    let submit_status = submit_resp.status();
+    let submit_body = submit_resp.text().await.unwrap_or_default();
+    assert_eq!(
+        submit_status,
+        StatusCode::OK,
+        "POST /checkout/public ($0 PWYW): {submit_body}"
+    );
+    let outcome = json_body(&submit_body);
+    assert_eq!(outcome["status"], "granted", "expected granted outcome: {outcome}");
+    assert!(
+        outcome["checkoutUrl"].is_null(),
+        "$0 PWYW checkout must not redirect to PSP: {outcome}"
+    );
+    let thanks_url = outcome["thanksUrl"]
+        .as_str()
+        .expect("thanksUrl in public checkout outcome");
+    assert!(
+        thanks_url.starts_with("/checkout/public/thanks/"),
+        "unexpected thanksUrl: {thanks_url}"
+    );
+
+    let (thanks_status, thanks_page) = inertia_page(&guest, thanks_url).await;
+    assert_eq!(thanks_status, StatusCode::OK, "GET {thanks_url}: {thanks_page}");
+    assert_eq!(thanks_page["component"], "Public/Checkout");
+    let grant = &thanks_page["props"]["grant"];
+    assert_eq!(grant["email"], "pwyw-lead@example.test");
+    assert_eq!(grant["status"], "granted");
+    assert_eq!(grant["amountMinor"], 0);
+    assert_eq!(grant["name"], "=CMD('calc')");
+
+    // 2. /admin/leads & CSV formula neutralization.
+    let admin_client = HttpClient::new(server.base_url.clone());
+    let password = "Password123!";
+    let admin_email = "admin.v13@example.test";
+    let admin_user_id = register_user(&admin_client, "Admin V13", admin_email, password).await;
+    exec_sql(
+        &app,
+        "admin",
+        &format!("UPDATE users SET is_platform_admin = true WHERE id = '{admin_user_id}'::uuid"),
+    )
+    .await;
+    login(&admin_client, admin_email, password).await;
+
+    let (leads_status, leads_page) = inertia_page(&admin_client, "/admin/leads").await;
+    assert_eq!(leads_status, StatusCode::OK, "GET /admin/leads: {leads_page}");
+    assert_eq!(leads_page["component"], "Admin/Leads");
+    assert_eq!(leads_page["props"]["available"], true);
+    let leads = leads_page["props"]["leads"]
+        .as_array()
+        .expect("Admin/Leads props.leads array");
+    assert!(
+        leads
+            .iter()
+            .any(|lead| lead["email"] == "pwyw-lead@example.test"),
+        "Admin/Leads must contain pwyw-lead@example.test: {leads_page}"
+    );
+
+    let csv_resp = admin_client.get("/admin/leads/export.csv").await;
+    let csv_status = csv_resp.status();
+    let csv_content_type = csv_resp
+        .headers()
+        .get(reqwest::header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or_default()
+        .to_owned();
+    let csv_body = csv_resp.text().await.unwrap_or_default();
+    assert_eq!(csv_status, StatusCode::OK, "GET /admin/leads/export.csv: {csv_body}");
+    assert!(
+        csv_content_type.starts_with("text/csv"),
+        "expected text/csv content-type, got {csv_content_type}"
+    );
+    assert!(
+        csv_body.contains("'=CMD('calc')"),
+        "CSV export must neutralize formula injection with leading apostrophe: {csv_body}"
+    );
+    assert!(
+        !csv_body.contains(",=CMD('calc')"),
+        "CSV export must not contain raw formula cell: {csv_body}"
+    );
+
+    // 3. Email template preview & save.
+    let (mail_status, mail_page) = inertia_page(&admin_client, "/admin/mail").await;
+    assert_eq!(mail_status, StatusCode::OK, "GET /admin/mail: {mail_page}");
+    assert_eq!(mail_page["component"], "Admin/Mail");
+    let templates = mail_page["props"]["templates"]
+        .as_array()
+        .expect("Admin/Mail props.templates array");
+    let default_welcome = templates
+        .iter()
+        .find(|t| t["templateKey"] == "welcome" && t["locale"] == "en")
+        .expect("built-in welcome/en template");
+    assert_eq!(default_welcome["isCustom"], false);
+
+    let preview_resp = admin_client
+        .post_json(
+            "/admin/mail/preview",
+            json!({
+                "templateKey": "welcome",
+                "locale": "en",
+                "subject": "Preview {{user_name}} {{evil}}",
+                "bodyMarkdown": "<script>alert(1)</script> Hello {{user_name}} {{evil}}",
+            }),
+        )
+        .await;
+    let preview_status = preview_resp.status();
+    let preview_body = preview_resp.text().await.unwrap_or_default();
+    assert_eq!(
+        preview_status,
+        StatusCode::OK,
+        "POST /admin/mail/preview: {preview_body}"
+    );
+    let preview = json_body(&preview_body);
+    let preview_html = preview["html"].as_str().expect("preview html");
+    assert!(
+        !preview_html.contains("<script>"),
+        "preview HTML must escape <script>: {preview_html}"
+    );
+    assert!(
+        preview_html.contains("&lt;script&gt;alert(1)&lt;/script&gt;"),
+        "preview HTML must contain escaped script tag: {preview_html}"
+    );
+    let unknown_vars = preview["unknownVariables"]
+        .as_array()
+        .expect("preview unknownVariables");
+    assert!(
+        unknown_vars.iter().any(|v| v == "evil"),
+        "preview unknownVariables must flag 'evil': {preview}"
+    );
+
+    let custom_subject = "Custom v1.3 Welcome {{app_name}}";
+    let save_resp = admin_client
+        .put_json(
+            "/admin/mail/templates",
+            json!({
+                "templateKey": "welcome",
+                "locale": "en",
+                "subject": custom_subject,
+                "bodyMarkdown": "Hello **{{user_name}}**, welcome to {{app_name}}!",
+                "enabled": true,
+            }),
+        )
+        .await;
+    let save_status = save_resp.status();
+    let save_body = save_resp.text().await.unwrap_or_default();
+    assert_eq!(
+        save_status,
+        StatusCode::OK,
+        "PUT /admin/mail/templates: {save_body}"
+    );
+    let saved_json = json_body(&save_body);
+    assert_eq!(saved_json["ok"], true);
+    assert_eq!(saved_json["template"]["isCustom"], true);
+
+    let (mail_after_status, mail_after_page) = inertia_page(&admin_client, "/admin/mail").await;
+    assert_eq!(mail_after_status, StatusCode::OK);
+    let saved_welcome = mail_after_page["props"]["templates"]
+        .as_array()
+        .expect("Admin/Mail templates after save")
+        .iter()
+        .find(|t| t["templateKey"] == "welcome" && t["locale"] == "en")
+        .expect("saved welcome/en template");
+    assert_eq!(saved_welcome["isCustom"], true);
+    assert_eq!(saved_welcome["subject"], custom_subject);
+
+    // 4. /sitemap.xml & /robots.txt anchored to APP_URL even with forged Host: evil.test.
+    let sitemap_resp = guest
+        .request(
+            Method::GET,
+            "/sitemap.xml",
+            &[("host", "evil.test")],
+            None,
+            false,
+        )
+        .await;
+    let sitemap_status = sitemap_resp.status();
+    let sitemap_ct = sitemap_resp
+        .headers()
+        .get(reqwest::header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or_default()
+        .to_owned();
+    let sitemap_body = sitemap_resp.text().await.unwrap_or_default();
+    assert_eq!(sitemap_status, StatusCode::OK, "GET /sitemap.xml: {sitemap_body}");
+    assert!(
+        sitemap_ct.starts_with("application/xml"),
+        "expected application/xml content-type, got {sitemap_ct}"
+    );
+    assert!(
+        !sitemap_body.contains("evil.test"),
+        "sitemap.xml must ignore forged Host header: {sitemap_body}"
+    );
+    for path in [
+        "/",
+        "/checkout/public",
+        "/terms",
+        "/privacy",
+        "/contact",
+        "/status",
+    ] {
+        let expected_loc = format!("<loc>{app_url}{path}</loc>");
+        assert!(
+            sitemap_body.contains(&expected_loc),
+            "sitemap.xml missing {expected_loc}: {sitemap_body}"
+        );
+    }
+
+    let robots_resp = guest
+        .request(
+            Method::GET,
+            "/robots.txt",
+            &[("host", "evil.test")],
+            None,
+            false,
+        )
+        .await;
+    let robots_status = robots_resp.status();
+    let robots_ct = robots_resp
+        .headers()
+        .get(reqwest::header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or_default()
+        .to_owned();
+    let robots_body = robots_resp.text().await.unwrap_or_default();
+    assert_eq!(robots_status, StatusCode::OK, "GET /robots.txt: {robots_body}");
+    assert!(
+        robots_ct.starts_with("text/plain"),
+        "expected text/plain content-type, got {robots_ct}"
+    );
+    assert!(
+        !robots_body.contains("evil.test"),
+        "robots.txt must ignore forged Host header: {robots_body}"
+    );
+    for disallowed in ["/admin", "/settings", "/api", "/mcp", "/dashboard"] {
+        assert!(
+            robots_body.contains(&format!("Disallow: {disallowed}\n")),
+            "robots.txt missing Disallow: {disallowed}: {robots_body}"
+        );
+    }
+    assert!(
+        robots_body.contains(&format!("Sitemap: {app_url}/sitemap.xml\n")),
+        "robots.txt missing Sitemap line anchored to APP_URL: {robots_body}"
+    );
+
+    // 5. /status?format=json.
+    let status_resp = guest.get("/status?format=json").await;
+    let status_code = status_resp.status();
+    let status_body = status_resp.text().await.unwrap_or_default();
+    assert_eq!(status_code, StatusCode::OK, "GET /status?format=json: {status_body}");
+    let status_json = json_body(&status_body);
+    assert_eq!(status_json["overall"], "operational");
+    let components = status_json["components"]
+        .as_array()
+        .expect("status components array");
+    for key in ["app", "database", "cache", "mail"] {
+        let comp = components
+            .iter()
+            .find(|c| c["key"] == key)
+            .unwrap_or_else(|| panic!("missing status component {key}: {status_json}"));
+        assert_eq!(
+            comp["status"], "operational",
+            "component {key} not operational: {comp}"
+        );
+    }
+
+    // 6. /contact: GET, honeypot silent drop, valid JSON 201 + RLS check, invalid JSON 422.
+    let (contact_status, contact_page) = inertia_page(&guest, "/contact").await;
+    assert_eq!(contact_status, StatusCode::OK, "GET /contact: {contact_page}");
+    assert_eq!(contact_page["component"], "Public/Contact");
+    assert_eq!(contact_page["props"]["honeypotField"], "website");
+
+    let honeypot_resp = guest
+        .post_json(
+            "/contact",
+            json!({
+                "name": "Spam Bot",
+                "email": "bot@example.test",
+                "subject": "Buy cheap links",
+                "message": "Automated spam submission with honeypot filled.",
+                "website": "https://spam.example.test",
+            }),
+        )
+        .await;
+    assert_eq!(
+        honeypot_resp.status(),
+        StatusCode::CREATED,
+        "honeypot POST /contact should silently return 201"
+    );
+    assert_eq!(
+        scalar_i64(&app, "admin", "SELECT count(*) FROM contact_submissions").await,
+        0,
+        "honeypot submission must not persist any row"
+    );
+
+    let valid_contact_resp = guest
+        .post_json(
+            "/contact",
+            json!({
+                "name": "Real Visitor",
+                "email": "visitor@example.test",
+                "subject": "Enterprise pricing",
+                "message": "Hello team, we would like to discuss annual plans.",
+                "website": "",
+            }),
+        )
+        .await;
+    let valid_contact_status = valid_contact_resp.status();
+    let valid_contact_body = valid_contact_resp.text().await.unwrap_or_default();
+    assert_eq!(
+        valid_contact_status,
+        StatusCode::CREATED,
+        "valid POST /contact: {valid_contact_body}"
+    );
+    assert_eq!(
+        scalar_i64(&app, "admin", "SELECT count(*) FROM contact_submissions").await,
+        1,
+        "valid contact submission must persist exactly 1 row"
+    );
+    assert_eq!(
+        scalar_i64(&app_user, "app", "SELECT count(*) FROM contact_submissions").await,
+        0,
+        "unscoped app_user must read 0 rows from contact_submissions"
+    );
+
+    let invalid_contact_resp = guest
+        .post_json(
+            "/contact",
+            json!({
+                "name": "A",
+                "email": "not-an-email",
+                "subject": "Hi",
+                "message": "short",
+            }),
+        )
+        .await;
+    let invalid_contact_status = invalid_contact_resp.status();
+    let invalid_contact_body = invalid_contact_resp.text().await.unwrap_or_default();
+    assert_eq!(
+        invalid_contact_status,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "invalid POST /contact must return 422: {invalid_contact_body}"
+    );
+    let invalid_contact_json = json_body(&invalid_contact_body);
+    let errs = invalid_contact_json["errors"]
+        .as_object()
+        .expect("422 errors map");
+    for field in ["name", "email", "subject", "message"] {
+        assert!(
+            errs.contains_key(field),
+            "422 validation errors missing field {field}: {invalid_contact_json}"
+        );
+    }
+
+    server.stop().await;
+
+    // 7. AUTH_REGISTRATION_ENABLED=false on fresh server port 18022.
+    let mut reg_off_envs = base_envs(db_name);
+    reg_off_envs.push(("AUTH_REGISTRATION_ENABLED", "false".to_owned()));
+    let (server2, visitor) = boot_server(app_handle, REG_DISABLED_PORT, &reg_off_envs).await;
+
+    let users_before = scalar_i64(&app, "admin", "SELECT count(*) FROM users").await;
+
+    let (login_status, login_page) = inertia_page(&visitor, "/login").await;
+    assert_eq!(login_status, StatusCode::OK, "GET /login: {login_page}");
+    assert_eq!(
+        login_page["props"]["registrationEnabled"], false,
+        "login props must expose registrationEnabled=false: {login_page}"
+    );
+    assert_eq!(
+        login_page["props"]["telemetry"]["enabled"], false,
+        "login props must expose telemetry.enabled=false without consent/config: {login_page}"
+    );
+
+    // Pure JSON GET /register & POST /register -> 403 registration_disabled.
+    let reg_get_resp = visitor.get("/register").await;
+    let reg_get_status = reg_get_resp.status();
+    let reg_get_body = reg_get_resp.text().await.unwrap_or_default();
+    assert_eq!(
+        reg_get_status,
+        StatusCode::FORBIDDEN,
+        "GET /register (JSON) when disabled must return 403: {reg_get_body}"
+    );
+    assert_eq!(json_body(&reg_get_body)["code"], "registration_disabled");
+
+    let reg_post_resp = visitor
+        .post_json(
+            "/register",
+            json!({
+                "name": "Blocked User",
+                "email": "blocked@example.test",
+                "password": "Password123!",
+                "password_confirmation": "Password123!",
+            }),
+        )
+        .await;
+    let reg_post_status = reg_post_resp.status();
+    let reg_post_body = reg_post_resp.text().await.unwrap_or_default();
+    assert_eq!(
+        reg_post_status,
+        StatusCode::FORBIDDEN,
+        "POST /register (JSON) when disabled must return 403: {reg_post_body}"
+    );
+    assert_eq!(json_body(&reg_post_body)["code"], "registration_disabled");
+
+    // Inertia GET /register -> 303 redirect to /login.
+    let reg_inertia_resp = visitor
+        .request(
+            Method::GET,
+            "/register",
+            &[("x-inertia", "true")],
+            None,
+            false,
+        )
+        .await;
+    assert_eq!(
+        reg_inertia_resp.status(),
+        StatusCode::SEE_OTHER,
+        "GET /register (Inertia) when disabled must redirect 303"
+    );
+    let reg_loc = reg_inertia_resp
+        .headers()
+        .get(reqwest::header::LOCATION)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or_default();
+    assert!(
+        reg_loc.ends_with("/login"),
+        "expected redirect to /login, got {reg_loc}"
+    );
+
+    let users_after = scalar_i64(&app, "admin", "SELECT count(*) FROM users").await;
+    assert_eq!(
+        users_after, users_before,
+        "users count must not increase when AUTH_REGISTRATION_ENABLED=false"
+    );
+
+    server2.stop().await;
+
+    println!(
+        "PROOF phase4_sec_04_v1_3: pwyw_zero=granted admin_leads_csv=neutralized mail_preview_xss_and_save=ok seo_app_url_anchored=ok status=operational contact=honeypot+201+422+rls reg_disabled=403/303"
     );
 }

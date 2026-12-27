@@ -514,6 +514,10 @@ async fn test_p2_01_unified_migrations_and_rls_all_modules() {
             // chat / AI (v1.2)
             "chat_conversations",
             "chat_messages",
+            // platform / public (v1.3)
+            "billing_public_leads",
+            "kit_email_templates",
+            "contact_submissions",
         ] {
             assert!(
                 rls_names.iter().any(|name| name == required),
@@ -522,8 +526,8 @@ async fn test_p2_01_unified_migrations_and_rls_all_modules() {
         }
         assert_eq!(
             rls_names.len(),
-            23,
-            "expected 23 ENABLE+FORCE RLS tables, got {rls_names:?}"
+            26,
+            "expected 26 ENABLE+FORCE RLS tables, got {rls_names:?}"
         );
 
         // 4. app_user is NOSUPERUSER NOBYPASSRLS NOINHERIT with DML-only grants.
