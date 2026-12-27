@@ -1,0 +1,932 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>O que acontece depois do clique? — Edições de Código</title>
+  <meta name="description" content="Da requisição ao banco: um guia visual de como uma aplicação SaaS protege cada cliente. Protótipo editorial demonstrativo com três páginas abertas para leitura.">
+  <link rel="icon" type="image/svg+xml" href="./assets/mark.svg">
+  <link rel="preload" href="./assets/fonts/noto-serif-display-400.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="./assets/fonts/noto-serif-display-400-italic.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="./assets/fonts/inter-400.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="./assets/livro-capa.webp" as="image" type="image/webp">
+  <link rel="stylesheet" href="./styles.css">
+  <script src="./app.js" defer></script>
+</head>
+<body>
+  <a class="skip-link" href="#conteudo">Pular para o conteúdo</a>
+
+  <header class="site-header">
+    <div class="container header-inner">
+      <a class="brand" href="#topo" aria-label="Edições de Código — início">
+        <svg class="brand-mark" width="28" height="28" viewBox="0 0 36 36" fill="none" aria-hidden="true">
+          <rect x="2.5" y="2.5" width="20" height="24" rx="1" stroke="#E54B29" stroke-width="2.1"/>
+          <rect x="8" y="6" width="20" height="24" rx="1" fill="#F5F0E5" stroke="#192E99" stroke-width="1.9"/>
+          <rect x="13.5" y="9.5" width="20" height="24" rx="1" fill="#192E99"/>
+          <line x1="17.5" y1="16" x2="29.5" y2="16" stroke="#F5F0E5" stroke-width="1.5"/>
+          <line x1="17.5" y1="21" x2="26.5" y2="21" stroke="#F5F0E5" stroke-width="1.5"/>
+          <line x1="17.5" y1="26" x2="28" y2="26" stroke="#F5F0E5" stroke-width="1.5"/>
+        </svg>
+        <span class="brand-name">Edições de Código</span>
+      </a>
+      <nav aria-label="Navegação principal">
+        <a class="header-link" href="#amostra">Amostra</a>
+      </nav>
+    </div>
+  </header>
+
+  <main id="conteudo">
+    <section id="topo" class="hero" aria-labelledby="hero-title">
+      <div class="container hero-grid">
+        <h1 id="hero-title" class="hero-title">
+          <span class="hero-line">O que acontece</span>
+          <span class="hero-line">depois do</span>
+          <span class="hero-line"><em>clique</em>?</span>
+        </h1>
+
+        <figure class="hero-media">
+          <picture>
+            <source srcset="./assets/livro-capa.webp" type="image/webp">
+            <img
+              src="./assets/livro-capa.png"
+              width="1600"
+              height="1340"
+              alt="Exemplar de capa dura azul ultramar intitulado O que acontece depois do clique?, em perspectiva oblíqua sobre papel marfim, com lombada tipográfica, corte de páginas creme, gravura em retícula de uma escadaria impossível em baixo-relevo, marcador de fita vermelhão e folha quadriculada com diagrama de isolamento de contas saindo por trás."
+              fetchpriority="high"
+              decoding="async"
+            >
+          </picture>
+          <figcaption class="sr-only">Prova visual da edição demonstrativa — Edições de Código.</figcaption>
+        </figure>
+
+        <div class="hero-copy">
+          <p class="hero-dek">Da requisição ao banco: um guia visual de como uma aplicação protege cada cliente.</p>
+
+          <div class="hero-actions">
+            <a class="btn btn-primary" href="#amostra">Ler 3 páginas</a>
+            <div class="buy-inline">
+              <span class="price-tag" aria-label="Preço de exemplo: quarenta e nove reais">
+                <span class="price-amount">R$ 49</span>
+                <span class="price-caption">exemplo</span>
+              </span>
+              <button type="button" class="btn btn-secondary" data-open-checkout>Comprar edição digital</button>
+            </div>
+          </div>
+
+          <p class="hero-trigger">Protótipo demonstrativo · nenhuma cobrança real · sem cadastro para ler a amostra.</p>
+        </div>
+      </div>
+    </section>
+
+    <section id="amostra" class="sample-section" aria-labelledby="amostra-title">
+      <div class="container">
+        <div class="section-head">
+          <div class="section-head-text">
+            <p class="eyebrow">Amostra aberta · Capítulo 02</p>
+            <h2 id="amostra-title" class="section-title">Três páginas de prova, da borda ao banco</h2>
+          </div>
+          <p class="section-note">No desktop, o livro se abre em spread duplo com diagrama atravessando a dobra. Use as abas ou as setas do teclado para folhear.</p>
+        </div>
+
+        <div class="spread-controls" aria-label="Navegação da amostra">
+          <div class="page-tabs" role="tablist" aria-label="Páginas de amostra">
+            <button
+              type="button"
+              role="tab"
+              id="tab-18"
+              class="page-tab"
+              aria-selected="true"
+              aria-controls="spread-panel"
+              data-page="0"
+            >
+              <span class="tab-folio">18</span>
+              <span class="tab-label">Fronteira</span>
+            </button>
+            <button
+              type="button"
+              role="tab"
+              id="tab-19"
+              class="page-tab"
+              aria-selected="false"
+              aria-controls="spread-panel"
+              tabindex="-1"
+              data-page="1"
+            >
+              <span class="tab-folio">19</span>
+              <span class="tab-label">Consulta</span>
+            </button>
+            <button
+              type="button"
+              role="tab"
+              id="tab-20"
+              class="page-tab"
+              aria-selected="false"
+              aria-controls="spread-panel"
+              tabindex="-1"
+              data-page="2"
+            >
+              <span class="tab-folio">20</span>
+              <span class="tab-label">Prova e fila</span>
+            </button>
+          </div>
+
+          <div class="pager-buttons">
+            <button type="button" class="pager-btn" id="prev-page" aria-label="Página anterior da amostra" disabled>
+              <span aria-hidden="true">←</span>
+              <span>Anterior</span>
+            </button>
+            <span class="pager-status" id="spread-status" role="status" aria-live="polite">Pág. 18 de 18–20</span>
+            <button type="button" class="pager-btn" id="next-page" aria-label="Próxima página da amostra">
+              <span>Próxima</span>
+              <span aria-hidden="true">→</span>
+            </button>
+          </div>
+        </div>
+
+        <div class="book-stage" id="book-stage">
+          <div
+            class="book-spread"
+            id="spread-panel"
+            role="tabpanel"
+            aria-labelledby="tab-18"
+            data-active-page="0"
+          >
+            <div class="spread-binding" aria-hidden="true"></div>
+            <div class="spread-gutter" aria-hidden="true"></div>
+            <div class="spread-ribbon" aria-hidden="true"></div>
+
+            <!-- ===================== SPREAD 0: Pág. 18 (verso) + Pág. 19 intro (recto) ===================== -->
+            <div class="spread-view" data-spread="0">
+              <article class="book-page page-verso" aria-labelledby="p18-heading">
+                <div class="running-head">
+                  <span>Edições de Código · Prova de prelo</span>
+                  <span>Cap. 02</span>
+                </div>
+
+                <header class="page-header">
+                  <p class="page-kicker">Seção 2.1</p>
+                  <h3 id="p18-heading" class="page-title">O clique atravessa a fronteira</h3>
+                </header>
+
+                <p class="dropcap">Quando alguém aperta <em>Exportar fatura</em>, o pedido ainda não pertence a nenhuma empresa. Para a rede, chegou apenas um envelope HTTP com um cookie, uma rota e talvez um identificador sugerido pelo navegador.</p>
+
+                <p>A regra que separa produtos maduros de vazamentos silenciosos nasce nessa primeira milésima de segundo: o identificador da conta vem da sessão verificada no servidor <button type="button" class="note-ref" data-note="1" aria-label="Ver nota marginal 1">1</button>, jamais do corpo JSON ou da barra de endereço.</p>
+
+                <p>Com o vínculo de membro confirmado <button type="button" class="note-ref" data-note="2" aria-label="Ver nota marginal 2">2</button>, a aplicação congela um contexto imutável — quem pediu, por qual conta e com qual permissão. Esse pequeno registro atravessa o restante da viagem sem ser reescrito.</p>
+
+                <p>É o mesmo desenho da escadaria da capa: se o degrau de entrada aceitar um atalho sem verificação <button type="button" class="note-ref" data-note="3" aria-label="Ver nota marginal 3">3</button>, qualquer subida leva ao andar de outro cliente.</p>
+
+                <div class="page-footer">
+                  <span class="folio">18</span>
+                  <span class="page-section-mark">Isolamento de dados</span>
+                </div>
+              </article>
+
+              <article class="book-page page-recto" aria-labelledby="p19a-heading">
+                <div class="running-head">
+                  <span>Isolamento de dados</span>
+                  <span>Prova · 18–20</span>
+                </div>
+
+                <header class="page-header">
+                  <p class="page-kicker">Notas da borda</p>
+                  <h3 id="p19a-heading" class="page-title">O que nunca entra na confiança</h3>
+                </header>
+
+                <p>Um botão escondido na interface é apenas cortesia visual. O navegador continua sob controle de quem o opera — basta abrir o terminal e trocar <code>account_id=42</code> por <code>43</code> para testar a honestidade do servidor.</p>
+
+                <p>Por isso, esta edição trata cada rota como uma aduana: primeiro autentica o ator, depois confirma se a conta solicitada existe entre as associações válidas desse ator e só então libera o acesso à camada de domínio.</p>
+
+                <ol class="marginal-notes" aria-label="Notas marginais das páginas 18 e 19">
+                  <li class="marginal-item" data-note-item="1">
+                    <span class="marginal-num">1</span>
+                    <div>
+                      <strong>Origem do escopo:</strong> a chave <code>account_id</code> nasce no middleware de sessão após conferir o cookie assinado e o vínculo no banco.
+                    </div>
+                  </li>
+                  <li class="marginal-item" data-note-item="2">
+                    <span class="marginal-num">2</span>
+                    <div>
+                      <strong>Vínculo ≠ papel:</strong> estar autenticado prova identidade; possuir permissão na conta ativa autoriza a ação pedida.
+                    </div>
+                  </li>
+                  <li class="marginal-item" data-note-item="3">
+                    <span class="marginal-num">3</span>
+                    <div>
+                      <strong>Erro seguro:</strong> quando a fatura existe em outra conta, prefira responder como ausente (404) para não confirmar sua existência.
+                    </div>
+                  </li>
+                </ol>
+
+                <div class="page-footer">
+                  <span class="page-section-mark">Continua na pág. 19</span>
+                  <span class="folio">19</span>
+                </div>
+              </article>
+
+              <!-- Cross-fold diagram bridging verso (left) and recto (right) across the spine fold -->
+              <figure class="cross-fold-figure" aria-labelledby="fig21-cap">
+                <div class="fold-caption-row">
+                  <span class="fig-badge">Fig. 2.1</span>
+                  <figcaption id="fig21-cap">Atravessando a dobra: do clique no navegador até a linha isolada no banco.</figcaption>
+                </div>
+                <div class="mobile-diagram" aria-label="Versão vertical do diagrama de isolamento de dados">
+                  <div class="m-step" data-node="1">
+                    <span class="m-step-num">01</span>
+                    <span class="m-step-title">Navegador</span>
+                    <span class="m-step-sub">POST /exportar</span>
+                  </div>
+                  <div class="m-arrow" aria-hidden="true">↓</div>
+                  <div class="m-step" data-node="1">
+                    <span class="m-step-num">02</span>
+                    <span class="m-step-title">Sessão ativa</span>
+                    <span class="m-step-sub">cookie assinado</span>
+                  </div>
+                  <div class="m-arrow" aria-hidden="true">↓</div>
+                  <div class="m-step m-step-tint" data-node="2">
+                    <span class="m-step-num">03</span>
+                    <span class="m-step-title">Contexto imutável</span>
+                    <span class="m-step-sub">account_id = A</span>
+                  </div>
+                  <div class="m-fold">dobra · fronteira</div>
+                  <div class="m-step m-step-tint" data-node="4">
+                    <span class="m-step-num">04</span>
+                    <span class="m-step-title">Consulta &amp; RLS</span>
+                    <span class="m-step-sub">WHERE account_id · SET LOCAL</span>
+                  </div>
+                  <div class="m-arrow" aria-hidden="true">↓</div>
+                  <div class="m-step m-step-tint" data-node="3">
+                    <span class="m-step-num">Permitida</span>
+                    <span class="m-step-title">Conta A · Linhas lidas</span>
+                    <span class="m-step-sub">escopo correspondente ✓</span>
+                  </div>
+                  <div class="m-step m-step-warn" data-node="3">
+                    <span class="m-step-num">Negada</span>
+                    <span class="m-step-title">Conta B · Bloqueada</span>
+                    <span class="m-step-sub">recusada / invisível ×</span>
+                  </div>
+                </div>
+                <div class="diagram-scroll-wrap">
+                  <svg class="isolation-svg" viewBox="0 0 960 228" role="img" aria-labelledby="fig21-title fig21-desc">
+                    <title id="fig21-title">Diagrama de isolamento de dados atravessando a dobra do livro</title>
+                    <desc id="fig21-desc">Fluxo dividido pela dobra central: à esquerda, navegador envia POST /faturas/exportar, borda HTTP valida sessão e fixa account_id; atravessando a dobra, a consulta SQL aplica escopo obrigatório e RLS, liberando apenas linhas da Conta A e bloqueando linhas da Conta B.</desc>
+
+                    <!-- Paper drafting subtle grid inside figure -->
+                    <rect x="0" y="0" width="960" height="228" fill="#FBF8F1"/>
+                    <line x1="480" y1="8" x2="480" y2="220" stroke="#E54B29" stroke-width="2" stroke-dasharray="6 5"/>
+                    <rect x="424" y="10" width="112" height="20" rx="2" fill="#FBF8F1" stroke="#E54B29" stroke-width="1"/>
+                    <text x="480" y="24" text-anchor="middle" class="svg-tag-verm">DOBRA · FRONTEIRA</text>
+
+                    <!-- Left half: untrusted to context -->
+                    <g class="diag-node" data-node="1">
+                      <rect x="20" y="64" width="128" height="72" rx="2" fill="#F5F0E5" stroke="#192E99" stroke-width="1.6"/>
+                      <text x="32" y="85" class="svg-num">01</text>
+                      <text x="32" y="106" class="svg-head">Navegador</text>
+                      <text x="32" y="123" class="svg-sub">POST /exportar</text>
+                    </g>
+
+                    <line x1="148" y1="100" x2="178" y2="100" stroke="#192E99" stroke-width="1.8"/>
+                    <polygon points="184,100 174,94 174,106" fill="#192E99"/>
+
+                    <g class="diag-node" data-node="1">
+                      <rect x="184" y="64" width="128" height="72" rx="2" fill="#F5F0E5" stroke="#192E99" stroke-width="1.6"/>
+                      <text x="196" y="85" class="svg-num">02</text>
+                      <text x="196" y="106" class="svg-head">Sessão ativa</text>
+                      <text x="196" y="123" class="svg-sub">cookie assinado</text>
+                    </g>
+
+                    <line x1="312" y1="100" x2="342" y2="100" stroke="#192E99" stroke-width="1.8"/>
+                    <polygon points="348,100 338,94 338,106" fill="#192E99"/>
+
+                    <g class="diag-node" data-node="2">
+                      <rect x="348" y="54" width="114" height="92" rx="2" fill="#ECEEF8" stroke="#192E99" stroke-width="2"/>
+                      <text x="360" y="76" class="svg-num">03</text>
+                      <text x="360" y="97" class="svg-head">Contexto</text>
+                      <text x="360" y="114" class="svg-sub">account_id = A</text>
+                      <text x="360" y="131" class="svg-sub-verm">imutável</text>
+                    </g>
+
+                    <!-- Arrow literally crossing the central fold -->
+                    <line x1="462" y1="100" x2="500" y2="100" stroke="#E54B29" stroke-width="2.4"/>
+                    <polygon points="507,100 496,93 496,107" fill="#E54B29"/>
+
+                    <!-- Right half: database & isolation -->
+                    <g class="diag-node" data-node="4">
+                      <rect x="508" y="54" width="144" height="92" rx="2" fill="#ECEEF8" stroke="#192E99" stroke-width="2"/>
+                      <text x="520" y="76" class="svg-num">04</text>
+                      <text x="520" y="97" class="svg-head">Consulta &amp; RLS</text>
+                      <text x="520" y="114" class="svg-sub">WHERE account_id</text>
+                      <text x="520" y="131" class="svg-sub">SET LOCAL na tx</text>
+                    </g>
+
+                    <!-- Branches to Conta A (allowed) and Conta B (blocked) -->
+                    <path d="M652 84 L710 84 L710 72 L732 72" fill="none" stroke="#192E99" stroke-width="2"/>
+                    <polygon points="739,72 729,66 729,78" fill="#192E99"/>
+
+                    <path d="M652 120 L710 120 L710 148 L732 148" fill="none" stroke="#E54B29" stroke-width="1.8" stroke-dasharray="5 4"/>
+                    <line x1="686" y1="140" x2="700" y2="156" stroke="#E54B29" stroke-width="2.2"/>
+                    <line x1="700" y1="140" x2="686" y2="156" stroke="#E54B29" stroke-width="2.2"/>
+
+                    <g class="diag-node" data-node="3">
+                      <rect x="740" y="42" width="198" height="60" rx="2" fill="#E9EEFB" stroke="#192E99" stroke-width="1.8"/>
+                      <text x="754" y="66" class="svg-head">Conta A · Linhas lidas</text>
+                      <text x="754" y="86" class="svg-sub">escopo correspondente ✓</text>
+                    </g>
+
+                    <g class="diag-node" data-node="3">
+                      <rect x="740" y="118" width="198" height="60" rx="2" fill="#FBECE8" stroke="#E54B29" stroke-width="1.8"/>
+                      <text x="754" y="142" class="svg-head-verm">Conta B · Bloqueada</text>
+                      <text x="754" y="162" class="svg-sub-verm">recusada / invisível ×</text>
+                    </g>
+
+                    <!-- Bottom registration rule -->
+                    <line x1="20" y1="196" x2="938" y2="196" stroke="#192E99" stroke-opacity="0.22" stroke-width="1"/>
+                    <text x="20" y="213" class="svg-foot">Parâmetro enviado pelo cliente nunca substitui o escopo resolvido na sessão.</text>
+                    <text x="938" y="213" text-anchor="end" class="svg-foot">Págs. 18–19</text>
+                  </svg>
+                </div>
+              </figure>
+            </div>
+
+            <!-- ===================== SPREAD 1: Pág. 19 (verso) + Pág. 20 preview (recto) ===================== -->
+            <div class="spread-view" data-spread="1" hidden>
+              <article class="book-page page-verso" aria-labelledby="p19b-heading">
+                <div class="running-head">
+                  <span>Edições de Código · Prova de prelo</span>
+                  <span>Cap. 02</span>
+                </div>
+
+                <header class="page-header">
+                  <p class="page-kicker">Seção 2.2</p>
+                  <h3 id="p19b-heading" class="page-title">A trava antes da consulta</h3>
+                </header>
+
+                <p>Com o contexto travado, a segunda camada é tornar o esquecimento difícil. Em vez de pedir que cada desenvolvedor lembre de adicionar o filtro manualmente, a assinatura do repositório exige o escopo da conta <button type="button" class="note-ref" data-note="4" aria-label="Ver nota marginal 4">4</button>.</p>
+
+                <figure class="code-plate" aria-label="Exemplo de transação com escopo de conta e SET LOCAL">
+                  <figcaption class="code-caption">Listagem 2.1 — Escopo explícito + defesa em profundidade</figcaption>
+                  <pre><code>BEGIN;
+  SET LOCAL app.account_id = :ctx_account_id;
+
+  SELECT id, status, total_cents
+    FROM invoices
+   WHERE account_id = :ctx_account_id
+     AND id = :invoice_id;
+COMMIT;</code></pre>
+                </figure>
+
+                <p>Repare que o <code>WHERE</code> não desaparece só porque existe Row-Level Security. A política no PostgreSQL atua como cinto de segurança <button type="button" class="note-ref" data-note="5" aria-label="Ver nota marginal 5">5</button> quando uma consulta nova escapa de revisão — e nunca como única barreira.</p>
+
+                <div class="page-footer">
+                  <span class="folio">19</span>
+                  <span class="page-section-mark">Trava dupla no banco</span>
+                </div>
+              </article>
+
+              <article class="book-page page-recto" aria-labelledby="p19-notes-heading">
+                <div class="running-head">
+                  <span>Isolamento de dados</span>
+                  <span>Prova · 18–20</span>
+                </div>
+
+                <header class="page-header">
+                  <p class="page-kicker">Cuidado com conexões</p>
+                  <h3 id="p19-notes-heading" class="page-title">Por que <code>SET LOCAL</code> importa</h3>
+                </header>
+
+                <p>Aplicações web reutilizam conexões de um pool. Um <code>SET</code> comum sobrevive ao fim da requisição e pode vazar o identificador da Conta A para a requisição seguinte da Conta B <button type="button" class="note-ref" data-note="6" aria-label="Ver nota marginal 6">6</button>.</p>
+
+                <p>Quando o valor é aplicado com <code>SET LOCAL</code> dentro de uma transação explícita, o PostgreSQL descarta a variável automaticamente no <code>COMMIT</code> ou no <code>ROLLBACK</code> — mesmo que o código falhe no meio do caminho.</p>
+
+                <ol class="marginal-notes" aria-label="Notas marginais da página 19">
+                  <li class="marginal-item" data-note-item="4">
+                    <span class="marginal-num">4</span>
+                    <div>
+                      <strong>Contrato de tipo:</strong> receber <code>TenantCtx</code> em vez de uma string avulsa impede chamar o repositório sem antes autenticar.
+                    </div>
+                  </li>
+                  <li class="marginal-item" data-note-item="5">
+                    <span class="marginal-num">5</span>
+                    <div>
+                      <strong>Defesa em profundidade:</strong> RLS reduz o dano de um erro humano, mas deve ser validada com o mesmo pool real de produção.
+                    </div>
+                  </li>
+                  <li class="marginal-item" data-note-item="6">
+                    <span class="marginal-num">6</span>
+                    <div>
+                      <strong>Leitura fora de transação:</strong> se o ORM ler fora de um bloco transacional, o <code>SET LOCAL</code> nem entra em vigor — teste isso explicitamente.
+                    </div>
+                  </li>
+                </ol>
+
+                <div class="page-footer">
+                  <span class="page-section-mark">Continua na pág. 20</span>
+                  <span class="folio">19</span>
+                </div>
+              </article>
+
+              <!-- Cross-fold seam diagram for Spread 1 -->
+              <figure class="cross-fold-figure" aria-labelledby="fig21b-cap">
+                <div class="fold-caption-row">
+                  <span class="fig-badge">Fig. 2.1b</span>
+                  <figcaption id="fig21b-cap">Ciclo de vida da conexão no pool: o escopo nasce e morre com a transação.</figcaption>
+                </div>
+                <div class="mobile-diagram" aria-label="Versão vertical do ciclo de vida no pool de conexões">
+                  <div class="m-step m-step-tint" data-node="4">
+                    <span class="m-step-num">TX 1 · Conta A</span>
+                    <span class="m-step-title">SET LOCAL id = A</span>
+                    <span class="m-step-sub">escopo ativo na transação</span>
+                  </div>
+                  <div class="m-arrow" aria-hidden="true">↓</div>
+                  <div class="m-step" data-node="5">
+                    <span class="m-step-num">Fim da TX</span>
+                    <span class="m-step-title">COMMIT / ROLLBACK</span>
+                    <span class="m-step-sub">descarta app.account_id</span>
+                  </div>
+                  <div class="m-fold">dobra · limpeza</div>
+                  <div class="m-step" data-node="6">
+                    <span class="m-step-num">Conexão limpa</span>
+                    <span class="m-step-title">Volta ao pool</span>
+                    <span class="m-step-sub">nenhum estado residual</span>
+                  </div>
+                  <div class="m-arrow" aria-hidden="true">↓</div>
+                  <div class="m-step m-step-warn" data-node="6">
+                    <span class="m-step-num">TX 2 · Conta B</span>
+                    <span class="m-step-title">SET LOCAL id = B</span>
+                    <span class="m-step-sub">sem herança da TX 1</span>
+                  </div>
+                </div>
+                <div class="diagram-scroll-wrap">
+                  <svg class="isolation-svg" viewBox="0 0 960 198" role="img" aria-labelledby="fig21b-title fig21b-desc">
+                    <title id="fig21b-title">Ciclo da variável local no pool de conexões</title>
+                    <desc id="fig21b-desc">Requisição da Conta A abre transação, define SET LOCAL com Conta A, executa consulta e encerra com COMMIT limpando a conexão antes da próxima requisição da Conta B atravessando a dobra.</desc>
+
+                    <rect x="0" y="0" width="960" height="198" fill="#FBF8F1"/>
+                    <line x1="480" y1="8" x2="480" y2="190" stroke="#E54B29" stroke-width="2" stroke-dasharray="6 5"/>
+                    <rect x="418" y="10" width="124" height="20" rx="2" fill="#FBF8F1" stroke="#E54B29" stroke-width="1"/>
+                    <text x="480" y="24" text-anchor="middle" class="svg-tag-verm">DOBRA · LIMPEZA</text>
+
+                    <g class="diag-node" data-node="4">
+                      <rect x="24" y="58" width="184" height="80" rx="2" fill="#E9EEFB" stroke="#192E99" stroke-width="1.8"/>
+                      <text x="38" y="82" class="svg-num">TX 1 · CONTA A</text>
+                      <text x="38" y="104" class="svg-head">SET LOCAL id = A</text>
+                      <text x="38" y="122" class="svg-sub">escopo ativo na tx</text>
+                    </g>
+
+                    <line x1="208" y1="98" x2="250" y2="98" stroke="#192E99" stroke-width="1.8"/>
+                    <polygon points="256,98 246,92 246,104" fill="#192E99"/>
+
+                    <g class="diag-node" data-node="5">
+                      <rect x="256" y="58" width="188" height="80" rx="2" fill="#F5F0E5" stroke="#192E99" stroke-width="1.6"/>
+                      <text x="270" y="82" class="svg-num">FIM DA TX</text>
+                      <text x="270" y="104" class="svg-head">COMMIT / ROLLBACK</text>
+                      <text x="270" y="122" class="svg-sub">descarta app.account_id</text>
+                    </g>
+
+                    <line x1="444" y1="98" x2="510" y2="98" stroke="#E54B29" stroke-width="2.2"/>
+                    <polygon points="517,98 506,91 506,105" fill="#E54B29"/>
+
+                    <g class="diag-node" data-node="6">
+                      <rect x="518" y="58" width="190" height="80" rx="2" fill="#F5F0E5" stroke="#192E99" stroke-width="1.6"/>
+                      <text x="532" y="82" class="svg-num">CONEXÃO LIMPA</text>
+                      <text x="532" y="104" class="svg-head">volta ao pool</text>
+                      <text x="532" y="122" class="svg-sub">nenhum estado residual</text>
+                    </g>
+
+                    <line x1="708" y1="98" x2="746" y2="98" stroke="#192E99" stroke-width="1.8"/>
+                    <polygon points="752,98 742,92 742,104" fill="#192E99"/>
+
+                    <g class="diag-node" data-node="6">
+                      <rect x="752" y="58" width="184" height="80" rx="2" fill="#FBECE8" stroke="#E54B29" stroke-width="1.8"/>
+                      <text x="766" y="82" class="svg-num">TX 2 · CONTA B</text>
+                      <text x="766" y="104" class="svg-head-verm">SET LOCAL id = B</text>
+                      <text x="766" y="122" class="svg-sub-verm">sem herança da TX 1</text>
+                    </g>
+
+                    <line x1="24" y1="168" x2="936" y2="168" stroke="#192E99" stroke-opacity="0.22" stroke-width="1"/>
+                    <text x="24" y="185" class="svg-foot">Mesma conexão física, fronteira lógica zerada a cada transação.</text>
+                    <text x="936" y="185" text-anchor="end" class="svg-foot">Pág. 19</text>
+                  </svg>
+                </div>
+              </figure>
+            </div>
+
+            <!-- ===================== SPREAD 2: Pág. 20 (verso) + Matriz (recto) ===================== -->
+            <div class="spread-view" data-spread="2" hidden>
+              <article class="book-page page-verso" aria-labelledby="p20-heading">
+                <div class="running-head">
+                  <span>Edições de Código · Prova de prelo</span>
+                  <span>Cap. 02</span>
+                </div>
+
+                <header class="page-header">
+                  <p class="page-kicker">Seção 2.3</p>
+                  <h3 id="p20-heading" class="page-title">Prova no banco e na fila</h3>
+                </header>
+
+                <p>A requisição HTTP acaba em milissegundos, mas o efeito continua. O arquivo gerado em segundo plano, a chave de cache e o evento de webhook precisam carregar o mesmo selo de propriedade <button type="button" class="note-ref" data-note="7" aria-label="Ver nota marginal 7">7</button>.</p>
+
+                <p>Quando um provedor externo reenvia uma notificação de pagamento, a proteção não é um bloqueio temporário em memória: é uma restrição única no banco — <code>UNIQUE (provider, environment, dedup_key)</code> <button type="button" class="note-ref" data-note="8" aria-label="Ver nota marginal 8">8</button> — somada à reconciliação idempotente.</p>
+
+                <p>Por fim, isolamento não se promete: se verifica. Um teste automatizado cria duas contas reais, tenta ler, baixar, enfileirar e ouvir o canal em tempo real da outra conta <button type="button" class="note-ref" data-note="9" aria-label="Ver nota marginal 9">9</button>, e só aprova o build quando todas as tentativas falham do jeito esperado.</p>
+
+                <ol class="marginal-notes" aria-label="Notas marginais da página 20">
+                  <li class="marginal-item" data-note-item="7">
+                    <span class="marginal-num">7</span>
+                    <div>
+                      <strong>Prefixos coerentes:</strong> chaves de cache e caminhos de arquivo incluem o <code>account_id</code> antes do nome do recurso.
+                    </div>
+                  </li>
+                  <li class="marginal-item" data-note-item="8">
+                    <span class="marginal-num">8</span>
+                    <div>
+                      <strong>Webhook repetido:</strong> redirecionamento do navegador não comprova pagamento; só evento assinado e deduplicado altera direitos.
+                    </div>
+                  </li>
+                  <li class="marginal-item" data-note-item="9">
+                    <span class="marginal-num">9</span>
+                    <div>
+                      <strong>Auditoria anexada:</strong> toda ação administrativa sensível grava ator, conta afetada e instante em log somente-adição.
+                    </div>
+                  </li>
+                </ol>
+
+                <div class="page-footer">
+                  <span class="folio">20</span>
+                  <span class="page-section-mark">Fim da amostra aberta</span>
+                </div>
+              </article>
+
+              <article class="book-page page-recto" aria-labelledby="p20-mat-heading">
+                <div class="running-head">
+                  <span>Isolamento de dados</span>
+                  <span>Síntese</span>
+                </div>
+
+                <header class="page-header">
+                  <p class="page-kicker">Quadro 2.1</p>
+                  <h3 id="p20-mat-heading" class="page-title">Onde o escopo viaja depois do clique</h3>
+                </header>
+
+                <p class="table-intro">Um resumo rápido das quatro superfícies que a edição examina com diagramas próprios e testes negativos.</p>
+
+                <div class="table-wrap">
+                  <table class="spec-table">
+                    <caption class="sr-only">Superfícies onde o identificador da conta é propagado e verificado</caption>
+                    <thead>
+                      <tr>
+                        <th scope="col">Superfície</th>
+                        <th scope="col">Chave propagada</th>
+                        <th scope="col">Prova mínima</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      <tr>
+                        <th scope="row">Consulta SQL</th>
+                        <td><code>WHERE</code> + <code>SET LOCAL</code></td>
+                        <td>A não lê linha de B</td>
+                      </tr>
+                      <tr>
+                        <th scope="row">Fila / job</th>
+                        <td><code>account_id</code> no payload</td>
+                        <td>Worker revalida vínculo</td>
+                      </tr>
+                      <tr>
+                        <th scope="row">Cache</th>
+                        <td>Prefixo por conta</td>
+                        <td>Chave sem colisão</td>
+                      </tr>
+                      <tr>
+                        <th scope="row">Storage</th>
+                        <td>Caminho + URL assinada</td>
+                        <td>Acesso privado expira</td>
+                      </tr>
+                    </tbody>
+                  </table>
+                </div>
+
+                <div class="page-callout">
+                  <p class="callout-label">Na edição completa</p>
+                  <p>Os capítulos seguintes continuam a viagem para cobrança com múltiplos provedores, auditoria administrativa, privacidade e operação em contêiner.</p>
+                  <a class="inline-anchor" href="#indice">Ver índice completo →</a>
+                </div>
+
+                <div class="page-footer">
+                  <span class="page-section-mark">Prova · 20</span>
+                  <span class="folio">20</span>
+                </div>
+              </article>
+
+              <!-- Cross-fold diagram for Spread 2 -->
+              <figure class="cross-fold-figure" aria-labelledby="fig22-cap">
+                <div class="fold-caption-row">
+                  <span class="fig-badge">Fig. 2.2</span>
+                  <figcaption id="fig22-cap">Propagação assíncrona: a mesma fronteira sobrevive fora da requisição original.</figcaption>
+                </div>
+                <div class="mobile-diagram" aria-label="Versão vertical da propagação assíncrona">
+                  <div class="m-step m-step-tint" data-node="7">
+                    <span class="m-step-num">Síncrono</span>
+                    <span class="m-step-title">Enfileira tarefa</span>
+                    <span class="m-step-sub">grava account_id</span>
+                  </div>
+                  <div class="m-arrow" aria-hidden="true">↓</div>
+                  <div class="m-step" data-node="8">
+                    <span class="m-step-num">Deduplicação</span>
+                    <span class="m-step-title">UNIQUE dedup_key</span>
+                    <span class="m-step-sub">evento repetido = no-op</span>
+                  </div>
+                  <div class="m-fold">dobra · assíncrono</div>
+                  <div class="m-step" data-node="7">
+                    <span class="m-step-num">Worker + arquivo</span>
+                    <span class="m-step-title">Storage privado</span>
+                    <span class="m-step-sub">/contas/A/fatura.pdf</span>
+                  </div>
+                  <div class="m-arrow" aria-hidden="true">↓</div>
+                  <div class="m-step m-step-tint" data-node="9">
+                    <span class="m-step-num">Verificação</span>
+                    <span class="m-step-title">Auditoria &amp; teste</span>
+                    <span class="m-step-sub">A → B deve falhar</span>
+                  </div>
+                </div>
+                <div class="diagram-scroll-wrap">
+                  <svg class="isolation-svg" viewBox="0 0 960 198" role="img" aria-labelledby="fig22-title fig22-desc">
+                    <title id="fig22-title">Propagação de contexto da requisição para fila, cache, storage e auditoria</title>
+                    <desc id="fig22-desc">À esquerda da dobra está a requisição síncrona com registro de auditoria; atravessando a dobra chegam a fila assíncrona, o armazenamento privado e o teste cruzado Conta A versus Conta B.</desc>
+
+                    <rect x="0" y="0" width="960" height="198" fill="#FBF8F1"/>
+                    <line x1="480" y1="8" x2="480" y2="190" stroke="#E54B29" stroke-width="2" stroke-dasharray="6 5"/>
+                    <rect x="410" y="10" width="140" height="20" rx="2" fill="#FBF8F1" stroke="#E54B29" stroke-width="1"/>
+                    <text x="480" y="24" text-anchor="middle" class="svg-tag-verm">DOBRA · ASSÍNCRONO</text>
+
+                    <g class="diag-node" data-node="7">
+                      <rect x="24" y="58" width="184" height="80" rx="2" fill="#ECEEF8" stroke="#192E99" stroke-width="1.8"/>
+                      <text x="38" y="82" class="svg-num">SÍNCRONO</text>
+                      <text x="38" y="104" class="svg-head">Enfileira tarefa</text>
+                      <text x="38" y="122" class="svg-sub">grava account_id</text>
+                    </g>
+
+                    <line x1="208" y1="98" x2="250" y2="98" stroke="#192E99" stroke-width="1.8"/>
+                    <polygon points="256,98 246,92 246,104" fill="#192E99"/>
+
+                    <g class="diag-node" data-node="8">
+                      <rect x="256" y="58" width="188" height="80" rx="2" fill="#F5F0E5" stroke="#192E99" stroke-width="1.6"/>
+                      <text x="270" y="82" class="svg-num">DEDUPLICAÇÃO</text>
+                      <text x="270" y="104" class="svg-head">UNIQUE dedup_key</text>
+                      <text x="270" y="122" class="svg-sub">evento repetido = no-op</text>
+                    </g>
+
+                    <line x1="444" y1="98" x2="510" y2="98" stroke="#E54B29" stroke-width="2.2"/>
+                    <polygon points="517,98 506,91 506,105" fill="#E54B29"/>
+
+                    <g class="diag-node" data-node="7">
+                      <rect x="518" y="58" width="190" height="80" rx="2" fill="#F5F0E5" stroke="#192E99" stroke-width="1.6"/>
+                      <text x="532" y="82" class="svg-num">WORKER + ARQUIVO</text>
+                      <text x="532" y="104" class="svg-head">Storage privado</text>
+                      <text x="532" y="122" class="svg-sub">/contas/A/fatura.pdf</text>
+                    </g>
+
+                    <line x1="708" y1="98" x2="746" y2="98" stroke="#192E99" stroke-width="1.8"/>
+                    <polygon points="752,98 742,92 742,104" fill="#192E99"/>
+
+                    <g class="diag-node" data-node="9">
+                      <rect x="752" y="58" width="184" height="80" rx="2" fill="#E9EEFB" stroke="#192E99" stroke-width="1.8"/>
+                      <text x="766" y="82" class="svg-num">VERIFICAÇÃO</text>
+                      <text x="766" y="104" class="svg-head">Auditoria &amp; teste</text>
+                      <text x="766" y="122" class="svg-sub">A → B deve falhar</text>
+                    </g>
+
+                    <line x1="24" y1="168" x2="936" y2="168" stroke="#192E99" stroke-opacity="0.22" stroke-width="1"/>
+                    <text x="24" y="185" class="svg-foot">Nenhum efeito colateral escapa do identificador verificado na origem.</text>
+                    <text x="936" y="185" text-anchor="end" class="svg-foot">Pág. 20</text>
+                  </svg>
+                </div>
+              </figure>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="indice" class="toc-section" aria-labelledby="indice-title">
+      <div class="container">
+        <div class="section-head">
+          <div class="section-head-text">
+            <p class="eyebrow">Índice</p>
+            <h2 id="indice-title" class="section-title">Sumário ilustrativo da edição</h2>
+          </div>
+          <p class="section-note">O capítulo 02 está aberto acima para leitura imediata. Os demais compõem o mapa conceitual deste protótipo demonstrativo.</p>
+        </div>
+
+        <div class="toc-grid">
+          <div class="toc-part">
+            <h3 class="toc-part-title">Parte I — A fronteira da requisição</h3>
+            <ol class="toc-list">
+              <li class="toc-item">
+                <span class="toc-num">01</span>
+                <span class="toc-name">O caminho de um clique na web</span>
+                <span class="toc-dots" aria-hidden="true"></span>
+                <span class="toc-folio">01</span>
+              </li>
+              <li class="toc-item toc-item-active">
+                <span class="toc-num">02</span>
+                <a class="toc-link" href="#amostra">
+                  <span>Isolamento entre clientes e dados</span>
+                  <span class="toc-chip">Amostra aberta</span>
+                </a>
+                <span class="toc-dots" aria-hidden="true"></span>
+                <span class="toc-folio">18</span>
+              </li>
+              <li class="toc-item">
+                <span class="toc-num">03</span>
+                <span class="toc-name">Autenticação, sessões e permissões</span>
+                <span class="toc-dots" aria-hidden="true"></span>
+                <span class="toc-folio">42</span>
+              </li>
+              <li class="toc-item">
+                <span class="toc-num">04</span>
+                <span class="toc-name">Contratos tipados entre servidor e interface</span>
+                <span class="toc-dots" aria-hidden="true"></span>
+                <span class="toc-folio">68</span>
+              </li>
+            </ol>
+          </div>
+
+          <div class="toc-part">
+            <h3 class="toc-part-title">Parte II — Persistência, cobrança e operação</h3>
+            <ol class="toc-list">
+              <li class="toc-item">
+                <span class="toc-num">05</span>
+                <span class="toc-name">Cobrança, webhooks e idempotência</span>
+                <span class="toc-dots" aria-hidden="true"></span>
+                <span class="toc-folio">94</span>
+              </li>
+              <li class="toc-item">
+                <span class="toc-num">06</span>
+                <span class="toc-name">Filas, cache e arquivos privados</span>
+                <span class="toc-dots" aria-hidden="true"></span>
+                <span class="toc-folio">120</span>
+              </li>
+              <li class="toc-item">
+                <span class="toc-num">07</span>
+                <span class="toc-name">Auditoria, privacidade e retenção</span>
+                <span class="toc-dots" aria-hidden="true"></span>
+                <span class="toc-folio">146</span>
+              </li>
+              <li class="toc-item">
+                <span class="toc-num">08</span>
+                <span class="toc-name">Verificação antes de publicar</span>
+                <span class="toc-dots" aria-hidden="true"></span>
+                <span class="toc-folio">168</span>
+              </li>
+            </ol>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="aquisicao" class="acquire-section" aria-labelledby="aquisicao-title">
+      <div class="container">
+        <div class="proof-card">
+          <span class="crop-mark crop-tl" aria-hidden="true"></span>
+          <span class="crop-mark crop-tr" aria-hidden="true"></span>
+          <span class="crop-mark crop-bl" aria-hidden="true"></span>
+          <span class="crop-mark crop-br" aria-hidden="true"></span>
+
+          <div class="acquire-grid">
+            <div class="acquire-copy">
+              <p class="eyebrow">Aquisição · Protótipo</p>
+              <h2 id="aquisicao-title" class="section-title">Edição digital — Prova de impressão</h2>
+              <p class="acquire-lead">Este exemplar é uma demonstração interativa de página editorial. O botão abaixo abre um comprovante fictício local para testar o fluxo sem enviar dados ou cobrar valores.</p>
+              <ul class="spec-bullets">
+                <li><strong>Estrutura prevista:</strong> 8 capítulos ilustrados em PDF diagramado e ePub fluido</li>
+                <li><strong>Diagramas abertos:</strong> fluxos de fronteira, pool de conexões e fila assíncrona</li>
+                <li><strong>Transparência:</strong> preço e compra abaixo servem apenas como exemplo visual</li>
+              </ul>
+            </div>
+
+            <div class="acquire-box">
+              <p class="acquire-label">Valor de exemplo</p>
+              <p class="acquire-price">R$ 49</p>
+              <p class="acquire-sub">Pagamento único ilustrativo · sem rede de pagamentos</p>
+              <button type="button" class="btn btn-primary btn-block" data-open-checkout>Comprar edição digital</button>
+              <a class="btn-text-link" href="#amostra">Voltar à amostra aberta</a>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer id="colofao" class="colophon">
+    <div class="container colophon-grid">
+      <div class="colophon-brand">
+        <svg class="brand-mark" width="32" height="32" viewBox="0 0 36 36" fill="none" aria-hidden="true">
+          <rect x="2.5" y="2.5" width="20" height="24" rx="1" stroke="#E54B29" stroke-width="2.1"/>
+          <rect x="8" y="6" width="20" height="24" rx="1" fill="#F5F0E5" stroke="#192E99" stroke-width="1.9"/>
+          <rect x="13.5" y="9.5" width="20" height="24" rx="1" fill="#192E99"/>
+          <line x1="17.5" y1="16" x2="29.5" y2="16" stroke="#F5F0E5" stroke-width="1.5"/>
+          <line x1="17.5" y1="21" x2="26.5" y2="21" stroke="#F5F0E5" stroke-width="1.5"/>
+          <line x1="17.5" y1="26" x2="28" y2="26" stroke="#F5F0E5" stroke-width="1.5"/>
+        </svg>
+        <div>
+          <p class="colophon-title">Colofão</p>
+          <p class="colophon-copy"><em>O que acontece depois do clique?</em> é um protótipo demonstrativo independente da <strong>Edições de Código</strong>, concebido como prova de direção visual e tipografia editorial para livros técnicos digitais.</p>
+        </div>
+      </div>
+
+      <dl class="colophon-specs">
+        <div>
+          <dt>Composição</dt>
+          <dd>Noto Serif Display, Noto Serif, Inter e JetBrains Mono (locais em WOFF2)</dd>
+        </div>
+        <div>
+          <dt>Tintas</dt>
+          <dd>Ultramar <code>#192E99</code> · Vermelhão <code>#E54B29</code></dd>
+        </div>
+        <div>
+          <dt>Suporte digital</dt>
+          <dd>Marfim quente <code>#F5F0E5</code> · Folha <code>#FBF8F1</code></dd>
+        </div>
+        <div>
+          <dt>Execução</dt>
+          <dd>HTML, CSS e JS estáticos locais · zero CDN · zero cobrança real</dd>
+        </div>
+      </dl>
+    </div>
+  </footer>
+
+  <dialog id="checkout-dialog" class="proof-dialog" aria-labelledby="dialog-title" aria-describedby="dialog-desc">
+    <div class="dialog-sheet">
+      <div class="dialog-head">
+        <div>
+          <p class="eyebrow">Simulação local</p>
+          <h2 id="dialog-title" class="dialog-title">Comprovante demonstrativo</h2>
+        </div>
+        <button type="button" class="dialog-close" data-close-checkout aria-label="Fechar janela de simulação">×</button>
+      </div>
+
+      <p id="dialog-desc" class="dialog-desc">Nenhuma cobrança será efetuada e nenhum dado sai do seu navegador. Escolha um formato para simular a reserva da edição digital (valor de exemplo: <strong>R$ 49</strong>).</p>
+
+      <form id="demo-checkout-form" method="dialog" novalidate>
+        <fieldset class="format-fieldset">
+          <legend class="field-legend">Formato desejado</legend>
+          <label class="radio-card">
+            <input type="radio" name="format" value="PDF + ePub" checked>
+            <span class="radio-body">
+              <strong>PDF diagramado + ePub</strong>
+              <span>Pacote demonstrativo completo · R$ 49</span>
+            </span>
+          </label>
+          <label class="radio-card">
+            <input type="radio" name="format" value="PDF">
+            <span class="radio-body">
+              <strong>Somente PDF</strong>
+              <span>Leitura com spread fixo e notas marginais</span>
+            </span>
+          </label>
+          <label class="radio-card">
+            <input type="radio" name="format" value="ePub">
+            <span class="radio-body">
+              <strong>Somente ePub</strong>
+              <span>Texto fluido para leitores digitais</span>
+            </span>
+          </label>
+        </fieldset>
+
+        <div class="field-group">
+          <label class="field-label" for="demo-email">E-mail para exibir no comprovante fictício</label>
+          <input
+            class="field-input"
+            id="demo-email"
+            type="email"
+            inputmode="email"
+            autocomplete="email"
+            placeholder="voce@exemplo.com.br"
+            required
+            aria-required="true"
+            aria-describedby="email-hint email-error"
+          >
+          <p id="email-hint" class="field-hint">Usado apenas localmente neste protótipo; nada é enviado.</p>
+          <p id="email-error" class="field-error" role="alert" hidden></p>
+        </div>
+
+        <div class="dialog-actions">
+          <button type="submit" class="btn btn-primary" data-demo-js-submit disabled>Simular reserva</button>
+          <button type="button" class="btn btn-secondary" data-close-checkout>Cancelar</button>
+        </div>
+        <noscript><p class="field-hint">Ative o JavaScript para simular a reserva localmente. Nenhum dado é enviado.</p></noscript>
+      </form>
+
+      <div id="demo-receipt" class="demo-receipt" role="status" aria-live="polite" hidden>
+        <p class="receipt-kicker">Prova registrada apenas nesta tela</p>
+        <p class="receipt-summary" id="receipt-summary"></p>
+        <p class="receipt-note">Nenhum pagamento foi processado e nenhum e-mail foi enviado.</p>
+        <div class="dialog-actions">
+          <button type="button" class="btn btn-primary" data-reset-checkout>Nova simulação</button>
+          <button type="button" class="btn btn-secondary" data-close-checkout>Fechar</button>
+        </div>
+      </div>
+    </div>
+  </dialog>
+</body>
+</html>

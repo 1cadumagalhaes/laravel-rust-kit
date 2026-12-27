@@ -41,6 +41,9 @@ enum Commands {
         /// Frontend stack (`vue`, `react`, or `svelte`).
         #[arg(long, default_value = "vue")]
         frontend: String,
+        /// Embed the standalone `templates/landing` module and serve compiled SEO HTML at `/`.
+        #[arg(long)]
+        landing: bool,
         /// Path to a local `laravel-rust-kit` repo root containing `crates/*`.
         #[arg(long)]
         kit_path: Option<PathBuf>,
@@ -126,6 +129,7 @@ fn main() {
             billing_providers,
             mail_driver,
             frontend,
+            landing,
             kit_path,
             dry_run,
             json,
@@ -137,6 +141,7 @@ fn main() {
                 billing_providers: billing_providers.clone(),
                 mail_driver: mail_driver.clone(),
                 frontend: frontend.clone(),
+                landing: *landing,
                 kit_path: kit_path.clone(),
                 dry_run: *dry_run,
             };
@@ -271,6 +276,9 @@ fn render_new_human(plan: &NewPlan) -> String {
     out.push_str(&format!("  frontend: {}\n", plan.frontend));
     out.push_str(&format!("  account mode: {}\n", plan.account_mode));
     out.push_str(&format!("  mail driver: {}\n", plan.mail_driver));
+    if plan.landing {
+        out.push_str("  landing: enabled (landing/ -> public/landing/)\n");
+    }
     if !plan.billing_providers.is_empty() {
         out.push_str(&format!(
             "  billing providers: {}\n",
@@ -347,6 +355,9 @@ fn render_status_human(report: &StatusReport) -> String {
         "installed modules: {}\n",
         report.installed_modules.join(", ")
     ));
+    if report.landing {
+        out.push_str("landing: enabled\n");
+    }
     out.push_str(&format!(
         "managed files clean: {}\n",
         report.managed_files_clean

@@ -36,6 +36,36 @@ fn xml_escape(text: &str) -> String {
     text.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;")
 }
 
+/// Text content of every `tag` element, in document order, with XML entities decoded.
+fn xml_texts(body: &str, tag: &str) -> Vec<String> {
+    let open = format!("<{tag}>");
+    let close = format!("</{tag}>");
+    let mut out = Vec::new();
+    let mut rest = body;
+    while let Some(start) = rest.find(&open) {
+        let after = &rest[start + open.len()..];
+        let Some(end) = after.find(&close) else {
+            break;
+        };
+        out.push(
+            after[..end]
+                .replace("&lt;", "<")
+                .replace("&gt;", ">")
+                .replace("&quot;", "\"")
+                .replace("&apos;", "'")
+                .replace("&amp;", "&"),
+        );
+        rest = &after[end + close.len()..];
+    }
+    out
+}
+
+fn is_delete_query(query: &str) -> bool {
+    query
+        .split('&')
+        .any(|pair| pair == "delete" || pair == "delete=")
+}
+
 async fn mock_handler(State(state): State<MockState>, request: Request) -> Response {
     let (parts, body) = request.into_parts();
     let method = parts.method.to_string();
@@ -59,7 +89,13 @@ async fn mock_handler(State(state): State<MockState>, request: Request) -> Respo
     assert!(auth.starts_with("AWS4-HMAC-SHA256 "), "missing sigv4 auth: {auth}");
     assert!(auth.contains("Credential=test-access/"), "credential scope: {auth}");
     assert!(auth.contains("/s3/aws4_request"), "service scope: {auth}");
-    assert!(auth.contains("SignedHeaders=host;"), "signed headers: {auth}");
+    assert!(
+        auth.split("SignedHeaders=")
+            .nth(1)
+            .and_then(|rest| rest.split(',').next())
+            .is_some_and(|signed| signed.split(';').any(|name| name == "host")),
+        "host must be signed: {auth}"
+    );
     let sig = auth.rsplit("Signature=").next().unwrap_or("");
     assert_eq!(sig.len(), 64, "signature length: {auth}");
     assert!(sig.bytes().all(|b| b.is_ascii_hexdigit()));
@@ -126,6 +162,40 @@ async fn mock_handler(State(state): State<MockState>, request: Request) -> Respo
         .strip_prefix("/test-bucket/")
         .unwrap_or("")
         .to_owned();
+    if method == "POST" && is_delete_query(&query) {
+        assert!(
+            headers.get("content-md5").is_some(),
+            "multi-object delete must carry Content-MD5"
+        );
+        let body = String::from_utf8_lossy(&body).into_owned();
+        assert!(body.starts_with("<?xml"), "delete body is XML: {body}");
+        assert!(body.contains("<Delete>"), "delete body names the subresource: {body}");
+        let mut deleted = Vec::new();
+        let mut errors = Vec::new();
+        {
+            let mut objects = state.objects.lock().expect("objects");
+            for key in xml_texts(&body, "Key") {
+                if key.starts_with("deny-") {
+                    errors.push(key);
+                } else {
+                    objects.remove(&key);
+                    deleted.push(key);
+                }
+            }
+        }
+        let mut xml = String::from("<DeleteResult>");
+        for key in deleted {
+            xml.push_str(&format!("<Deleted><Key>{}</Key></Deleted>", xml_escape(&key)));
+        }
+        for key in errors {
+            xml.push_str(&format!(
+                "<Error><Key>{}</Key><Code>AccessDenied</Code><Message>locked</Message></Error>",
+                xml_escape(&key)
+            ));
+        }
+        xml.push_str("</DeleteResult>");
+        return (StatusCode::OK, xml).into_response();
+    }
     if key == "forbidden.txt" {
         return (StatusCode::FORBIDDEN, "access denied").into_response();
     }
@@ -493,4 +563,157 @@ async fn s3_driver_contract_sigv4_pagination_presign_and_errors() {
     assert!(!debug.contains("session-token-123"));
     let driver_debug = format!("{:?}", driver);
     assert!(!driver_debug.contains("test-secret"));
+}
+
+#[tokio::test]
+async fn s3_put_carries_and_signs_sse_kms_and_storage_class_headers() {
+    let (endpoint, state) = spawn_mock().await;
+    let config = base_config(endpoint)
+        .with_server_side_encryption("aws:kms")
+        .with_kms_key_id("arn:aws:kms:us-east-1:111122223333:key/abc")
+        .with_bucket_key_enabled(true)
+        .with_storage_class("STANDARD_IA");
+    let driver = S3StorageDriver::new(config).expect("driver");
+    driver
+        .put("sse/object.txt", Bytes::from_static(b"x"), Some("text/plain"))
+        .await
+        .expect("put");
+
+    let requests = state.requests.lock().expect("requests").clone();
+    let (_, _, headers) = requests
+        .iter()
+        .find(|(method, uri, _)| method == "PUT" && uri.contains("sse/object.txt"))
+        .expect("put request");
+    let header = |name: &str| {
+        headers
+            .get(name)
+            .and_then(|value| value.to_str().ok())
+            .unwrap_or("")
+    };
+    assert_eq!(header("x-amz-server-side-encryption"), "aws:kms");
+    assert_eq!(
+        header("x-amz-server-side-encryption-aws-kms-key-id"),
+        "arn:aws:kms:us-east-1:111122223333:key/abc"
+    );
+    assert_eq!(
+        header("x-amz-server-side-encryption-bucket-key-enabled"),
+        "true"
+    );
+    assert_eq!(header("x-amz-storage-class"), "STANDARD_IA");
+
+    // The mock recomputes the signature from SignedHeaders, so this also proves
+    // every encryption header entered the canonical request.
+    let auth = header("authorization");
+    let signed = auth
+        .split("SignedHeaders=")
+        .nth(1)
+        .and_then(|rest| rest.split(',').next())
+        .expect("SignedHeaders");
+    for name in [
+        "host",
+        "x-amz-content-sha256",
+        "x-amz-date",
+        "x-amz-server-side-encryption",
+        "x-amz-server-side-encryption-aws-kms-key-id",
+        "x-amz-server-side-encryption-bucket-key-enabled",
+        "x-amz-storage-class",
+    ] {
+        assert!(
+            signed.split(';').any(|signed_name| signed_name == name),
+            "`{name}` must be signed, got {signed}"
+        );
+    }
+
+    // An unconfigured driver stays a no-op: no encryption or storage-class header at all.
+    let (plain_endpoint, plain_state) = spawn_mock().await;
+    let plain = S3StorageDriver::new(base_config(plain_endpoint)).expect("plain driver");
+    plain
+        .put("plain/object.txt", Bytes::from_static(b"x"), None)
+        .await
+        .expect("plain put");
+    let plain_requests = plain_state.requests.lock().expect("requests").clone();
+    let (_, _, plain_headers) = plain_requests
+        .iter()
+        .find(|(method, uri, _)| method == "PUT" && uri.contains("plain/object.txt"))
+        .expect("plain put request");
+    for name in [
+        "x-amz-server-side-encryption",
+        "x-amz-server-side-encryption-aws-kms-key-id",
+        "x-amz-server-side-encryption-bucket-key-enabled",
+        "x-amz-storage-class",
+    ] {
+        assert!(
+            plain_headers.get(name).is_none(),
+            "defaults must not send `{name}`"
+        );
+    }
+}
+
+#[tokio::test]
+async fn s3_delete_many_batches_at_one_thousand_keys_and_reports_partial_failures() {
+    let (endpoint, state) = spawn_mock().await;
+    let driver = S3StorageDriver::new(base_config(endpoint)).expect("driver");
+
+    let mut keys = Vec::with_capacity(1002);
+    {
+        let mut objects = state.objects.lock().expect("objects");
+        for index in 0..1001 {
+            let key = if index == 7 {
+                "bulk/7 & <eight>.txt".to_owned()
+            } else {
+                format!("bulk/{index}.txt")
+            };
+            objects.insert(key.clone(), (vec![b'x'; 3], "text/plain".to_owned()));
+            keys.push(key);
+        }
+    }
+    keys.push("deny-locked.txt".to_owned());
+
+    let result = driver.delete_many(&keys).await.expect("delete_many");
+    assert_eq!(result.deleted_count(), 1001, "every present key is confirmed");
+    assert!(result.is_partial());
+    assert_eq!(result.failures.len(), 1);
+    assert_eq!(result.failures[0].key, "deny-locked.txt");
+    assert_eq!(result.failures[0].code.as_deref(), Some("AccessDenied"));
+    assert_eq!(result.failures[0].message, "locked");
+    assert!(
+        result.deleted.iter().any(|key| key == "bulk/7 & <eight>.txt"),
+        "an XML-special key survives the round trip"
+    );
+
+    let posts = state
+        .requests
+        .lock()
+        .expect("requests")
+        .iter()
+        .filter(|(method, uri, _)| method == "POST" && is_delete_query(uri.split_once('?').map_or("", |(_, query)| query)))
+        .count();
+    assert_eq!(posts, 2, "1002 keys need 1000 + 2");
+    assert!(state.objects.lock().expect("objects").is_empty());
+}
+
+#[tokio::test]
+async fn s3_delete_many_never_leaks_another_tenants_keys() {
+    let (endpoint, state) = spawn_mock().await;
+    let driver = S3StorageDriver::new(base_config(endpoint)).expect("driver");
+    let account = AccountId::new();
+    let scoped = TenantScopedStorage::new(account, SharedStorageDriver::new(driver));
+
+    scoped
+        .put("a.txt", Bytes::from_static(b"a"), None)
+        .await
+        .expect("put a");
+    scoped
+        .put("dir/b.txt", Bytes::from_static(b"b"), None)
+        .await
+        .expect("put b");
+
+    let result = scoped
+        .delete_many(&["a.txt".to_owned(), "dir/b.txt".to_owned()])
+        .await
+        .expect("delete_many");
+    assert_eq!(result.deleted, vec!["a.txt", "dir/b.txt"]);
+    assert!(result.failures.is_empty());
+    assert!(scoped.list("").await.expect("list").is_empty());
+    assert!(state.objects.lock().expect("objects").is_empty());
 }

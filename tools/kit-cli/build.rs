@@ -3,35 +3,50 @@ use std::fmt::Write as _;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-const TEMPLATE_SLICES: &[(&str, &str, &str)] = &[
+const TEMPLATE_SLICES: &[(&str, &str, &str, bool)] = &[
     (
         "VUE_SHELL_FILES",
         "../../templates/vue-shell",
         "/// Embedded `templates/vue-shell` files sorted by relative path.\n",
+        false,
     ),
     (
         "REACT_SHELL_FILES",
         "../../templates/react-shell",
         "/// Embedded `templates/react-shell` files sorted by relative path.\n",
+        false,
     ),
     (
         "SVELTE_SHELL_FILES",
         "../../templates/svelte-shell",
         "/// Embedded `templates/svelte-shell` files sorted by relative path.\n",
+        false,
+    ),
+    (
+        "LANDING_FILES",
+        "../../templates/landing",
+        "/// Embedded `templates/landing` files sorted by relative path.\n",
+        true,
     ),
 ];
 
-fn should_skip(rel_path: &str, name: &str, is_dir: bool) -> bool {
+fn should_skip(rel_path: &str, name: &str, is_dir: bool, skip_landing_extras: bool) -> bool {
     if is_dir {
         matches!(name, "node_modules" | "dist" | "target" | ".git")
             || rel_path == "public/build"
             || rel_path.starts_with("public/build/")
+            || (skip_landing_extras && (rel_path == "originals" || rel_path.starts_with("originals/")))
     } else {
-        false
+        skip_landing_extras && name.ends_with(".test.mjs")
     }
 }
 
-fn collect_files(root: &Path, dir: &Path, out: &mut Vec<(String, PathBuf)>) {
+fn collect_files(
+    root: &Path,
+    dir: &Path,
+    skip_landing_extras: bool,
+    out: &mut Vec<(String, PathBuf)>,
+) {
     println!("cargo:rerun-if-changed={}", dir.display());
     let mut entries: Vec<_> = fs::read_dir(dir)
         .unwrap_or_else(|err| panic!("failed to read template dir `{}`: {err}", dir.display()))
@@ -62,12 +77,12 @@ fn collect_files(root: &Path, dir: &Path, out: &mut Vec<(String, PathBuf)>) {
             .unwrap_or_else(|_| panic!("non-UTF-8 template filename under `{}`", dir.display()));
         let is_dir = file_type.is_dir();
 
-        if should_skip(&rel, &name, is_dir) {
+        if should_skip(&rel, &name, is_dir, skip_landing_extras) {
             continue;
         }
 
         if is_dir {
-            collect_files(root, &path, out);
+            collect_files(root, &path, skip_landing_extras, out);
         } else if file_type.is_file() {
             let canonical_file = fs::canonicalize(&path)
                 .unwrap_or_else(|err| panic!("failed to canonicalize `{}`: {err}", path.display()));
@@ -87,6 +102,7 @@ fn emit_embedded_slice(
     doc: &str,
     const_name: &str,
     rel_dir: &str,
+    skip_landing_extras: bool,
     manifest_dir: &Path,
 ) {
     let template_dir = manifest_dir.join(rel_dir);
@@ -95,7 +111,7 @@ fn emit_embedded_slice(
     let mut files = Vec::new();
     if template_dir.is_dir() {
         let canonical = fs::canonicalize(&template_dir).unwrap_or(template_dir);
-        collect_files(&canonical, &canonical, &mut files);
+        collect_files(&canonical, &canonical, skip_landing_extras, &mut files);
         files.sort_by(|a, b| a.0.cmp(&b.0));
     }
 
@@ -116,8 +132,15 @@ fn main() {
     let out_file = out_dir.join("embedded_templates.rs");
 
     let mut code = String::new();
-    for (const_name, rel_dir, doc) in TEMPLATE_SLICES {
-        emit_embedded_slice(&mut code, doc, const_name, rel_dir, &manifest_dir);
+    for (const_name, rel_dir, doc, skip_landing_extras) in TEMPLATE_SLICES {
+        emit_embedded_slice(
+            &mut code,
+            doc,
+            const_name,
+            rel_dir,
+            *skip_landing_extras,
+            &manifest_dir,
+        );
     }
 
     fs::write(&out_file, code)

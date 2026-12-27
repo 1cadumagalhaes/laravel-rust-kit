@@ -701,7 +701,7 @@ pub async fn request_password_reset(
     let response = || -> laravel::Result<Response> {
         if !wants_pure_json(&request) {
             if let Ok(session) = request.session() {
-                session.flash("status", GENERIC_RESET_MESSAGE);
+                session.flash("status", laravel::lang::get!(GENERIC_RESET_MESSAGE));
             }
             return Ok(redirect_auth(config, "/forgot-password"));
         }

@@ -7,7 +7,8 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use bytes::Bytes;
 use kit_core::storage::{
-    ByteStream, ObjectMetadata, SignedUrlOptions, StorageDriver, StorageError, StorageResult,
+    BatchDeleteResult, ByteStream, ObjectMetadata, SignedUrlOptions, StorageDriver, StorageError,
+    StorageResult,
 };
 use serde::{Deserialize, Serialize};
 
@@ -98,6 +99,10 @@ impl StorageDriver for SharedStorageDriver {
 
     async fn delete(&self, key: &str) -> StorageResult<()> {
         self.inner.delete(key).await
+    }
+
+    async fn delete_many(&self, keys: &[String]) -> StorageResult<BatchDeleteResult> {
+        self.inner.delete_many(keys).await
     }
 
     async fn size(&self, key: &str) -> StorageResult<u64> {

@@ -1,0 +1,484 @@
+<!doctype html>
+<html lang="pt-BR">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; font-src 'self'; connect-src 'none'; form-action 'none'; base-uri 'self';"
+    />
+    <title>Ausente — Arquivo 04 · Santos, 1976</title>
+    <link rel="icon" type="image/svg+xml" href="assets/favicon.svg" />
+    <link rel="stylesheet" href="assets/styles.css" />
+    <script src="assets/maps.js" defer></script>
+    <script src="assets/app.js" defer></script>
+  </head>
+  <body data-stage="closed" data-mobile-active="photo" data-revealed="false">
+    <!-- Fundo full-bleed: fórmica verde-bilhar gasta com luz dura de persiana -->
+    <div class="desk-bg" aria-hidden="true"></div>
+
+    <!-- Etiqueta discreta de arquivo no canto superior esquerdo (único h1, sem hero de marketing) -->
+    <header class="case-tag">
+      <div class="case-tape">
+        <h1>Ausente</h1>
+        <p class="case-sub">Santos, 1976 · Arquivo 04</p>
+      </div>
+    </header>
+
+    <main id="desk" class="desk" aria-label="Mesa investigativa vista de cima">
+      <!-- ==================== CENA 1: ENVELOPE AÉREO FECHADO ==================== -->
+      <section id="envelope-scene" class="envelope-stage" aria-label="Envelope aéreo fechado">
+        <!-- Ponta da fotografia P&B espreitando sob o envelope -->
+        <div class="photo-peek" aria-hidden="true">
+          <img
+            src="assets/img/photo-fachada-bw.webp"
+            alt=""
+            width="1100"
+            height="1380"
+          />
+        </div>
+
+        <!-- Chave de latão 403 pousada sobre a mesa -->
+        <figure class="desk-key" id="desk-key" aria-label="Chave de latão com etiqueta 403">
+          <img
+            src="assets/img/key-403.webp"
+            alt="Chave antiga de latão com plaqueta gravada com o número 403"
+            width="1080"
+            height="460"
+          />
+        </figure>
+
+        <!-- Envelope aéreo creme enviesado com aba interativa -->
+        <div class="envelope-assembly" id="envelope-assembly">
+          <img
+            class="envelope-interior"
+            src="assets/img/envelope-interior.webp"
+            alt=""
+            aria-hidden="true"
+            width="1480"
+            height="980"
+          />
+          <img
+            class="envelope-body"
+            src="assets/img/envelope-body.webp"
+            alt="Envelope aéreo creme com bordas azul e vermelha, canto superior direito amassado, selo de uma ponte pênsil, carimbo postal de Santos de 14 de julho de 1976, carimbo violeta AUSENTE e endereço datilografado: A quem mora no apartamento que não existe — Ed. Solimar, 4º andar — 403, Boqueirão, Santos, SP."
+            width="1480"
+            height="980"
+          />
+
+          <!-- Aba triangular puxável / clicável / ativável por teclado -->
+          <div class="flap-hinge" id="flap-hinge">
+            <img
+              class="envelope-flap"
+              src="assets/img/envelope-flap.webp"
+              alt=""
+              aria-hidden="true"
+              width="1480"
+              height="360"
+            />
+          </div>
+
+          <button
+            type="button"
+            id="open-envelope-btn"
+            class="flap-trigger"
+            aria-describedby="flap-hint"
+          >
+            <span class="flap-pill" id="flap-hint">Puxe a aba ou clique para abrir</span>
+          </button>
+        </div>
+      </section>
+
+      <!-- ==================== CENA 2: OBJETOS MANIPULÁVEIS ==================== -->
+      <section
+        id="evidence-table"
+        class="evidence-table"
+        aria-label="Objetos espalhados sobre a mesa"
+        hidden
+      >
+        <!-- Seletor mobile (um objeto por vez sem perda de leitura) -->
+        <div class="mobile-tabs" role="tablist" aria-label="Selecionar objeto na mesa">
+          <button type="button" role="tab" id="tab-photo" aria-selected="true" aria-controls="obj-photo" data-select-obj="photo">
+            Foto
+          </button>
+          <button type="button" role="tab" id="tab-blueprint" aria-selected="false" aria-controls="obj-blueprint" data-select-obj="blueprint">
+            Planta
+          </button>
+          <button type="button" role="tab" id="tab-note" aria-selected="false" aria-controls="obj-note" data-select-obj="note">
+            Bilhete
+          </button>
+          <button type="button" role="tab" id="tab-letter" class="tab-letter" aria-selected="false" data-select-obj="letter" hidden>
+            Carta
+          </button>
+        </div>
+
+        <!-- Objeto 1: Foto analógica P&B (Edifício Solimar) -->
+        <article
+          id="obj-photo"
+          class="artifact artifact--photo"
+          data-obj="photo"
+          data-flipped="false"
+          aria-label="Fotografia analógica do Edifício Solimar"
+        >
+          <div class="artifact-toolbar">
+            <button type="button" class="tool-btn drag-handle" data-handle="photo" aria-label="Mover fotografia (use as setas após focar)" title="Arrastar ou usar setas">
+              Foto · Ed. Solimar
+            </button>
+            <div class="tool-actions">
+              <button type="button" class="tool-btn" data-action="flip" data-target="photo" aria-pressed="false" aria-label="Virar fotografia">
+                Virar
+              </button>
+              <button type="button" class="tool-btn" data-action="zoom" data-target="photo" aria-label="Ampliar fotografia">
+                Ampliar
+              </button>
+            </div>
+          </div>
+
+          <div class="flip-stage">
+            <div class="flip-card">
+              <div class="face face-front">
+                <div class="hotspot-frame" data-frame="photo-table">
+                  <img
+                    class="photo-img photo-img--bw"
+                    src="assets/img/photo-fachada-bw.webp"
+                    alt="Fotografia em preto e branco da fachada do Edifício Solimar em Santos, 1976. Quatro andares visíveis (2º ao 5º), quatro colunas de janelas alinhadas. No 4º andar, a terceira janela da esquerda para a direita está com a veneziana totalmente fechada e escura."
+                    width="1100"
+                    height="1380"
+                    draggable="false"
+                  />
+                  <img
+                    class="photo-img photo-img--revealed"
+                    src="assets/img/photo-fachada-revelada.webp"
+                    alt="Fotografia revelada do Edifício Solimar: a veneziana da terceira coluna do 4º andar se entreabre com luz âmbar interna, revelando o número 403 e uma marcação em lápis vermelho alinhada ao 303 e ao 503."
+                    width="1100"
+                    height="1380"
+                    draggable="false"
+                  />
+                  <div class="hotspots hotspots--facade" data-hotspots="facade-table" aria-label="Janelas da fachada"></div>
+                </div>
+              </div>
+              <div class="face face-back">
+                <img
+                  src="assets/img/photo-verso.webp"
+                  alt="Verso da fotografia com carimbo Foto Naval, Santos, 16 de julho de 1976, e anotação a lápis dizendo que no 4º andar há uma veneziana apagada e 14 cm mais recuada acima do 303 e abaixo do 503."
+                  width="1100"
+                  height="1380"
+                  draggable="false"
+                />
+              </div>
+            </div>
+          </div>
+        </article>
+
+        <!-- Objeto 2: Planta baixa dobrada (4º andar) -->
+        <article
+          id="obj-blueprint"
+          class="artifact artifact--blueprint"
+          data-obj="blueprint"
+          data-flipped="false"
+          aria-label="Planta baixa dobrada do 4º pavimento"
+        >
+          <div class="artifact-toolbar">
+            <button type="button" class="tool-btn drag-handle" data-handle="blueprint" aria-label="Mover planta baixa (use as setas após focar)" title="Arrastar ou usar setas">
+              Planta · 4º andar
+            </button>
+            <div class="tool-actions">
+              <button type="button" class="tool-btn" data-action="flip" data-target="blueprint" aria-pressed="false" aria-label="Virar planta baixa">
+                Virar
+              </button>
+              <button type="button" class="tool-btn" data-action="zoom" data-target="blueprint" aria-label="Ampliar planta baixa">
+                Ampliar
+              </button>
+            </div>
+          </div>
+
+          <div class="flip-stage">
+            <div class="flip-card">
+              <div class="face face-front">
+                <div class="hotspot-frame" data-frame="blueprint-table">
+                  <img
+                    src="assets/img/blueprint-front.webp"
+                    alt="Planta heliográfica azul dobrada do 4º pavimento do Edifício Solimar. A fachada mede 24,00 m divididos em quatro módulos iguais de 6,00 m: apartamentos 401, 402, um vão sem porta entre eles marcado como recuo técnico, e apartamento 404. Nota em vermelho pergunta pelos 6,00 m que faltam."
+                    width="1400"
+                    height="1020"
+                    draggable="false"
+                  />
+                  <div class="hotspots hotspots--blueprint" data-hotspots="blueprint-table" aria-label="Módulos do 4º andar na planta"></div>
+                </div>
+              </div>
+              <div class="face face-back">
+                <img
+                  src="assets/img/blueprint-back.webp"
+                  alt="Verso da planta mostrando corte vertical do 3º, 4º e 5º andares. Todos têm quatro módulos de 6,00 m (301–304 e 501–504); não existe poço técnico acima nem abaixo do vão de 6,00 m do 4º andar."
+                  width="1400"
+                  height="1020"
+                  draggable="false"
+                />
+              </div>
+            </div>
+          </div>
+        </article>
+
+        <!-- Objeto 3: Bilhete manuscrito de hotel -->
+        <article
+          id="obj-note"
+          class="artifact artifact--note"
+          data-obj="note"
+          data-flipped="false"
+          aria-label="Bilhete manuscrito em papel de hotel"
+        >
+          <div class="artifact-toolbar">
+            <button type="button" class="tool-btn drag-handle" data-handle="note" aria-label="Mover bilhete de hotel (use as setas após focar)" title="Arrastar ou usar setas">
+              Bilhete · 14/07/76
+            </button>
+            <div class="tool-actions">
+              <button type="button" class="tool-btn" data-action="flip" data-target="note" aria-pressed="false" aria-label="Virar bilhete de hotel">
+                Virar
+              </button>
+              <button type="button" class="tool-btn" data-action="zoom" data-target="note" aria-label="Ampliar bilhete de hotel">
+                Ampliar
+              </button>
+            </div>
+          </div>
+
+          <div class="flip-stage">
+            <div class="flip-card">
+              <div class="face face-front">
+                <img
+                  src="assets/img/hotel-note-front.webp"
+                  alt="Bilhete manuscrito em papel timbrado do Hotel Atlântico do Boqueirão, Santos, 14 de julho de 1976. O porteiro da noite avisa que o livro pula do 402 ao 404, que há uma fenda de cartas pintada entre eles e que a terceira janela do 4º andar nunca acende."
+                  width="1000"
+                  height="1320"
+                  draggable="false"
+                />
+              </div>
+              <div class="face face-back">
+                <img
+                  src="assets/img/hotel-note-back.webp"
+                  alt="Verso do bilhete com carimbo da portaria de 14 de julho de 1976 e registro do claviculário indicando que a chave 403 foi retirada em 12/07/76 sem nome."
+                  width="1000"
+                  height="1320"
+                  draggable="false"
+                />
+              </div>
+            </div>
+          </div>
+        </article>
+
+      <!-- Ação única para abrir a carta de resposta fica na barra de índice e na aba mobile -->
+      </section>
+
+      <!-- Camada sutil de luz de persiana unificando mesa e objetos -->
+      <div class="desk-slats" aria-hidden="true"></div>
+    </main>
+
+    <!-- Barra discreta / índice acessível da mesa (fichário manilha) -->
+    <aside class="index-bar" id="index-bar" aria-label="Índice acessível da mesa">
+      <div class="index-status">
+        <span id="clue-counter" class="clue-counter">Envelope selado</span>
+        <p id="status-line" class="status-line" role="status" aria-live="polite">
+          Puxe ou clique na aba do envelope para abrir os arquivos de Santos, 1976.
+        </p>
+      </div>
+
+      <div class="index-controls">
+        <button type="button" id="toggle-index-btn" class="index-btn" aria-expanded="false" aria-controls="index-drawer" hidden>
+          Índice
+        </button>
+        <button type="button" id="reorganize-btn" class="index-btn" hidden>
+          Reorganizar
+        </button>
+        <button type="button" id="open-reply-index-btn" class="index-btn index-btn--accent" hidden>
+          Carta de resposta
+        </button>
+      </div>
+
+      <div id="index-drawer" class="index-drawer" hidden>
+        <h2 class="drawer-title">Peças do arquivo 04</h2>
+        <p class="drawer-help">
+          No computador, arraste as peças ou selecione uma alça e use as setas do teclado para mover.
+          Teclas rápidas na peça ampliada: V vira, Esc fecha.
+        </p>
+        <ul class="drawer-list">
+          <li>
+            <span class="drawer-item-name">1. Foto · Ed. Solimar</span>
+            <span id="mark-photo-state" class="drawer-mark">pendente</span>
+            <div class="drawer-item-btns">
+              <button type="button" data-index-action="focus" data-target="photo" aria-label="Focar fotografia">Focar</button>
+              <button type="button" data-index-action="flip" data-target="photo" aria-label="Virar fotografia">Virar</button>
+              <button type="button" data-index-action="zoom" data-target="photo" aria-label="Ampliar fotografia">Ampliar</button>
+            </div>
+          </li>
+          <li>
+            <span class="drawer-item-name">2. Planta · 4º pavimento</span>
+            <span id="mark-blueprint-state" class="drawer-mark">pendente</span>
+            <div class="drawer-item-btns">
+              <button type="button" data-index-action="focus" data-target="blueprint" aria-label="Focar planta baixa">Focar</button>
+              <button type="button" data-index-action="flip" data-target="blueprint" aria-label="Virar planta baixa">Virar</button>
+              <button type="button" data-index-action="zoom" data-target="blueprint" aria-label="Ampliar planta baixa">Ampliar</button>
+            </div>
+          </li>
+          <li>
+            <span class="drawer-item-name">3. Bilhete · Hotel Atlântico</span>
+            <span class="drawer-mark">pista</span>
+            <div class="drawer-item-btns">
+              <button type="button" data-index-action="focus" data-target="note" aria-label="Focar bilhete">Focar</button>
+              <button type="button" data-index-action="flip" data-target="note" aria-label="Virar bilhete">Virar</button>
+              <button type="button" data-index-action="zoom" data-target="note" aria-label="Ampliar bilhete">Ampliar</button>
+            </div>
+          </li>
+        </ul>
+      </div>
+    </aside>
+
+    <!-- ==================== MODAL DE INSPEÇÃO / LUPA ==================== -->
+    <dialog id="inspect-dialog" class="modal inspect-dialog" aria-labelledby="inspect-title">
+      <div class="modal-head">
+        <div>
+          <h2 id="inspect-title" class="modal-title">Inspeção</h2>
+          <p id="inspect-instruction" class="modal-sub">Observe os detalhes da peça.</p>
+        </div>
+        <div class="modal-head-actions">
+          <button type="button" id="inspect-flip-btn" class="modal-btn" aria-pressed="false">
+            Ver verso
+          </button>
+          <button type="button" id="inspect-close-btn" class="modal-btn modal-btn--close">
+            Fechar
+          </button>
+        </div>
+      </div>
+
+      <div class="inspect-body">
+        <div class="inspect-media">
+          <div class="hotspot-frame inspect-frame" id="inspect-frame">
+            <img id="inspect-img" src="assets/img/photo-fachada-bw.webp" alt="" width="1100" height="1380" />
+            <div id="inspect-hotspots" class="hotspots" aria-label="Pontos marcáveis da peça"></div>
+          </div>
+        </div>
+
+        <aside class="inspect-transcript" aria-label="Transcrição e anotações">
+          <h3>Transcrição da peça</h3>
+          <div id="inspect-copy" class="transcript-copy"></div>
+          <p id="inspect-feedback" class="inspect-feedback" role="status" aria-live="polite"></p>
+        </aside>
+      </div>
+    </dialog>
+
+    <!-- ==================== CARTA DE RESPOSTA E CONVITE ==================== -->
+    <dialog id="letter-dialog" class="modal letter-dialog" aria-labelledby="letter-title">
+      <div class="letter-sheet">
+        <header class="letter-head">
+          <div>
+            <p class="letter-kicker">Ausente · Caixa Postal 403 · Santos, SP</p>
+            <h2 id="letter-title" class="letter-heading">Carta de resposta</h2>
+            <p class="letter-date">Santos, 19 de julho de 1976</p>
+          </div>
+          <button type="button" id="letter-close-btn" class="letter-close" aria-label="Fechar carta e voltar à mesa">
+            Voltar à mesa
+          </button>
+        </header>
+
+        <div class="letter-body">
+          <p>Caro(a) morador(a) ausente,</p>
+          <p>
+            Você fechou a conta que a portaria evitava. A fachada do Edifício Solimar tem
+            <strong>24,00 m</strong> de frente — quatro módulos idênticos de <strong>6,00 m</strong>,
+            alinhados do 2º ao 5º andar. No papel, o 4º pavimento registra apenas o 401, o 402 e o 404:
+            <strong>18,00 m</strong>. Os seis metros do meio foram riscados como “recuo técnico”, mas
+            não existe poço acima nem abaixo.
+          </p>
+          <p>
+            Em outubro de 1974, levantaram alvenaria sobre a porta do corredor. Mesmo assim, na
+            terceira janela — a mais recuada da fachada — o pó some uma vez por mês, e a chave de
+            latão saiu do claviculário em 12 de julho sem assinatura.
+          </p>
+          <p>
+            A foto sobre a sua mesa já mudou. Da calçada da praia, dá para ver a veneziana
+            entreaberta.
+          </p>
+          <p class="letter-sig">
+            Até o próximo envelope,<br />
+            <em>Arquivo Ausente</em>
+          </p>
+        </div>
+
+        <section class="stub-section" aria-labelledby="stub-title">
+          <div class="stub-perforation" aria-hidden="true"></div>
+          <p class="stub-tag">Canhoto de resposta postal · Demonstração fictícia</p>
+          <h3 id="stub-title" class="stub-title">Receba uma carta física por mês</h3>
+          <p class="stub-desc">
+            Um envelope impresso enviado pelo correio com fotografias, plantas dobradas e uma
+            contradição nova em cada remessa. Cobrança apenas de exemplo neste protótipo.
+          </p>
+
+          <form id="invite-form" class="stub-form" method="dialog" novalidate>
+            <fieldset class="plan-fieldset">
+              <legend>Modalidade de exemplo (nenhum valor real é cobrado)</legend>
+              <label class="plan-option">
+                <input type="radio" name="plan" value="mensal" checked />
+                <span class="plan-copy">
+                  <strong>Mensal</strong> — <span class="tabular">R$ 49,00 / mês</span>
+                  <small>1 arquivo físico por mês · valor de exemplo</small>
+                </span>
+              </label>
+              <label class="plan-option">
+                <input type="radio" name="plan" value="trimestral" />
+                <span class="plan-copy">
+                  <strong>Trimestral</strong> — <span class="tabular">R$ 132,00 / trimestre</span>
+                  <small>3 arquivos consecutivos · valor de exemplo</small>
+                </span>
+              </label>
+            </fieldset>
+
+            <div class="field-row">
+              <div class="field-group">
+                <label for="sub-name">Nome para o envelope</label>
+                <input
+                  id="sub-name"
+                  type="text"
+                  autocomplete="name"
+                  required
+                  aria-describedby="err-name"
+                />
+                <p id="err-name" class="field-error" role="alert" hidden></p>
+              </div>
+              <div class="field-group">
+                <label for="sub-email">E-mail de confirmação (exemplo)</label>
+                <input
+                  id="sub-email"
+                  type="email"
+                  inputmode="email"
+                  autocomplete="email"
+                  required
+                  aria-describedby="err-email"
+                />
+                <p id="err-email" class="field-error" role="alert" hidden></p>
+              </div>
+            </div>
+
+            <div class="stub-submit-row">
+              <button type="submit" class="seal-submit-btn" data-demo-js-submit disabled>
+                Registrar reserva de exemplo
+              </button>
+              <p class="stub-disclaimer">
+                Protótipo estático: nenhuma cobrança acontece e nenhum dado sai deste navegador.
+              </p>
+              <noscript><p class="stub-disclaimer">Ative o JavaScript para simular a reserva localmente. Nenhum dado é enviado.</p></noscript>
+            </div>
+          </form>
+
+          <div id="stub-receipt" class="stub-receipt" role="status" aria-live="polite" hidden>
+            <p class="receipt-stamp">Reserva de exemplo registrada localmente</p>
+            <p id="receipt-summary" class="receipt-summary"></p>
+            <p class="receipt-note">
+              Nenhum dado foi transmitido pela rede e nenhuma assinatura real foi criada.
+            </p>
+            <button type="button" id="receipt-reset-btn" class="modal-btn">
+              Alterar simulação
+            </button>
+          </div>
+        </section>
+      </div>
+    </dialog>
+  </body>
+</html>

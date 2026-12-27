@@ -14,9 +14,9 @@ publish = false
 name = "app"
 
 [dependencies]
-laravel-rust = { version = "=0.4.0", features = ["database-postgres", "inertia"{{EXTRA_FEATURES}}] }
+laravel-rust = { version = "=0.7.0", features = ["database-postgres", "inertia"{{EXTRA_FEATURES}}] }
 kit-core = {{KIT_CORE_DEP}}
-mimalloc = "0.1"
+mimalloc = "3"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 thiserror = "2"
@@ -31,3 +31,6 @@ debug = "line-tables-only"
 
 [profile.dev.package."*"]
 debug = false
+
+# Standalone root so generated apps build cleanly even when nested inside another repo (e.g. target/).
+[workspace]

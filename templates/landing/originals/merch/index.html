@@ -1,0 +1,622 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; connect-src 'none'; form-action 'none'; base-uri 'self'; object-src 'none'">
+  <title>entrelinha — roupas e acessórios para quem escreve código</title>
+  <meta name="description" content="Lookbook minimalista de roupas e acessórios com bordados discretos: Camiseta Cursor, Meias Colchete e Boné Dois Pontos. Demonstração local sem cobrança.">
+  <meta name="robots" content="index, follow">
+  <meta name="theme-color" content="#f2f3f5">
+  <meta property="og:locale" content="pt_BR">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="entrelinha">
+  <meta property="og:title" content="entrelinha — roupas e acessórios para quem escreve código">
+  <meta property="og:description" content="Camiseta pesada grafite com cursor bordado, meias off-white com colchetes e boné preto com dois pontos de costura. Loja demonstrativa.">
+  <meta property="og:image" content="./assets/img/tee-grafite-peca.webp">
+  <meta property="og:image:alt" content="Camiseta Cursor em algodão pesado grafite em flat lay com cursor vermelho bordado no peito">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="entrelinha — roupas e acessórios para quem escreve código">
+  <meta name="twitter:description" content="Lookbook minimalista de peças essenciais com detalhes bordados. Demonstração local.">
+  <meta name="twitter:image" content="./assets/img/tee-grafite-peca.webp">
+  <link rel="icon" href="./assets/img/tee-grafite-ponto.webp" type="image/webp">
+  <link rel="preload" href="./assets/fonts/inter-400.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="./assets/fonts/inter-500.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="./assets/img/tee-grafite-peca.webp" as="image" type="image/webp">
+  <link rel="stylesheet" href="./styles.css">
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "ItemList",
+    "name": "entrelinha — coleção essencial (demonstração)",
+    "description": "Roupas e acessórios para quem escreve código. Oferta exclusivamente demonstrativa.",
+    "itemListElement": [
+      {
+        "@type": "Product",
+        "position": 1,
+        "name": "Camiseta Cursor",
+        "description": "Camiseta pesada em algodão 260 g/m² com gola canelada e minúsculo cursor de inserção bordado no peito.",
+        "image": "./assets/img/tee-grafite-peca.webp",
+        "offers": {
+          "@type": "Offer",
+          "price": "119.00",
+          "priceCurrency": "BRL",
+          "availability": "https://schema.org/InStock"
+        }
+      },
+      {
+        "@type": "Product",
+        "position": 2,
+        "name": "Meias Colchete",
+        "description": "Meias cano médio em ribana 3×1 de algodão penteado com minúsculos colchetes bordados no tornozelo.",
+        "image": "./assets/img/socks-off-white-peca.webp",
+        "offers": {
+          "@type": "Offer",
+          "price": "39.00",
+          "priceCurrency": "BRL",
+          "availability": "https://schema.org/InStock"
+        }
+      },
+      {
+        "@type": "Product",
+        "position": 3,
+        "name": "Boné Dois Pontos",
+        "description": "Boné seis gomos desestruturado em sarja de algodão lavado com dois pontos de costura na frente.",
+        "image": "./assets/img/cap-preto-peca.webp",
+        "offers": {
+          "@type": "Offer",
+          "price": "89.00",
+          "priceCurrency": "BRL",
+          "availability": "https://schema.org/InStock"
+        }
+      }
+    ]
+  }
+  </script>
+  <script type="module" src="./app.js"></script>
+</head>
+<body>
+  <a class="skip-link" href="#conteudo">Pular para o conteúdo</a>
+
+  <header class="masthead" id="topo">
+    <div class="masthead-inner">
+      <a class="wordmark" href="#topo" aria-label="entrelinha — início">
+        <span class="stitch-mark" aria-hidden="true"></span>
+        <span>entrelinha</span>
+      </a>
+      <nav class="masthead-nav" aria-label="Navegação principal">
+        <a class="nav-link nav-link-secondary" href="#meias">peças</a>
+        <button type="button" class="nav-link nav-link-secondary" data-open-guide="tee">medidas</button>
+        <button type="button" class="bag-trigger" id="open-bag" aria-haspopup="dialog" aria-controls="bag-dialog">
+          <span>sacola</span>
+          <span class="bag-count" id="bag-count" aria-live="polite">0</span>
+        </button>
+      </nav>
+    </div>
+  </header>
+
+  <main id="conteudo">
+    <!-- Dobra 1: Camiseta Cursor (lookbook assimétrico + macro do ponto) -->
+    <section class="spread spread-hero" id="camiseta" aria-labelledby="title-tee" data-product="tee">
+      <div class="hero-media">
+        <figure class="plate-main" data-plate-main="tee">
+          <div class="plate-frame plate-frame-hero">
+            <img
+              class="plate-img is-active"
+              data-img-peca="tee"
+              src="./assets/img/tee-grafite-peca.webp"
+              width="1200"
+              height="1500"
+              fetchpriority="high"
+              decoding="async"
+              alt="Camiseta Cursor pesada grafite em flat lay, mostrando gola canelada, costuras duplas, dobras naturais e minúsculo cursor vermelho bordado no peito"
+            >
+            <img
+              class="plate-img"
+              data-img-ponto="tee"
+              src="./assets/img/tee-grafite-ponto.webp"
+              width="1200"
+              height="1500"
+              decoding="async"
+              alt="Macro da malha jersey grafite e do bordado em ponto cheio do cursor de inserção vermelho"
+            >
+          </div>
+          <figcaption class="plate-caption">
+            <div class="view-switch" role="group" aria-label="Visualização da Camiseta Cursor">
+              <button type="button" class="view-btn is-active" data-view-btn="tee" data-view="peca" aria-pressed="true">Peça</button>
+              <span class="view-sep" aria-hidden="true">/</span>
+              <button type="button" class="view-btn" data-view-btn="tee" data-view="ponto" aria-pressed="false">Ponto</button>
+            </div>
+            <span class="plate-detail-note" data-caption="tee">Flat lay · algodão 260 g/m²</span>
+          </figcaption>
+        </figure>
+
+        <figure class="plate-inset">
+          <button type="button" class="inset-trigger" data-toggle-ponto="tee" aria-label="Ver ponto — alternar vista principal para macro do ponto bordado da Camiseta Cursor">
+            <div class="plate-frame plate-frame-inset">
+              <img
+                class="inset-img"
+                data-inset-img="tee"
+                src="./assets/img/tee-grafite-ponto.webp"
+                width="1200"
+                height="1500"
+                decoding="async"
+                alt="Detalhe ampliado do cursor de inserção vermelho bordado sobre malha grafite"
+              >
+            </div>
+            <span class="inset-label" data-inset-label="tee">Ver ponto</span>
+          </button>
+        </figure>
+      </div>
+
+      <div class="product-rail product-rail-hero">
+        <p class="manifesto-line">Roupas e acessórios para quem escreve código.</p>
+
+        <div class="product-heading">
+          <h1 id="title-tee" class="hero-title">Camiseta Cursor</h1>
+          <p class="product-price" data-price="tee">R$ 119</p>
+        </div>
+
+        <form class="purchase-form" data-form="tee" method="dialog" novalidate>
+          <fieldset class="option-group">
+            <legend class="option-legend">
+              <span>Cor</span>
+              <span class="option-value" data-color-label="tee">Grafite</span>
+            </legend>
+            <div class="swatch-row">
+              <button type="button" class="swatch-btn is-selected" data-color-btn="tee" data-color="grafite" aria-pressed="true" aria-label="Cor Grafite">
+                <span class="swatch-dot swatch-grafite" aria-hidden="true"></span>
+                <span class="swatch-name">Grafite</span>
+              </button>
+              <button type="button" class="swatch-btn" data-color-btn="tee" data-color="osso" aria-pressed="false" aria-label="Cor Osso">
+                <span class="swatch-dot swatch-osso" aria-hidden="true"></span>
+                <span class="swatch-name">Osso</span>
+              </button>
+              <button type="button" class="swatch-btn" data-color-btn="tee" data-color="preto" aria-pressed="false" aria-label="Cor Preto lavado">
+                <span class="swatch-dot swatch-preto" aria-hidden="true"></span>
+                <span class="swatch-name">Preto lavado</span>
+              </button>
+            </div>
+          </fieldset>
+
+          <fieldset class="option-group" data-size-group="tee" aria-describedby="size-error-tee">
+            <legend class="option-legend">
+              <span>Tamanho</span>
+              <span class="option-value option-required" data-size-label="tee">obrigatório</span>
+            </legend>
+            <div class="size-row">
+              <button type="button" class="size-btn" data-size-btn="tee" data-size="P" aria-pressed="false">P</button>
+              <button type="button" class="size-btn" data-size-btn="tee" data-size="M" aria-pressed="false">M</button>
+              <button type="button" class="size-btn" data-size-btn="tee" data-size="G" aria-pressed="false">G</button>
+              <button type="button" class="size-btn" data-size-btn="tee" data-size="GG" aria-pressed="false">GG</button>
+            </div>
+            <p class="field-error" id="size-error-tee" role="alert" hidden></p>
+          </fieldset>
+
+          <div class="action-row">
+            <button type="submit" class="btn-add" data-add-btn="tee" data-demo-js-submit disabled>Adicionar</button>
+            <button type="button" class="link-quiet" data-open-guide="tee">Guia de medidas</button>
+          </div>
+          <p class="action-status" data-status="tee" role="status" aria-live="polite"></p>
+        </form>
+
+        <p class="product-note">Malha encorpada de algodão penteado com ombro levemente deslocado, gola canelada firme e ponto de inserção bordado em fio mercerizado vermelho.</p>
+      </div>
+    </section>
+
+    <!-- Dobra 2: Meias Colchete (ritmo invertido: texto à esquerda, fotografia dominante à direita) -->
+    <section class="spread spread-socks" id="meias" aria-labelledby="title-socks" data-product="socks">
+      <div class="product-rail product-rail-socks">
+        <div class="product-heading">
+          <h2 id="title-socks" class="spread-title">Meias Colchete</h2>
+          <p class="product-price" data-price="socks">R$ 39</p>
+        </div>
+
+        <p class="product-note">Cano médio em ribana 3×1 de algodão cru com toque seco e macio. Par de colchetes bordados no tornozelo, sem elástico marcando a perna.</p>
+
+        <form class="purchase-form" data-form="socks" method="dialog" novalidate>
+          <fieldset class="option-group">
+            <legend class="option-legend">
+              <span>Cor</span>
+              <span class="option-value" data-color-label="socks">Off-white</span>
+            </legend>
+            <div class="swatch-row">
+              <button type="button" class="swatch-btn is-selected" data-color-btn="socks" data-color="off-white" aria-pressed="true" aria-label="Cor Off-white">
+                <span class="swatch-dot swatch-off-white" aria-hidden="true"></span>
+                <span class="swatch-name">Off-white</span>
+              </button>
+              <button type="button" class="swatch-btn" data-color-btn="socks" data-color="pedra" aria-pressed="false" aria-label="Cor Pedra">
+                <span class="swatch-dot swatch-pedra" aria-hidden="true"></span>
+                <span class="swatch-name">Pedra</span>
+              </button>
+              <button type="button" class="swatch-btn" data-color-btn="socks" data-color="grafite" aria-pressed="false" aria-label="Cor Grafite">
+                <span class="swatch-dot swatch-grafite" aria-hidden="true"></span>
+                <span class="swatch-name">Grafite</span>
+              </button>
+            </div>
+          </fieldset>
+
+          <fieldset class="option-group" data-size-group="socks" aria-describedby="size-error-socks">
+            <legend class="option-legend">
+              <span>Tamanho</span>
+              <span class="option-value option-required" data-size-label="socks">obrigatório</span>
+            </legend>
+            <div class="size-row">
+              <button type="button" class="size-btn size-btn-wide" data-size-btn="socks" data-size="35–38" aria-pressed="false">35–38</button>
+              <button type="button" class="size-btn size-btn-wide" data-size-btn="socks" data-size="39–43" aria-pressed="false">39–43</button>
+            </div>
+            <p class="field-error" id="size-error-socks" role="alert" hidden></p>
+          </fieldset>
+
+          <div class="action-row">
+            <button type="submit" class="btn-add" data-add-btn="socks" data-demo-js-submit disabled>Adicionar</button>
+            <button type="button" class="link-quiet" data-open-guide="socks">Guia de medidas</button>
+          </div>
+          <p class="action-status" data-status="socks" role="status" aria-live="polite"></p>
+        </form>
+      </div>
+
+      <div class="socks-media">
+        <figure class="plate-inset plate-inset-socks">
+          <button type="button" class="inset-trigger" data-toggle-ponto="socks" aria-label="Ver ponto — alternar vista principal para macro dos colchetes bordados nas Meias Colchete">
+            <div class="plate-frame plate-frame-inset">
+              <img
+                class="inset-img"
+                data-inset-img="socks"
+                src="./assets/img/socks-off-white-ponto.webp"
+                width="1200"
+                height="1500"
+                decoding="async"
+                alt="Macro da ribana off-white com colchetes bordados em grafite"
+              >
+            </div>
+            <span class="inset-label" data-inset-label="socks">Ver ponto</span>
+          </button>
+        </figure>
+
+        <figure class="plate-main" data-plate-main="socks">
+          <div class="plate-frame plate-frame-spread">
+            <img
+              class="plate-img is-active"
+              data-img-peca="socks"
+              src="./assets/img/socks-off-white-peca.webp"
+              width="1200"
+              height="1500"
+              decoding="async"
+              alt="Par de meias off-white de algodão canelado com minúsculos colchetes bordados no tornozelo"
+            >
+            <img
+              class="plate-img"
+              data-img-ponto="socks"
+              src="./assets/img/socks-off-white-ponto.webp"
+              width="1200"
+              height="1500"
+              decoding="async"
+              alt="Macro da trama em ribana 3×1 off-white e do bordado de colchetes em ponto cheio"
+            >
+          </div>
+          <figcaption class="plate-caption">
+            <div class="view-switch" role="group" aria-label="Visualização das Meias Colchete">
+              <button type="button" class="view-btn is-active" data-view-btn="socks" data-view="peca" aria-pressed="true">Peça</button>
+              <span class="view-sep" aria-hidden="true">/</span>
+              <button type="button" class="view-btn" data-view-btn="socks" data-view="ponto" aria-pressed="false">Ponto</button>
+            </div>
+            <span class="plate-detail-note" data-caption="socks">Par · ribana 3×1</span>
+          </figcaption>
+        </figure>
+      </div>
+    </section>
+
+    <!-- Dobra 3: Boné Dois Pontos (placa central ampla deslocada + coluna editorial à direita) -->
+    <section class="spread spread-cap" id="bone" aria-labelledby="title-cap" data-product="cap">
+      <div class="cap-media">
+        <figure class="plate-main" data-plate-main="cap">
+          <div class="plate-frame plate-frame-spread">
+            <img
+              class="plate-img is-active"
+              data-img-peca="cap"
+              src="./assets/img/cap-preto-peca.webp"
+              width="1200"
+              height="1500"
+              decoding="async"
+              alt="Boné preto desestruturado em sarja de algodão lavado com dois pontos de costura na frente"
+            >
+            <img
+              class="plate-img"
+              data-img-ponto="cap"
+              src="./assets/img/cap-preto-ponto.webp"
+              width="1200"
+              height="1500"
+              decoding="async"
+              alt="Macro da sarja diagonal preta e dos dois pontos de costura bordados em tom osso"
+            >
+          </div>
+          <figcaption class="plate-caption">
+            <div class="view-switch" role="group" aria-label="Visualização do Boné Dois Pontos">
+              <button type="button" class="view-btn is-active" data-view-btn="cap" data-view="peca" aria-pressed="true">Peça</button>
+              <span class="view-sep" aria-hidden="true">/</span>
+              <button type="button" class="view-btn" data-view-btn="cap" data-view="ponto" aria-pressed="false">Ponto</button>
+            </div>
+            <span class="plate-detail-note" data-caption="cap">Seis gomos · sarja lavada</span>
+          </figcaption>
+        </figure>
+
+        <figure class="plate-inset plate-inset-cap">
+          <button type="button" class="inset-trigger" data-toggle-ponto="cap" aria-label="Ver ponto — alternar vista principal para macro dos dois pontos de costura do Boné Dois Pontos">
+            <div class="plate-frame plate-frame-inset">
+              <img
+                class="inset-img"
+                data-inset-img="cap"
+                src="./assets/img/cap-preto-ponto.webp"
+                width="1200"
+                height="1500"
+                decoding="async"
+                alt="Detalhe ampliado dos dois pontos de costura bordados em sarja preta"
+              >
+            </div>
+            <span class="inset-label" data-inset-label="cap">Ver ponto</span>
+          </button>
+        </figure>
+      </div>
+
+      <div class="product-rail product-rail-cap">
+        <div class="product-heading">
+          <h2 id="title-cap" class="spread-title">Boné Dois Pontos</h2>
+          <p class="product-price" data-price="cap">R$ 89</p>
+        </div>
+
+        <p class="product-note">Copa baixa desestruturada em sarja diagonal de algodão lavado, aba curva com seis costuras e dois pontos de costura cheios no painel frontal.</p>
+
+        <form class="purchase-form" data-form="cap" method="dialog" novalidate>
+          <fieldset class="option-group">
+            <legend class="option-legend">
+              <span>Cor</span>
+              <span class="option-value" data-color-label="cap">Preto</span>
+            </legend>
+            <div class="swatch-row">
+              <button type="button" class="swatch-btn is-selected" data-color-btn="cap" data-color="preto" aria-pressed="true" aria-label="Cor Preto">
+                <span class="swatch-dot swatch-cap-preto" aria-hidden="true"></span>
+                <span class="swatch-name">Preto</span>
+              </button>
+              <button type="button" class="swatch-btn" data-color-btn="cap" data-color="chumbo" aria-pressed="false" aria-label="Cor Chumbo">
+                <span class="swatch-dot swatch-chumbo" aria-hidden="true"></span>
+                <span class="swatch-name">Chumbo</span>
+              </button>
+              <button type="button" class="swatch-btn" data-color-btn="cap" data-color="areia" aria-pressed="false" aria-label="Cor Areia">
+                <span class="swatch-dot swatch-areia" aria-hidden="true"></span>
+                <span class="swatch-name">Areia</span>
+              </button>
+            </div>
+          </fieldset>
+
+          <fieldset class="option-group" data-size-group="cap" aria-describedby="size-error-cap">
+            <legend class="option-legend">
+              <span>Tamanho</span>
+              <span class="option-value" data-size-label="cap">Único · 54–60 cm</span>
+            </legend>
+            <div class="size-row">
+              <button type="button" class="size-btn size-btn-wide is-selected" data-size-btn="cap" data-size="Único" aria-pressed="true">Único</button>
+            </div>
+            <p class="field-error" id="size-error-cap" role="alert" hidden></p>
+          </fieldset>
+
+          <div class="action-row">
+            <button type="submit" class="btn-add" data-add-btn="cap" data-demo-js-submit disabled>Adicionar</button>
+            <button type="button" class="link-quiet" data-open-guide="cap">Guia de medidas</button>
+          </div>
+          <p class="action-status" data-status="cap" role="status" aria-live="polite"></p>
+        </form>
+      </div>
+    </section>
+
+    <!-- Nota silenciosa de construção -->
+    <section class="atelier-note" aria-labelledby="title-atelier">
+      <div class="atelier-lead">
+        <h2 id="title-atelier" class="atelier-title">Sem estampa gritada, sem marca na frente.</h2>
+        <p class="atelier-copy">Cada peça carrega apenas um signo discreto da escrita de código, bordado no lugar de uma costura comum. Pensado para atravessar a rotina fora da tela com naturalidade.</p>
+      </div>
+      <dl class="atelier-list">
+        <div class="atelier-item">
+          <dt>Camiseta Cursor</dt>
+          <dd>Um traço vertical em ponto cheio vermelho no peito esquerdo.</dd>
+        </div>
+        <div class="atelier-item">
+          <dt>Meias Colchete</dt>
+          <dd>Dois colchetes estreitos bordados sobre a ribana do tornozelo.</dd>
+        </div>
+        <div class="atelier-item">
+          <dt>Boné Dois Pontos</dt>
+          <dd>Dois pontos cheios empilhados em sarja diagonal de algodão.</dd>
+        </div>
+      </dl>
+    </section>
+  </main>
+
+  <footer class="colophon">
+    <div class="colophon-grid">
+      <div class="colophon-brand">
+        <p class="colophon-wordmark">
+          <span class="stitch-mark stitch-mark-lg" aria-hidden="true"></span>
+          <span>entrelinha</span>
+        </p>
+        <p class="colophon-line">Roupas e acessórios para quem escreve código.</p>
+      </div>
+
+      <div class="colophon-col">
+        <h3 class="colophon-heading">Demonstração</h3>
+        <p class="colophon-text">Oferta exclusivamente demonstrativa. Preços, disponibilidade, sacola em memória e confirmação de pedido são simulados localmente — sem cobrança, sem envio de dados e sem cookies.</p>
+      </div>
+
+      <div class="colophon-col">
+        <h3 class="colophon-heading">Referências</h3>
+        <ul class="colophon-links">
+          <li><button type="button" class="link-quiet" data-open-guide="tee">Guia de medidas</button></li>
+          <li><button type="button" class="link-quiet" id="footer-open-bag">Abrir sacola</button></li>
+          <li><a class="link-quiet" href="./LICENSES.md">Licenças e ativos locais</a></li>
+        </ul>
+        <p class="colophon-text colophon-small">Imagens sintetizadas localmente em PBR de estúdio para esta demonstração.</p>
+      </div>
+    </div>
+  </footer>
+
+  <!-- Dialog: Guia de medidas -->
+  <dialog class="sheet sheet-guide" id="guide-dialog" aria-labelledby="guide-title">
+    <div class="sheet-header">
+      <h2 id="guide-title" class="sheet-title">Guia de medidas</h2>
+      <button type="button" class="btn-close" data-close-dialog="guide-dialog" aria-label="Fechar guia de medidas">Fechar</button>
+    </div>
+    <div class="sheet-body">
+      <p class="sheet-intro">Medidas em centímetros com a peça apoiada plana. Pode haver variação de até 1 cm entre lotes de algodão.</p>
+
+      <div class="measure-tabs" role="tablist" aria-label="Peças">
+        <button type="button" class="measure-tab is-active" role="tab" id="tab-tee" aria-selected="true" aria-controls="panel-tee" data-guide-tab="tee">Camiseta Cursor</button>
+        <button type="button" class="measure-tab" role="tab" id="tab-socks" aria-selected="false" aria-controls="panel-socks" data-guide-tab="socks">Meias Colchete</button>
+        <button type="button" class="measure-tab" role="tab" id="tab-cap" aria-selected="false" aria-controls="panel-cap" data-guide-tab="cap">Boné Dois Pontos</button>
+      </div>
+
+      <div class="measure-panel" id="panel-tee" role="tabpanel" aria-labelledby="tab-tee" data-guide-panel="tee">
+        <table class="measure-table">
+          <caption>Modelagem reta levemente ampla, ombro deslocado (cm).</caption>
+          <thead>
+            <tr>
+              <th scope="col">Tamanho</th>
+              <th scope="col">Tórax</th>
+              <th scope="col">Comprimento</th>
+              <th scope="col">Ombro</th>
+              <th scope="col">Manga</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr><th scope="row">P</th><td>54</td><td>69</td><td>50</td><td>22</td></tr>
+            <tr><th scope="row">M</th><td>57</td><td>72</td><td>52</td><td>23</td></tr>
+            <tr><th scope="row">G</th><td>60</td><td>74</td><td>54</td><td>24</td></tr>
+            <tr><th scope="row">GG</th><td>64</td><td>77</td><td>57</td><td>25</td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <div class="measure-panel" id="panel-socks" role="tabpanel" aria-labelledby="tab-socks" data-guide-panel="socks" hidden>
+        <table class="measure-table">
+          <caption>Cano médio em ribana elástica natural (cm).</caption>
+          <thead>
+            <tr>
+              <th scope="col">Tamanho</th>
+              <th scope="col">Calçado (BR)</th>
+              <th scope="col">Altura do cano</th>
+              <th scope="col">Sola relaxada</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr><th scope="row">35–38</th><td>35 a 38</td><td>18</td><td>21</td></tr>
+            <tr><th scope="row">39–43</th><td>39 a 43</td><td>20</td><td>24</td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <div class="measure-panel" id="panel-cap" role="tabpanel" aria-labelledby="tab-cap" data-guide-panel="cap" hidden>
+        <table class="measure-table">
+          <caption>Copa baixa desestruturada com fecho traseiro regulável (cm).</caption>
+          <thead>
+            <tr>
+              <th scope="col">Tamanho</th>
+              <th scope="col">Circunferência</th>
+              <th scope="col">Altura da copa</th>
+              <th scope="col">Aba</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr><th scope="row">Único</th><td>54–60</td><td>11</td><td>7</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- Dialog: Sacola & Checkout simulado -->
+  <dialog class="sheet sheet-bag" id="bag-dialog" aria-labelledby="bag-title">
+    <div class="sheet-header">
+      <h2 id="bag-title" class="sheet-title">Sacola <span class="bag-title-count" id="bag-title-count">0</span></h2>
+      <button type="button" class="btn-close" data-close-dialog="bag-dialog" aria-label="Fechar sacola">Fechar</button>
+    </div>
+
+    <div class="sheet-body" id="bag-view-cart">
+      <div class="bag-empty" id="bag-empty">
+        <p>Sua sacola está vazia.</p>
+        <p class="bag-empty-hint">Escolha cor e tamanho em uma das peças para iniciar a simulação.</p>
+        <button type="button" class="btn-secondary" data-close-dialog="bag-dialog">Explorar peças</button>
+      </div>
+
+      <ul class="bag-list" id="bag-list" hidden></ul>
+
+      <div class="bag-summary" id="bag-summary" hidden>
+        <dl class="summary-rows">
+          <div class="summary-row">
+            <dt>Subtotal</dt>
+            <dd id="bag-subtotal">R$ 0</dd>
+          </div>
+          <div class="summary-row">
+            <dt>Frete simulado</dt>
+            <dd>R$ 0</dd>
+          </div>
+          <div class="summary-row summary-total">
+            <dt>Total</dt>
+            <dd id="bag-total">R$ 0</dd>
+          </div>
+        </dl>
+        <p class="demo-disclaimer">Demonstração local: nenhum pagamento real ou cobrança é processado.</p>
+        <button type="button" class="btn-add btn-block" id="go-checkout">Simular pedido</button>
+      </div>
+    </div>
+
+    <div class="sheet-body" id="bag-view-checkout" hidden>
+      <p class="demo-disclaimer demo-disclaimer-top">Checkout simulado. Não insira dados de cartão — nenhuma informação sai deste navegador.</p>
+      <form class="checkout-form" id="checkout-form" method="dialog" novalidate>
+        <div class="field-group">
+          <label class="field-label" for="ck-name">Nome completo</label>
+          <input class="field-input" id="ck-name" type="text" autocomplete="name" required aria-describedby="ck-name-error">
+          <p class="field-error" id="ck-name-error" role="alert" hidden></p>
+        </div>
+        <div class="field-group">
+          <label class="field-label" for="ck-email">E-mail</label>
+          <input class="field-input" id="ck-email" type="email" autocomplete="email" inputmode="email" required aria-describedby="ck-email-error">
+          <p class="field-error" id="ck-email-error" role="alert" hidden></p>
+        </div>
+        <div class="field-group">
+          <label class="field-label" for="ck-cep">CEP</label>
+          <input class="field-input" id="ck-cep" type="text" inputmode="numeric" maxlength="9" autocomplete="postal-code" placeholder="01001-000" required aria-describedby="ck-cep-hint ck-cep-error">
+          <p class="field-hint" id="ck-cep-hint">8 dígitos, usado apenas para exibir o resumo simulado.</p>
+          <p class="field-error" id="ck-cep-error" role="alert" hidden></p>
+        </div>
+
+        <dl class="summary-rows summary-compact">
+          <div class="summary-row">
+            <dt id="ck-items-label">Itens</dt>
+            <dd id="ck-items-total">R$ 0</dd>
+          </div>
+          <div class="summary-row summary-total">
+            <dt>Total simulado</dt>
+            <dd id="ck-order-total">R$ 0</dd>
+          </div>
+        </dl>
+
+        <div class="checkout-actions">
+          <button type="submit" class="btn-add btn-block" data-demo-js-submit disabled>Confirmar simulação</button>
+          <button type="button" class="btn-secondary btn-block" id="back-to-cart">Voltar para sacola</button>
+        </div>
+        <noscript><p class="field-hint">Ative o JavaScript para simular a compra localmente. Nenhum dado é enviado.</p></noscript>
+      </form>
+    </div>
+
+    <div class="sheet-body" id="bag-view-done" hidden>
+      <div class="order-done" role="status" aria-live="polite">
+        <p class="order-done-code" id="done-code">Pedido simulado DEMO-0101</p>
+        <h3 class="order-done-title">Simulação registrada em memória</h3>
+        <p class="order-done-text" id="done-summary"></p>
+        <p class="demo-disclaimer">Nenhum pagamento foi cobrado, nenhum estoque foi reservado e nenhum dado foi enviado a servidores externos.</p>
+        <dl class="summary-rows summary-compact" id="done-items"></dl>
+        <button type="button" class="btn-add btn-block" id="done-close">Voltar ao lookbook</button>
+      </div>
+    </div>
+  </dialog>
+</body>
+</html>

@@ -1,0 +1,714 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Farol — Cartografia noturna · Starter SaaS Laravel Rust</title>
+  <meta name="description" content="Autenticação, equipes e cobrança num projeto Laravel Rust que é seu. Protótipo demonstrativo standalone em pt-BR, sem CDN e sem checkout real.">
+  <meta name="theme-color" content="#07182A">
+  <link rel="icon" type="image/svg+xml" href="assets/favicon.svg">
+  <link rel="preload" as="image" href="assets/atlas-chart.webp" media="(min-width: 901px)">
+  <link rel="preload" as="image" href="assets/atlas-chart-mobile.webp" media="(max-width: 900px)">
+  <link rel="stylesheet" href="styles/atlas.css">
+  <script src="scripts/atlas.js" defer></script>
+</head>
+<body id="topo">
+  <a class="skip-link" href="#conteudo">Ir para o conteúdo principal</a>
+
+  <!-- Cabeçalho mínimo flutuando sobre o mar aberto -->
+  <header class="site-header">
+    <div class="site-header-inner">
+      <a class="brand-link" href="#topo">
+        <img class="brand-mark" src="assets/farol-mark.svg" width="44" height="28" alt="" aria-hidden="true">
+        <span class="brand-wordmark">Farol</span>
+        <span class="brand-tag">Laravel Rust 0.4</span>
+        <span class="sr-only"> — voltar ao topo</span>
+      </a>
+      <nav class="site-nav" aria-label="Navegação principal">
+        <a class="nav-link nav-link-hide-sm" href="#carta">Carta</a>
+        <a class="nav-link" href="#interfaces">Interfaces</a>
+        <a class="nav-link nav-link-hide-sm" href="#manifesto">Manifesto</a>
+        <a class="nav-cta" href="#oferta">R$ 0+</a>
+      </nav>
+    </div>
+  </header>
+
+  <main id="conteudo">
+    <!-- Hero full-bleed sem painel: mapa náutico noturno de arquipélago vulcânico -->
+    <section id="carta" class="hero" aria-labelledby="hero-title">
+      <div class="hero-canvas">
+        <!-- Camada desktop full-bleed travada em 16:9 -->
+        <div class="hero-chart-frame" aria-hidden="false">
+          <div class="chart-desktop-layer">
+            <img
+              class="hero-chart-img"
+              src="assets/atlas-chart.webp"
+              width="2560"
+              height="1440"
+              alt="Carta náutica noturna em vista aérea de um arquipélago com três ilhas vulcânicas: Ilha do Cabo com farol aceso, Ilha da Caldeira e Ilha Oriental, cercadas por curvas batimétricas, rochedos e rota âmbar entre os portos Acesso, Equipes e Cobrança."
+            >
+
+            <!-- Overlay vetorial sincronizado exatamente ao viewBox 1600x900 -->
+            <svg class="chart-overlay-svg" viewBox="0 0 1600 900" aria-hidden="true" focusable="false">
+              <defs>
+                <radialGradient id="farol-cone-grad" gradientUnits="userSpaceOnUse" cx="682" cy="492" r="248">
+                  <stop offset="0%" stop-color="#FFE0A3" stop-opacity="0.48"/>
+                  <stop offset="28%" stop-color="#FFB74B" stop-opacity="0.22"/>
+                  <stop offset="66%" stop-color="#FFB74B" stop-opacity="0.06"/>
+                  <stop offset="100%" stop-color="#FFB74B" stop-opacity="0"/>
+                </radialGradient>
+                <radialGradient id="farol-lantern-halo" cx="50%" cy="50%" r="50%">
+                  <stop offset="0%" stop-color="#FFE4B0" stop-opacity="0.95"/>
+                  <stop offset="28%" stop-color="#FFB74B" stop-opacity="0.52"/>
+                  <stop offset="100%" stop-color="#FFB74B" stop-opacity="0"/>
+                </radialGradient>
+                <radialGradient id="buoy-halo" cx="50%" cy="50%" r="50%">
+                  <stop offset="0%" stop-color="#FFE0A3" stop-opacity="0.95"/>
+                  <stop offset="40%" stop-color="#FFB74B" stop-opacity="0.42"/>
+                  <stop offset="100%" stop-color="#FFB74B" stop-opacity="0"/>
+                </radialGradient>
+              </defs>
+
+              <!-- Coordenadas finas nas margens da carta (fictícias) -->
+              <g font-family="JetBrains Mono, ui-monospace, monospace" font-size="10.5" fill="#8BD4E6" opacity="0.46">
+                <line x1="640" y1="126" x2="640" y2="138" stroke="#8BD4E6" stroke-width="0.9"/>
+                <text x="646" y="136">045°20′W</text>
+                <line x1="880" y1="126" x2="880" y2="138" stroke="#8BD4E6" stroke-width="0.9"/>
+                <text x="886" y="136">045°16′W</text>
+                <line x1="1120" y1="126" x2="1120" y2="138" stroke="#8BD4E6" stroke-width="0.9"/>
+                <text x="1126" y="136">045°12′W</text>
+                <line x1="1360" y1="126" x2="1360" y2="138" stroke="#8BD4E6" stroke-width="0.9"/>
+                <text x="1366" y="136">045°08′W</text>
+
+                <line x1="1584" y1="180" x2="1596" y2="180" stroke="#8BD4E6" stroke-width="0.9"/>
+                <text x="1578" y="183" text-anchor="end">23°46′S</text>
+                <line x1="1584" y1="360" x2="1596" y2="360" stroke="#8BD4E6" stroke-width="0.9"/>
+                <text x="1578" y="363" text-anchor="end">23°50′S</text>
+                <line x1="1584" y1="540" x2="1596" y2="540" stroke="#8BD4E6" stroke-width="0.9"/>
+                <text x="1578" y="543" text-anchor="end">23°54′S</text>
+                <line x1="1584" y1="720" x2="1596" y2="720" stroke="#8BD4E6" stroke-width="0.9"/>
+                <text x="1578" y="723" text-anchor="end">23°58′S</text>
+              </g>
+
+              <!-- Rosa dos ventos gravada no canal sudoeste -->
+              <g transform="translate(568 726)" opacity="0.62">
+                <circle r="38" fill="none" stroke="#8BD4E6" stroke-width="0.8" opacity="0.65"/>
+                <circle r="30" fill="none" stroke="#8BD4E6" stroke-width="0.6" stroke-dasharray="2 3" opacity="0.55"/>
+                <line x1="0" y1="-45" x2="0" y2="45" stroke="#8BD4E6" stroke-width="0.85"/>
+                <line x1="-45" y1="0" x2="45" y2="0" stroke="#8BD4E6" stroke-width="0.85"/>
+                <line x1="-26" y1="-26" x2="26" y2="26" stroke="#8BD4E6" stroke-width="0.55" opacity="0.65"/>
+                <line x1="-26" y1="26" x2="26" y2="-26" stroke="#8BD4E6" stroke-width="0.55" opacity="0.65"/>
+                <polygon points="0,-40 4.5,-8 0,0 -4.5,-8" fill="#FFB74B" opacity="0.90"/>
+                <polygon points="0,40 4.5,8 0,0 -4.5,8" fill="#8BD4E6" opacity="0.45"/>
+                <polygon points="40,0 8,4.5 0,0 8,-4.5" fill="#8BD4E6" opacity="0.45"/>
+                <polygon points="-40,0 -8,4.5 0,0 -8,-4.5" fill="#8BD4E6" opacity="0.45"/>
+                <circle r="2.8" fill="#07182A" stroke="#FFB74B" stroke-width="1.2"/>
+                <text x="0" y="-49" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="9" fill="#FFD28A">N</text>
+                <text x="0" y="56" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="8" fill="#8BD4E6">S</text>
+                <text x="53" y="3" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="8" fill="#8BD4E6">L</text>
+                <text x="-53" y="3" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="8" fill="#8BD4E6">O</text>
+              </g>
+
+              <!-- Cone suave de luz do farol (dissolve naturalmente antes da borda) -->
+              <g class="lighthouse-beam-group">
+                <path d="M682,492 L434,352 A285,285 0 0 1 516,254 Z" fill="url(#farol-cone-grad)"/>
+                <line x1="682" y1="492" x2="494" y2="386" stroke="#FFD28A" stroke-width="0.65" opacity="0.16"/>
+                <line x1="682" y1="492" x2="516" y2="346" stroke="#FFD28A" stroke-width="0.55" opacity="0.13"/>
+                <line x1="682" y1="492" x2="546" y2="312" stroke="#FFD28A" stroke-width="0.65" opacity="0.16"/>
+              </g>
+
+              <!-- Rota marítima pontilhada âmbar (100% em água navegável) -->
+              <path
+                class="route-base"
+                d="M618,688 C680,718 820,726 912,684 C976,654 978,576 936,536"
+              />
+              <path
+                class="route-base"
+                d="M936,536 C996,506 1014,458 996,412 C984,382 978,370 972,354"
+              />
+              <path
+                class="route-base"
+                d="M972,354 C1018,402 1044,478 1118,492 C1168,502 1192,534 1204,578"
+              />
+
+              <!-- Pernas destacáveis da rota sincronizadas com o porto ativo -->
+              <path
+                class="route-leg is-highlighted"
+                data-route-leg="entry-acesso"
+                d="M618,688 C680,718 820,726 912,684 C976,654 978,576 936,536"
+              />
+              <path
+                class="route-leg"
+                data-route-leg="acesso-equipes"
+                d="M936,536 C996,506 1014,458 996,412 C984,382 978,370 972,354"
+              />
+              <path
+                class="route-leg"
+                data-route-leg="equipes-cobranca"
+                d="M972,354 C1018,402 1044,478 1118,492 C1168,502 1192,534 1204,578"
+              />
+
+              <!-- Ponto de partida sutil no canal aberto -->
+              <circle cx="618" cy="688" r="3.5" fill="#07182A" stroke="#FFB74B" stroke-width="1.6" opacity="0.82"/>
+
+              <!-- Bóia luminosa no canal central rumo à Ilha Oriental -->
+              <g transform="translate(1118 492)">
+                <circle class="buoy-pulse-ring" r="14" fill="none" stroke="#FFB74B" stroke-width="1.4" opacity="0.65"/>
+                <circle r="19" fill="url(#buoy-halo)"/>
+                <path d="M-6,5 L0,-7 L6,5 Z" fill="#0A2136" stroke="#FFB74B" stroke-width="1.4" stroke-linejoin="round"/>
+                <line x1="-8" y1="5" x2="8" y2="5" stroke="#8BD4E6" stroke-width="1.1" stroke-linecap="round"/>
+                <circle cx="0" cy="-7" r="2.6" fill="#FFE6B5"/>
+                <text x="0" y="-21" text-anchor="middle" font-family="JetBrains Mono, monospace" font-size="9" fill="#FFD28A" opacity="0.9">BÓIA 03</text>
+              </g>
+
+              <!-- Farol aceso sobre o promontório oeste da Ilha do Cabo -->
+              <g transform="translate(682 492)">
+                <circle r="28" fill="url(#farol-lantern-halo)"/>
+                <circle r="7.5" fill="none" stroke="#FFD28A" stroke-width="0.9" opacity="0.65"/>
+                <circle r="3.4" fill="#FFF3D4"/>
+                <line x1="-11" y1="0" x2="11" y2="0" stroke="#FFD28A" stroke-width="0.8" opacity="0.65"/>
+                <line x1="0" y1="-11" x2="0" y2="11" stroke="#FFD28A" stroke-width="0.8" opacity="0.65"/>
+                <text x="-12" y="21" text-anchor="end" font-family="JetBrains Mono, monospace" font-size="9.5" fill="#FFE0A3">FAROL</text>
+              </g>
+            </svg>
+
+            <!-- Hotspots HTML nativos e acessíveis ligados à rota -->
+            <div class="chart-hotspots-layer" role="group" aria-label="Portos interativos da carta náutica">
+              <button
+                type="button"
+                class="port-hotspot hotspot-acesso is-active"
+                data-port-hotspot="acesso"
+                aria-pressed="true"
+                aria-controls="interfaces"
+              >
+                <span class="port-pin" aria-hidden="true">01</span>
+                <span>Acesso</span>
+              </button>
+
+              <button
+                type="button"
+                class="port-hotspot hotspot-equipes"
+                data-port-hotspot="equipes"
+                aria-pressed="false"
+                aria-controls="interfaces"
+              >
+                <span class="port-pin" aria-hidden="true">02</span>
+                <span>Equipes</span>
+              </button>
+
+              <button
+                type="button"
+                class="port-hotspot hotspot-cobranca"
+                data-port-hotspot="cobranca"
+                aria-pressed="false"
+                aria-controls="interfaces"
+              >
+                <span class="port-pin" aria-hidden="true">03</span>
+                <span>Cobrança</span>
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Vinheta suave apenas atrás da tipografia esquerda (sem painel) -->
+        <div class="hero-sea-vignette" aria-hidden="true"></div>
+
+        <!-- Tipografia humanista diretamente sobre faixa de mar livre -->
+        <div class="hero-copy-wrap">
+          <div class="hero-copy">
+            <p class="hero-eyebrow">
+              <span class="hero-eyebrow-rule" aria-hidden="true"></span>
+              <span>Carta 01 · Starter Laravel Rust</span>
+            </p>
+            <h1 id="hero-title" class="hero-title">Seu SaaS não começa do zero.</h1>
+            <p class="hero-lead">Autenticação, equipes e cobrança num projeto Laravel Rust que é seu.</p>
+            <div class="hero-actions">
+              <a id="hero-cta" class="btn btn-amber btn-lg" href="#diario">
+                <span>Traçar minha rota</span>
+                <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                  <path d="M3 8h10M9 4l4 4-4 4" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+                </svg>
+              </a>
+              <a class="hero-secondary-link" href="#interfaces">Ver interfaces de exemplo</a>
+            </div>
+            <p class="hero-trigger-note">Código próprio · Vue, React ou Svelte · Demonstração interativa sem cadastro</p>
+          </div>
+        </div>
+
+        <!-- Mapa panorâmico interativo exclusivo para mobile (visível já na primeira tela 375px) -->
+        <div class="hero-mobile-map" role="region" aria-label="Mapa panorâmico interativo do arquipélago">
+          <img
+            class="hero-mobile-img"
+            src="assets/atlas-chart-mobile.webp"
+            width="1200"
+            height="750"
+            alt="Arquipélago vulcânico com três ilhas, farol aceso, rota pontilhada âmbar e bóia luminosa ligando Acesso, Equipes e Cobrança."
+          >
+          <svg class="mobile-chart-overlay" viewBox="483 52 1117 698" aria-hidden="true" focusable="false">
+            <defs>
+              <radialGradient id="farol-cone-mobile" gradientUnits="userSpaceOnUse" cx="682" cy="492" r="185">
+                <stop offset="0%" stop-color="#FFE0A3" stop-opacity="0.52"/>
+                <stop offset="35%" stop-color="#FFB74B" stop-opacity="0.22"/>
+                <stop offset="75%" stop-color="#FFB74B" stop-opacity="0.05"/>
+                <stop offset="100%" stop-color="#FFB74B" stop-opacity="0"/>
+              </radialGradient>
+              <radialGradient id="farol-halo-mobile" cx="50%" cy="50%" r="50%">
+                <stop offset="0%" stop-color="#FFE4B0" stop-opacity="0.95"/>
+                <stop offset="35%" stop-color="#FFB74B" stop-opacity="0.46"/>
+                <stop offset="100%" stop-color="#FFB74B" stop-opacity="0"/>
+              </radialGradient>
+            </defs>
+
+            <path d="M682,492 L495,380 A218,218 0 0 1 564,296 Z" fill="url(#farol-cone-mobile)"/>
+
+            <path class="route-base" d="M618,688 C680,718 820,726 912,684 C976,654 978,576 936,536"/>
+            <path class="route-base" d="M936,536 C996,506 1014,458 996,412 C984,382 978,370 972,354"/>
+            <path class="route-base" d="M972,354 C1018,402 1044,478 1118,492 C1168,502 1192,534 1204,578"/>
+
+            <path class="route-leg is-highlighted" data-route-leg="entry-acesso" d="M618,688 C680,718 820,726 912,684 C976,654 978,576 936,536"/>
+            <path class="route-leg" data-route-leg="acesso-equipes" d="M936,536 C996,506 1014,458 996,412 C984,382 978,370 972,354"/>
+            <path class="route-leg" data-route-leg="equipes-cobranca" d="M972,354 C1018,402 1044,478 1118,492 C1168,502 1192,534 1204,578"/>
+
+            <g transform="translate(1118 492)">
+              <circle class="buoy-pulse-ring" r="16" fill="none" stroke="#FFB74B" stroke-width="2"/>
+              <circle r="20" fill="url(#farol-halo-mobile)"/>
+              <path d="M-8,6 L0,-9 L8,6 Z" fill="#0A2136" stroke="#FFB74B" stroke-width="1.8" stroke-linejoin="round"/>
+              <circle cx="0" cy="-9" r="3.2" fill="#FFE6B5"/>
+            </g>
+
+            <g transform="translate(682 492)">
+              <circle r="30" fill="url(#farol-halo-mobile)"/>
+              <circle r="4.5" fill="#FFF3D4"/>
+            </g>
+          </svg>
+
+          <div class="mobile-hotspots-layer" role="group" aria-label="Selecionar porto no mapa móvel">
+            <button type="button" class="port-hotspot hotspot-acesso is-active" data-port-hotspot="acesso" aria-pressed="true" aria-controls="interfaces">
+              <span class="port-pin" aria-hidden="true">01</span>
+              <span>Acesso</span>
+            </button>
+            <button type="button" class="port-hotspot hotspot-equipes" data-port-hotspot="equipes" aria-pressed="false" aria-controls="interfaces">
+              <span class="port-pin" aria-hidden="true">02</span>
+              <span>Equipes</span>
+            </button>
+            <button type="button" class="port-hotspot hotspot-cobranca" data-port-hotspot="cobranca" aria-pressed="false" aria-controls="interfaces">
+              <span class="port-pin" aria-hidden="true">03</span>
+              <span>Cobrança</span>
+            </button>
+          </div>
+          <p class="mobile-map-hint" aria-hidden="true">Toque num porto para ler o diário</p>
+        </div>
+      </div>
+
+      <!-- Faixa inferior tipo diário de bordo -->
+      <div id="diario" class="logbook-strip">
+        <div class="logbook-inner">
+          <div class="logbook-ports" role="tablist" aria-label="Portos da rota no diário de bordo">
+            <button type="button" role="tab" class="logbook-port-btn" data-logbook-port="acesso" aria-selected="true" aria-controls="panel-acesso" tabindex="0">
+              <span class="logbook-port-num">01</span>
+              <span>Acesso</span>
+            </button>
+            <button type="button" role="tab" class="logbook-port-btn" data-logbook-port="equipes" aria-selected="false" aria-controls="panel-equipes" tabindex="-1">
+              <span class="logbook-port-num">02</span>
+              <span>Equipes</span>
+            </button>
+            <button type="button" role="tab" class="logbook-port-btn" data-logbook-port="cobranca" aria-selected="false" aria-controls="panel-cobranca" tabindex="-1">
+              <span class="logbook-port-num">03</span>
+              <span>Cobrança</span>
+            </button>
+          </div>
+
+          <div class="logbook-readout" aria-live="polite">
+            <div class="logbook-meta">
+              <span id="logbook-island">Ilha do Cabo</span>
+              <span id="logbook-coord">23°53′18″S · 045°18′42″W</span>
+              <span id="logbook-module" class="logbook-module-tag">kit-auth</span>
+            </div>
+            <p id="logbook-caption" class="logbook-caption">Entrada por e-mail e senha, link mágico, passkeys WebAuthn, TOTP/MFA e sessões revogáveis com mailer transacional desacoplado.</p>
+          </div>
+
+          <a id="logbook-jump" class="logbook-jump" href="#interfaces">Ver interface de Acesso</a>
+        </div>
+      </div>
+    </section>
+
+    <!-- Seção seguinte: Interface realista correspondente ao porto escolhido -->
+    <section id="interfaces" class="section showcase-section" aria-labelledby="interfaces-title">
+      <div class="container">
+        <div class="section-heading-row">
+          <div>
+            <p class="section-eyebrow">O mapa é o diagrama</p>
+            <h2 id="interfaces-title" class="section-title">Cada porto revela a interface real do seu projeto.</h2>
+            <p class="section-desc">Recriações HTML interativas com dados fictícios. Troque o porto no mapa acima ou nas abas ao lado para inspecionar login, membros e cobrança.</p>
+          </div>
+          <div class="port-tabs" role="tablist" aria-label="Alternar interface demonstrativa">
+            <button type="button" role="tab" id="tab-acesso" class="port-tab" data-showcase-tab="acesso" aria-selected="true" aria-controls="panel-acesso" tabindex="0">01 Acesso</button>
+            <button type="button" role="tab" id="tab-equipes" class="port-tab" data-showcase-tab="equipes" aria-selected="false" aria-controls="panel-equipes" tabindex="-1">02 Equipes</button>
+            <button type="button" role="tab" id="tab-cobranca" class="port-tab" data-showcase-tab="cobranca" aria-selected="false" aria-controls="panel-cobranca" tabindex="-1">03 Cobrança</button>
+          </div>
+        </div>
+
+        <div class="app-frame">
+          <div class="app-chrome">
+            <div class="app-chrome-left">
+              <span class="chrome-dots" aria-hidden="true">
+                <span class="chrome-dot"></span>
+                <span class="chrome-dot"></span>
+                <span class="chrome-dot"></span>
+              </span>
+              <span id="showcase-url" class="chrome-url">app.exemplo.local/login</span>
+            </div>
+            <span class="demo-badge">Dados de exemplo · interface demonstrativa</span>
+          </div>
+
+          <!-- Painel 01: Acesso (Login realista) -->
+          <div id="panel-acesso" class="app-panel" role="tabpanel" aria-labelledby="tab-acesso" data-port-panel="acesso">
+            <div class="auth-grid">
+              <div class="auth-card">
+                <div class="auth-brand-line">
+                  <span class="auth-app-name">Estúdio Vento · Área do cliente</span>
+                  <span class="role-pill">kit-auth</span>
+                </div>
+                <h3 class="auth-title">Entrar na sua conta</h3>
+                <p class="auth-subtitle">Escolha um método configurado na geração do projeto.</p>
+
+                <div class="segmented" role="group" aria-label="Método de autenticação de exemplo">
+                  <button type="button" class="segmented-btn" data-auth-mode="password" aria-pressed="true">Senha</button>
+                  <button type="button" class="segmented-btn" data-auth-mode="magic" aria-pressed="false">Link mágico</button>
+                  <button type="button" class="segmented-btn" data-auth-mode="passkey" aria-pressed="false">Passkey</button>
+                </div>
+
+                <form id="demo-login-form" novalidate>
+                  <div id="auth-email-group" class="field-group">
+                    <label class="field-label" for="auth-email">E-mail</label>
+                    <input class="field-input" id="auth-email" type="email" inputmode="email" autocomplete="email" placeholder="marina@estudiovento.exemplo" aria-describedby="auth-email-error" value="marina@estudiovento.exemplo">
+                    <p id="auth-email-error" class="field-error" hidden></p>
+                  </div>
+
+                  <div id="auth-password-group" class="field-group">
+                    <label class="field-label" for="auth-password">Senha</label>
+                    <input class="field-input" id="auth-password" type="password" autocomplete="current-password" placeholder="Mínimo de 8 caracteres" aria-describedby="auth-password-error" value="demo-segura-123">
+                    <p id="auth-password-error" class="field-error" hidden></p>
+                  </div>
+
+                  <div id="auth-passkey-box" class="passkey-box" hidden>
+                    <p><strong>Chave de acesso WebAuthn (simulada)</strong><br>Usa o autenticador do dispositivo sem expor senha. Nenhuma credencial real é lida nesta página.</p>
+                  </div>
+
+                  <button id="auth-submit-btn" type="submit" class="btn btn-amber" data-demo-js-submit disabled>Simular entrada com senha</button>
+                  <noscript><p class="field-hint">Simulação local: ative o JavaScript para testar este formulário. Nenhum dado é enviado.</p></noscript>
+                  <p id="auth-status" class="form-status" role="status" aria-live="polite" hidden></p>
+                </form>
+              </div>
+
+              <div class="auth-specs">
+                <h3 class="spec-title">Autenticação configurável no código</h3>
+                <p class="spec-lead">Nada de serviço proprietário obrigatório nem criptografia caseira: o módulo usa bibliotecas Rust maduras e sessões nativas do Laravel Rust.</p>
+                <ul class="spec-list">
+                  <li class="spec-item">
+                    <span class="spec-code">01.A</span>
+                    <div>
+                      <strong>E-mail, senha e login social</strong>
+                      <span>Verificação de e-mail, reset de senha e provedores OAuth separados de conexões externas.</span>
+                    </div>
+                  </li>
+                  <li class="spec-item">
+                    <span class="spec-code">01.B</span>
+                    <div>
+                      <strong>Passkeys (WebAuthn) e TOTP MFA</strong>
+                      <span>Credenciais vinculadas a UUIDv7, autenticação em duas etapas e revogação de sessões ativas.</span>
+                    </div>
+                  </li>
+                  <li class="spec-item">
+                    <span class="spec-code">01.C</span>
+                    <div>
+                      <strong>E-mail transacional desacoplado</strong>
+                      <span>Adaptadores intercambiáveis para log local, SMTP puro em Rust (lettre), Resend ou SES.</span>
+                    </div>
+                  </li>
+                </ul>
+              </div>
+            </div>
+          </div>
+
+          <!-- Painel 02: Equipes (Membros e convites realista) -->
+          <div id="panel-equipes" class="app-panel" role="tabpanel" aria-labelledby="tab-equipes" data-port-panel="equipes" hidden>
+            <div class="team-toolbar">
+              <div class="org-switcher-wrap">
+                <label class="org-label" for="account-switcher">Conta:</label>
+                <select id="account-switcher" class="field-select">
+                  <option value="org">Estúdio Vento (organização)</option>
+                  <option value="personal">Marina Souza (conta pessoal)</option>
+                </select>
+                <span id="members-count" class="role-pill tabular">4 registros</span>
+              </div>
+
+              <div class="role-filters" role="group" aria-label="Filtrar membros por papel">
+                <button type="button" class="chip-btn" data-role-filter="all" aria-pressed="true">Todos</button>
+                <button type="button" class="chip-btn" data-role-filter="owner" aria-pressed="false">owner</button>
+                <button type="button" class="chip-btn" data-role-filter="admin" aria-pressed="false">admin</button>
+                <button type="button" class="chip-btn" data-role-filter="member" aria-pressed="false">member</button>
+                <button type="button" id="invite-toggle-btn" class="btn btn-amber" aria-expanded="false" aria-controls="invite-drawer">Convidar membro</button>
+              </div>
+            </div>
+
+            <div id="invite-drawer" class="invite-drawer" hidden>
+              <form id="demo-invite-form" class="invite-form-grid" novalidate>
+                <div class="field-group">
+                  <label class="field-label" for="invite-email">E-mail do convidado (fictício)</label>
+                  <input class="field-input" id="invite-email" type="email" inputmode="email" placeholder="ana.costa@estudiovento.exemplo" aria-describedby="invite-email-error">
+                  <p id="invite-email-error" class="field-error" hidden></p>
+                </div>
+                <div class="field-group">
+                  <label class="field-label" for="invite-role">Papel inicial</label>
+                  <select class="field-select" id="invite-role">
+                    <option value="member">member</option>
+                    <option value="admin">admin</option>
+                  </select>
+                </div>
+                <button type="submit" class="btn btn-amber" data-demo-js-submit disabled>Simular convite</button>
+                <noscript><p class="field-hint">Simulação local: ative o JavaScript para testar o convite. Nenhum dado é enviado.</p></noscript>
+              </form>
+            </div>
+
+            <p id="team-status" class="form-status" role="status" aria-live="polite" hidden></p>
+
+            <div class="table-scroll">
+              <table class="data-table">
+                <caption class="sr-only">Lista demonstrativa de membros e convites da conta selecionada</caption>
+                <thead>
+                  <tr>
+                    <th scope="col">Membro</th>
+                    <th scope="col">Papel</th>
+                    <th scope="col">Permissões</th>
+                    <th scope="col">Estado</th>
+                  </tr>
+                </thead>
+                <tbody id="members-tbody"></tbody>
+              </table>
+              <p id="members-empty" class="table-empty" hidden>Nenhum membro encontrado para o papel selecionado nesta conta.</p>
+            </div>
+
+            <div class="panel-footnote">
+              <span>Schema unificado <strong class="mono">Account</strong> com UUIDv7 e isolamento via RLS no PostgreSQL.</span>
+              <span>Checagem de permissões no servidor — rótulo de papel nunca libera rota sozinho.</span>
+            </div>
+          </div>
+
+          <!-- Painel 03: Cobrança (Planos e provedores realista) -->
+          <div id="panel-cobranca" class="app-panel" role="tabpanel" aria-labelledby="tab-cobranca" data-port-panel="cobranca" hidden>
+            <div class="billing-top">
+              <div>
+                <h3 class="auth-title">Provedor e planos ilustrativos</h3>
+                <p class="auth-subtitle">Alterne o adaptador para ver como o starter acomoda cartão global e Pix nacional sem acoplar o domínio.</p>
+              </div>
+              <div class="provider-pills" role="group" aria-label="Selecionar provedor de cobrança demonstrativo">
+                <button type="button" class="provider-btn" data-provider="stripe" aria-pressed="true">Stripe</button>
+                <button type="button" class="provider-btn" data-provider="polar" aria-pressed="false">Polar.sh</button>
+                <button type="button" class="provider-btn" data-provider="abacate_pay" aria-pressed="false">AbacatePay</button>
+                <button type="button" class="provider-btn" data-provider="woovi" aria-pressed="false">Woovi</button>
+              </div>
+            </div>
+
+            <p id="billing-adapter-note" class="billing-adapter-note">Adaptador Stripe ativo (simulação): assinaturas recorrentes em BRL/USD, portal do cliente e webhooks verificados por assinatura HMAC.</p>
+
+            <div class="plans-grid">
+              <article class="plan-card">
+                <div class="plan-head">
+                  <h4 class="plan-name">Essencial</h4>
+                </div>
+                <p class="plan-price tabular">R$ 49 <span>/mês (exemplo)</span></p>
+                <p class="plan-desc">Conta pessoal ou time pequeno com recursos centrais do produto.</p>
+                <ul class="plan-features">
+                  <li>1 organização ativa</li>
+                  <li>Até 3 membros convidados</li>
+                  <li>Entitlements validados por webhook</li>
+                </ul>
+                <button type="button" class="btn btn-subtle" data-plan-select="Essencial">Testar seleção</button>
+              </article>
+
+              <article class="plan-card is-featured">
+                <div class="plan-head">
+                  <h4 class="plan-name">Operação</h4>
+                  <span class="plan-tag">Exemplo</span>
+                </div>
+                <p class="plan-price tabular">R$ 149 <span>/mês (exemplo)</span></p>
+                <p class="plan-desc">Múltiplos times, auditoria e bandeiras de lançamento.</p>
+                <ul class="plan-features">
+                  <li>Organizações e papéis sob medida</li>
+                  <li>Histórico de auditoria administrativo</li>
+                  <li>Convivência de provedores no mesmo app</li>
+                </ul>
+                <button type="button" class="btn btn-amber" data-plan-select="Operação">Testar seleção</button>
+              </article>
+
+              <article class="plan-card">
+                <div class="plan-head">
+                  <h4 class="plan-name">Equipe</h4>
+                </div>
+                <p class="plan-price tabular">R$ 390 <span>/mês (exemplo)</span></p>
+                <p class="plan-desc">Escopo ampliado para operações B2B com API e storage privado.</p>
+                <ul class="plan-features">
+                  <li>Chaves de API com escopo e limite</li>
+                  <li>Links assinados para S3, GCS ou local</li>
+                  <li>Reconciliação idempotente de eventos</li>
+                </ul>
+                <button type="button" class="btn btn-subtle" data-plan-select="Equipe">Testar seleção</button>
+              </article>
+            </div>
+
+            <div id="pix-meta-preview" class="pix-meta-preview" hidden>
+              <p class="pix-meta-title">Metadados fiscais do pagador Pix (dados fictícios isolados no adaptador)</p>
+              <div class="pix-meta-fields">
+                <div class="field-group">
+                  <label class="field-label" for="pix-doc">CPF / CNPJ de exemplo</label>
+                  <input id="pix-doc" class="field-input tabular" type="text" value="00.000.000/0001-91" readonly>
+                </div>
+                <div class="field-group">
+                  <label class="field-label" for="pix-phone">Telefone de exemplo</label>
+                  <input id="pix-phone" class="field-input tabular" type="text" value="+55 11 90000-0000" readonly>
+                </div>
+              </div>
+            </div>
+
+            <p id="billing-status" class="form-status" role="status" aria-live="polite" hidden></p>
+
+            <div class="panel-footnote">
+              <span>Os preços acima ilustram planos de um SaaS construído com o starter — não são o preço do Farol.</span>
+              <span>Redirect nunca libera acesso: entitlements dependem de estado verificado.</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Manifesto curto de posse do código -->
+    <section id="manifesto" class="section manifesto-section" aria-labelledby="manifesto-title">
+      <div class="container">
+        <div class="manifesto-grid">
+          <div>
+            <p class="section-eyebrow">Manifesto de posse do código</p>
+            <h2 id="manifesto-title" class="section-title">O código é seu. A rota também.</h2>
+            <div class="manifesto-prose">
+              <p>Um starter kit não deveria virar um segundo framework. Quando o seu produto cresce, sincronização automática de template quebra telas editadas à mão e amarra decisões a uma nuvem que você não escolheu.</p>
+              <p>Aqui você gera um <strong>monólito modular em Laravel Rust</strong> via CLI, escolhe <strong>Vue, React ou Svelte</strong> sobre Inertia, ativa apenas os módulos e provedores necessários e passa a ser dono de cada arquivo. Nada de plugins executáveis em runtime nem cobrança de plataforma para colocar no ar.</p>
+              <p>Banco PostgreSQL, fila, agendador e Reverb partem de um container multi-stage auto-hospedado. Se amanhã um módulo precisar sair ou mudar de regra, você edita código comum — sem esperar permissão de ninguém.</p>
+            </div>
+          </div>
+
+          <div>
+            <dl class="manifesto-ledger">
+              <div class="ledger-row">
+                <dt>0.4.0</dt>
+                <dd><strong>Laravel Rust fixado</strong> — Inertia com contratos Rust → TypeScript (<span class="mono">ts-rs</span>) e lockfile versionado.</dd>
+              </div>
+              <div class="ledger-row">
+                <dt>11</dt>
+                <dd><strong>Módulos opcionais</strong> — <span class="mono">auth</span>, <span class="mono">tenancy</span>, <span class="mono">billing</span>, <span class="mono">admin</span>, <span class="mono">oauth</span>, <span class="mono">flags</span>, <span class="mono">notifications</span>, <span class="mono">storage</span>, <span class="mono">privacy</span>, <span class="mono">api</span> e <span class="mono">mcp</span>.</dd>
+              </div>
+              <div class="ledger-row">
+                <dt>4</dt>
+                <dd><strong>Adaptadores de pagamento</strong> — Stripe, Polar.sh, AbacatePay e Woovi independentes ou combinados no mesmo projeto.</dd>
+              </div>
+            </dl>
+            <p class="manifesto-boundary">Escopo honesto: não inclui SDK genérico de IA, SSO enterprise (OIDC/SAML), webhooks de saída para clientes nem editor visual de papéis por tenant. Esta landing page é um protótipo demonstrativo sem métricas de clientes inventadas.</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Oferta pague quanto quiser com R$ 0 explícito e sem checkout real -->
+    <section id="oferta" class="section offer-section" aria-labelledby="offer-title">
+      <div class="container">
+        <div class="offer-layout">
+          <div class="offer-copy">
+            <p class="section-eyebrow">Oferta aberta · demonstração</p>
+            <h2 id="offer-title" class="section-title">Pague quanto quiser — inclusive R$ 0.</h2>
+            <p class="section-desc">O mesmo código-fonte demonstrado nesta página estaria disponível desde R$ 0, sem cartão de crédito e sem recursos trancados atrás de planos pagos.</p>
+            <ul class="offer-points">
+              <li>R$ 0 explícito como opção padrão — sem teste que vira cobrança depois.</li>
+              <li>Contribuição voluntária opcional para apoiar manutenção e documentação.</li>
+              <li>Nenhum checkout real, gateway ou coleta de cartão está conectado a este protótipo.</li>
+            </ul>
+          </div>
+
+          <div class="offer-card">
+            <div class="offer-card-head">
+              <span class="offer-card-label">Escolha seu valor (simulação)</span>
+              <span class="demo-badge">Sem checkout real</span>
+            </div>
+
+            <form id="pwyw-form" novalidate>
+              <div class="pwyw-presets" role="group" aria-label="Valores sugeridos">
+                <button type="button" class="preset-btn" data-pwyw-preset="0" aria-pressed="true">
+                  <span>R$ 0</span>
+                  <small>Grátis</small>
+                </button>
+                <button type="button" class="preset-btn" data-pwyw-preset="49" aria-pressed="false">
+                  <span>R$ 49</span>
+                  <small>Apoio</small>
+                </button>
+                <button type="button" class="preset-btn" data-pwyw-preset="120" aria-pressed="false">
+                  <span>R$ 120</span>
+                  <small>Apoio+</small>
+                </button>
+                <button type="button" class="preset-btn" data-pwyw-preset="240" aria-pressed="false">
+                  <span>R$ 240</span>
+                  <small>Patrocínio</small>
+                </button>
+              </div>
+
+              <div class="field-group">
+                <label class="field-label" for="pwyw-custom">Outro valor (R$)</label>
+                <input
+                  id="pwyw-custom"
+                  class="field-input tabular"
+                  type="number"
+                  min="0"
+                  step="1"
+                  inputmode="numeric"
+                  value="0"
+                  aria-describedby="pwyw-error"
+                >
+                <p id="pwyw-error" class="field-error" hidden></p>
+              </div>
+
+              <p id="pwyw-summary" class="pwyw-summary" role="status" aria-live="polite">Valor escolhido: R$ 0,00. Você teria acesso integral ao código-fonte demonstrado nesta página, sem cartão e sem assinatura.</p>
+
+              <button id="pwyw-submit" type="submit" class="btn btn-amber btn-lg pwyw-submit" data-demo-js-submit disabled>Continuar com R$ 0</button>
+              <noscript><p class="field-hint">Simulação local: ative o JavaScript para testar a seleção de valor. Nenhum dado é enviado.</p></noscript>
+              <p class="pwyw-disclosure">Sem rede de pagamentos · nenhum dado enviado · protótipo local em pt-BR.</p>
+            </form>
+
+            <div id="pwyw-confirmation" class="offer-confirmation" role="status" aria-live="polite" hidden>
+              <strong>Simulação concluída</strong>
+              <span id="pwyw-confirm-text"></span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container footer-inner">
+      <div class="footer-brand">
+        <img class="brand-mark" src="assets/farol-mark.svg" width="44" height="28" alt="" aria-hidden="true">
+        <div>
+          <p class="footer-note"><strong>Farol · Cartografia noturna</strong> — protótipo demonstrativo de landing page em pt-BR.</p>
+          <p class="footer-note">Recursos relativos locais · zero CDN · sem inline JS · sem checkout real.</p>
+        </div>
+      </div>
+      <nav aria-label="Navegação do rodapé">
+        <ul class="footer-links">
+          <li><a href="#topo">Topo</a></li>
+          <li><a href="#carta">Carta</a></li>
+          <li><a href="#interfaces">Interfaces</a></li>
+          <li><a href="#manifesto">Manifesto</a></li>
+          <li><a href="#oferta">Oferta</a></li>
+        </ul>
+      </nav>
+    </div>
+  </footer>
+</body>
+</html>

@@ -416,6 +416,13 @@ const DEFAULT_AXES: ThemeAxes = {
   iconStroke: 'regular',
 };
 
+/**
+ * Shared with the standalone landing template (`templates/landing`), which
+ * persists its scheme under this key. When the shell is mounted inside the
+ * landing page (`<html data-lp-theme>`) both surfaces stay in sync.
+ */
+const LP_SCHEME_STORAGE_KEY = 'lrk-landing:scheme';
+
 const preference = ref<ThemePreference>('system');
 const presetState = ref<ThemePreset>(DEFAULT_AXES.preset);
 const radiusState = ref<ThemeRadius>(DEFAULT_AXES.radius);
@@ -504,6 +511,48 @@ function readStored<T extends string>(
   }
 }
 
+/**
+ * The landing page is the only surface that opts into the `data-lp-theme`
+ * attribute; elsewhere the shell owns the scheme outright.
+ */
+function isLandingEnabled(): boolean {
+  if (typeof document === 'undefined') {
+    return false;
+  }
+  return document.documentElement.hasAttribute('data-lp-theme');
+}
+
+/**
+ * Scheme the embedding landing page declares, used only while the visitor has
+ * no explicit local choice of their own.
+ */
+function readDefaultScheme(): ThemePreference {
+  if (!isLandingEnabled() || typeof document === 'undefined') {
+    return 'system';
+  }
+  const attr = document.documentElement.getAttribute('data-default-scheme');
+  return isThemePreference(attr) ? attr : 'system';
+}
+
+function readStoredPreference(): ThemePreference {
+  const fallback = readDefaultScheme();
+  if (!hasStorage()) {
+    return fallback;
+  }
+  try {
+    if (isLandingEnabled()) {
+      const shared = window.localStorage.getItem(LP_SCHEME_STORAGE_KEY);
+      if (isThemePreference(shared)) {
+        return shared;
+      }
+    }
+    const stored = window.localStorage.getItem(STORAGE_KEY);
+    return isThemePreference(stored) ? stored : fallback;
+  } catch {
+    return fallback;
+  }
+}
+
 function writeStored(key: string, value: string): void {
   if (!hasStorage()) {
     return;
@@ -515,17 +564,19 @@ function writeStored(key: string, value: string): void {
   }
 }
 
-function readStoredPreference(): ThemePreference {
-  return readStored(STORAGE_KEY, isThemePreference) ?? 'system';
-}
-
 function writeStoredPreference(value: ThemePreference): void {
   writeStored(STORAGE_KEY, value);
+  if (isLandingEnabled()) {
+    writeStored(LP_SCHEME_STORAGE_KEY, value);
+  }
 }
 
 /** Whether an explicit, valid theme choice exists in localStorage. */
 export function hasStoredTheme(): boolean {
-  return readStored(STORAGE_KEY, isThemePreference) !== null;
+  if (readStored(STORAGE_KEY, isThemePreference) !== null) {
+    return true;
+  }
+  return isLandingEnabled() && readStored(LP_SCHEME_STORAGE_KEY, isThemePreference) !== null;
 }
 
 /** Whether an explicit, valid preset choice exists in localStorage. */

@@ -939,9 +939,9 @@ async fn update_profile_settings(
     }
 
     let status = if email_changed {
-        "Profile updated. Please verify your new e-mail address."
+        laravel::lang::get!("Profile updated. Please verify your new e-mail address.")
     } else {
-        "Profile updated."
+        laravel::lang::get!("Profile updated.")
     };
     session.flash(PROFILE_STATUS_KEY, status);
     let prefix = normalize_prefix(&config.route_prefix);
@@ -1231,7 +1231,10 @@ async fn update_appearance_settings(
         .into_response());
     }
 
-    session.flash(APPEARANCE_STATUS_KEY, "Appearance preferences updated.");
+    session.flash(
+        APPEARANCE_STATUS_KEY,
+        laravel::lang::get!("Appearance preferences updated."),
+    );
     let prefix = normalize_prefix(&config.route_prefix);
     Ok(Redirect::to(route_path(&prefix, "/settings/appearance"))
         .status(StatusCode::SEE_OTHER)
@@ -1292,6 +1295,51 @@ mod tests {
 
     fn env_from(pairs: &[(&str, &str)]) -> Env {
         pairs.iter().copied().collect()
+    }
+
+    /// The translations the Vue shell ships in `templates/vue-shell/lang` must
+    /// reach every flash through `laravel::lang::get!`, which returns the text
+    /// as written when the current language has no file for it. `en` therefore
+    /// keeps the exact strings the tests and pages already assert, and `pt_BR`
+    /// answers in Portuguese.
+    #[tokio::test]
+    async fn lang_get_translates_the_statuses_into_brazilian_portuguese() {
+        let base = tempfile::tempdir().expect("tempdir");
+        let lang = base.path().join("lang");
+        std::fs::create_dir(&lang).expect("create lang dir");
+        std::fs::copy(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/lang/pt_BR.json"),
+            lang.join("pt_BR.json"),
+        )
+        .expect("copy pt_BR.json");
+
+        let app = laravel::Application::configure()
+            .for_testing(base.path())
+            .create();
+
+        let (english, reset_english, portuguese, reset_portuguese) = app
+            .scope(async || {
+                let english = laravel::lang::get!("Appearance preferences updated.");
+                let reset_english = laravel::lang::get!(crate::password::GENERIC_RESET_MESSAGE);
+
+                laravel::lang::set_locale("pt_BR");
+
+                let portuguese = laravel::lang::get!("Appearance preferences updated.");
+                let reset_portuguese = laravel::lang::get!(crate::password::GENERIC_RESET_MESSAGE);
+                (english, reset_english, portuguese, reset_portuguese)
+            })
+            .await;
+
+        assert_eq!(english, "Appearance preferences updated.");
+        assert_eq!(
+            reset_english,
+            "If an account exists for that email address, we have sent a password reset link."
+        );
+        assert_eq!(portuguese, "Preferências de aparência atualizadas.");
+        assert_eq!(
+            reset_portuguese,
+            "Se existir uma conta para esse e-mail, enviamos um link de redefinição de senha."
+        );
     }
 
     #[test]

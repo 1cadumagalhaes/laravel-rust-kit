@@ -5,13 +5,15 @@ use std::fmt;
 use std::time::Duration;
 
 use async_trait::async_trait;
+use base64::Engine as _;
 use bytes::Bytes;
 use futures_util::StreamExt;
 use hmac::{Hmac, KeyInit, Mac};
 use kit_core::i18n::IsoDateTime;
 use kit_core::storage::{
-    ByteStream, MAX_SIGNED_URL_SECONDS, ObjectMetadata, SignedUrlMethod, SignedUrlOptions,
-    StorageDriver, StorageError, StorageResult, normalize_object_path,
+    BatchDeleteFailure, BatchDeleteResult, ByteStream, MAX_SIGNED_URL_SECONDS, ObjectMetadata,
+    SignedUrlMethod, SignedUrlOptions, StorageDriver, StorageError, StorageResult,
+    normalize_object_path,
 };
 use reqwest::header::{AUTHORIZATION, CONTENT_TYPE, HOST};
 use sha2::{Digest, Sha256};
@@ -24,6 +26,8 @@ const EMPTY_SHA256: &str =
     "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
 const UNSIGNED_PAYLOAD: &str = "UNSIGNED-PAYLOAD";
 const MAX_ERROR_BODY_BYTES: usize = 4 * 1024;
+/// S3's multi-object delete limit: one request may name at most 1000 keys.
+const MAX_DELETE_KEYS: usize = 1000;
 
 /// Configuration for [`S3StorageDriver`].
 #[derive(Clone)]
@@ -42,6 +46,17 @@ pub struct S3Config {
     pub secret_access_key: String,
     /// Optional STS session token.
     pub session_token: Option<String>,
+    /// Server-side encryption algorithm S3 applies to uploads (`AES256` or `aws:kms`).
+    ///
+    /// Unset by default: no `x-amz-server-side-encryption` header is sent, so an
+    /// existing bucket policy or bucket default encryption keeps deciding.
+    pub server_side_encryption: Option<String>,
+    /// KMS key id or ARN used when `server_side_encryption` is `aws:kms`.
+    pub kms_key_id: Option<String>,
+    /// Whether S3 should use an S3 Bucket Key for KMS encryption.
+    pub bucket_key_enabled: bool,
+    /// Storage class requested for uploads (`STANDARD_IA`, `INTELLIGENT_TIERING`, ...).
+    pub storage_class: Option<String>,
 }
 
 impl fmt::Debug for S3Config {
@@ -57,6 +72,9 @@ impl fmt::Debug for S3Config {
                 "session_token",
                 &self.session_token.as_ref().map(|_| "<redacted>"),
             )
+            .field("server_side_encryption", &self.server_side_encryption)
+            .field("bucket_key_enabled", &self.bucket_key_enabled)
+            .field("storage_class", &self.storage_class)
             .finish()
     }
 }
@@ -77,6 +95,10 @@ impl S3Config {
             access_key_id: access_key_id.into(),
             secret_access_key: secret_access_key.into(),
             session_token: None,
+            server_side_encryption: None,
+            kms_key_id: None,
+            bucket_key_enabled: false,
+            storage_class: None,
         }
     }
 
@@ -101,6 +123,74 @@ impl S3Config {
         self
     }
 
+    /// Set the server-side encryption algorithm applied to uploads.
+    #[must_use]
+    pub fn with_server_side_encryption(mut self, algorithm: impl Into<String>) -> Self {
+        self.server_side_encryption = Some(algorithm.into());
+        self
+    }
+
+    /// Set the KMS key id or ARN used for `aws:kms` uploads.
+    #[must_use]
+    pub fn with_kms_key_id(mut self, key_id: impl Into<String>) -> Self {
+        self.kms_key_id = Some(key_id.into());
+        self
+    }
+
+    /// Ask S3 for an S3 Bucket Key when encrypting with KMS.
+    #[must_use]
+    pub const fn with_bucket_key_enabled(mut self, enabled: bool) -> Self {
+        self.bucket_key_enabled = enabled;
+        self
+    }
+
+    /// Set the storage class requested for uploads.
+    #[must_use]
+    pub fn with_storage_class(mut self, storage_class: impl Into<String>) -> Self {
+        self.storage_class = Some(storage_class.into());
+        self
+    }
+
+    /// Whether the config asks for KMS encryption (`aws:kms` or `aws:kms:dsse`).
+    fn uses_kms(&self) -> bool {
+        self.server_side_encryption
+            .as_deref()
+            .is_some_and(|algorithm| algorithm.trim().to_ascii_lowercase().starts_with("aws:kms"))
+    }
+
+    /// The upload headers this config adds to a `PUT`, already trimmed.
+    ///
+    /// Empty when nothing is configured, so an unconfigured driver sends exactly
+    /// the same request it sent before encryption settings existed.
+    fn upload_headers(&self) -> Vec<(String, String)> {
+        let mut headers = Vec::new();
+        if let Some(algorithm) = self.server_side_encryption.as_deref() {
+            headers.push((
+                "x-amz-server-side-encryption".to_owned(),
+                algorithm.trim().to_owned(),
+            ));
+        }
+        if let Some(key_id) = self.kms_key_id.as_deref() {
+            headers.push((
+                "x-amz-server-side-encryption-aws-kms-key-id".to_owned(),
+                key_id.trim().to_owned(),
+            ));
+        }
+        if self.bucket_key_enabled {
+            headers.push((
+                "x-amz-server-side-encryption-bucket-key-enabled".to_owned(),
+                "true".to_owned(),
+            ));
+        }
+        if let Some(storage_class) = self.storage_class.as_deref() {
+            headers.push((
+                "x-amz-storage-class".to_owned(),
+                storage_class.trim().to_owned(),
+            ));
+        }
+        headers
+    }
+
     fn validate(&self) -> StorageResult<()> {
         if self.bucket.trim().is_empty() {
             return Err(StorageError::Config("S3 bucket must not be empty".to_owned()));
@@ -111,6 +201,38 @@ impl S3Config {
         if self.access_key_id.trim().is_empty() || self.secret_access_key.trim().is_empty() {
             return Err(StorageError::Config(
                 "S3 access key id and secret access key are required".to_owned(),
+            ));
+        }
+        if let Some(algorithm) = self.server_side_encryption.as_deref() {
+            let algorithm = algorithm.trim().to_ascii_lowercase();
+            if algorithm != "aes256" && algorithm != "aws:kms" && algorithm != "aws:kms:dsse" {
+                return Err(StorageError::Config(format!(
+                    "S3 server-side encryption `{algorithm}` must be AES256 or aws:kms"
+                )));
+            }
+        }
+        if self.kms_key_id.as_deref().is_some_and(|key_id| key_id.trim().is_empty()) {
+            return Err(StorageError::Config(
+                "S3 KMS key id must not be blank when it is set".to_owned(),
+            ));
+        }
+        if self.kms_key_id.is_some() && !self.uses_kms() {
+            return Err(StorageError::Config(
+                "S3 KMS key id requires server-side encryption `aws:kms`".to_owned(),
+            ));
+        }
+        if self.bucket_key_enabled && !self.uses_kms() {
+            return Err(StorageError::Config(
+                "S3 bucket keys require server-side encryption `aws:kms`".to_owned(),
+            ));
+        }
+        if self
+            .storage_class
+            .as_deref()
+            .is_some_and(|storage_class| storage_class.trim().is_empty())
+        {
+            return Err(StorageError::Config(
+                "S3 storage class must not be blank when it is set".to_owned(),
             ));
         }
         Ok(())
@@ -322,6 +444,9 @@ impl S3StorageDriver {
     }
 
     /// Build a signed request and send it.
+    ///
+    /// `extra_headers` join the SigV4 canonical request and the wire request, so
+    /// anything set here is signed exactly as it is sent.
     async fn send(
         &self,
         method: reqwest::Method,
@@ -329,6 +454,7 @@ impl S3StorageDriver {
         query: &[(String, String)],
         body: Option<Bytes>,
         content_type: Option<&str>,
+        extra_headers: &[(String, String)],
     ) -> StorageResult<reqwest::Response> {
         let target = self.config.target()?;
         let path = match key {
@@ -351,6 +477,12 @@ impl S3StorageDriver {
         headers.insert("x-amz-date".to_owned(), amz_date.clone());
         if let Some(token) = self.config.session_token.as_deref() {
             headers.insert("x-amz-security-token".to_owned(), token.to_owned());
+        }
+        for (name, value) in extra_headers {
+            headers.insert(
+                name.trim().to_ascii_lowercase(),
+                value.trim().to_owned(),
+            );
         }
         let signed_names: Vec<&str> = headers.keys().map(String::as_str).collect();
         let signed_headers = signed_names.join(";");
@@ -395,6 +527,17 @@ impl S3StorageDriver {
         if let Some(content_type) = content_type {
             request = request.header(CONTENT_TYPE, content_type);
         }
+        for (name, value) in &headers {
+            // `host`, `x-amz-date`, `x-amz-content-sha256`, and the authorization
+            // header are already on the request; every other signed header is set here.
+            if matches!(
+                name.as_str(),
+                "host" | "x-amz-date" | "x-amz-content-sha256" | "x-amz-security-token"
+            ) {
+                continue;
+            }
+            request = request.header(name.as_str(), value.as_str());
+        }
         if let Some(body) = body {
             request = request.body(body);
         }
@@ -433,6 +576,7 @@ impl StorageDriver for S3StorageDriver {
                 &[],
                 Some(body),
                 content_type,
+                &self.config.upload_headers(),
             )
             .await?;
         let _ = Self::response_bytes(response, &normalized).await?;
@@ -442,7 +586,7 @@ impl StorageDriver for S3StorageDriver {
     async fn get(&self, key: &str) -> StorageResult<Bytes> {
         let normalized = normalize_object_path(key, false)?;
         let response = self
-            .send(reqwest::Method::GET, Some(&normalized), &[], None, None)
+            .send(reqwest::Method::GET, Some(&normalized), &[], None, None, &[])
             .await?;
         let (_, bytes) = Self::response_bytes(response, &normalized).await?;
         Ok(bytes)
@@ -451,7 +595,7 @@ impl StorageDriver for S3StorageDriver {
     async fn get_stream(&self, key: &str) -> StorageResult<ByteStream> {
         let normalized = normalize_object_path(key, false)?;
         let response = self
-            .send(reqwest::Method::GET, Some(&normalized), &[], None, None)
+            .send(reqwest::Method::GET, Some(&normalized), &[], None, None, &[])
             .await?;
         let status = response.status();
         if !status.is_success() {
@@ -467,7 +611,7 @@ impl StorageDriver for S3StorageDriver {
     async fn exists(&self, key: &str) -> StorageResult<bool> {
         let normalized = normalize_object_path(key, false)?;
         let response = self
-            .send(reqwest::Method::HEAD, Some(&normalized), &[], None, None)
+            .send(reqwest::Method::HEAD, Some(&normalized), &[], None, None, &[])
             .await?;
         let status = response.status().as_u16();
         match status {
@@ -483,7 +627,7 @@ impl StorageDriver for S3StorageDriver {
     async fn metadata(&self, key: &str) -> StorageResult<ObjectMetadata> {
         let normalized = normalize_object_path(key, false)?;
         let response = self
-            .send(reqwest::Method::HEAD, Some(&normalized), &[], None, None)
+            .send(reqwest::Method::HEAD, Some(&normalized), &[], None, None, &[])
             .await?;
         let status = response.status();
         if !status.is_success() {
@@ -533,7 +677,7 @@ impl StorageDriver for S3StorageDriver {
                 query.push(("continuation-token".to_owned(), token.to_owned()));
             }
             let response = self
-                .send(reqwest::Method::GET, None, &query, None, None)
+                .send(reqwest::Method::GET, None, &query, None, None, &[])
                 .await?;
             let (_, bytes) = Self::response_bytes(response, &requested_prefix).await?;
             let body = String::from_utf8_lossy(&bytes);
@@ -563,7 +707,7 @@ impl StorageDriver for S3StorageDriver {
     async fn delete(&self, key: &str) -> StorageResult<()> {
         let normalized = normalize_object_path(key, false)?;
         let response = self
-            .send(reqwest::Method::DELETE, Some(&normalized), &[], None, None)
+            .send(reqwest::Method::DELETE, Some(&normalized), &[], None, None, &[])
             .await?;
         let status = response.status().as_u16();
         match status {
@@ -577,6 +721,32 @@ impl StorageDriver for S3StorageDriver {
 
     async fn size(&self, key: &str) -> StorageResult<u64> {
         Ok(self.metadata(key).await?.size)
+    }
+
+    async fn delete_many(&self, keys: &[String]) -> StorageResult<BatchDeleteResult> {
+        let mut normalized = Vec::with_capacity(keys.len());
+        for key in keys {
+            normalized.push(normalize_object_path(key, false)?);
+        }
+        let mut result = BatchDeleteResult::default();
+        for chunk in normalized.chunks(MAX_DELETE_KEYS) {
+            let body = delete_objects_xml(chunk);
+            // S3 requires Content-MD5 (or a checksum header) on multi-object delete.
+            let content_md5 = content_md5_base64(body.as_bytes());
+            let response = self
+                .send(
+                    reqwest::Method::POST,
+                    None,
+                    &[("delete".to_owned(), String::new())],
+                    Some(Bytes::from(body)),
+                    None,
+                    &[("content-md5".to_owned(), content_md5)],
+                )
+                .await?;
+            let (_, bytes) = Self::response_bytes(response, "delete-many").await?;
+            result.extend(parse_delete_result(&String::from_utf8_lossy(&bytes))?);
+        }
+        Ok(result)
     }
 
     async fn signed_url(&self, key: &str, options: SignedUrlOptions) -> StorageResult<String> {
@@ -733,6 +903,95 @@ fn text_of(body: &str, tag: &str) -> Option<String> {
     Some(rest[..end].to_owned())
 }
 
+/// The `...<Delete><Object><Key>k</Key></Object></Delete>` body of a multi-object delete.
+fn delete_objects_xml(keys: &[String]) -> String {
+    let mut body = String::with_capacity(64 + keys.len() * 48);
+    body.push_str("<?xml version=\"1.0\" encoding=\"UTF-8\"?><Delete>");
+    for key in keys {
+        body.push_str("<Object><Key>");
+        body.push_str(&escape_xml(key));
+        body.push_str("</Key></Object>");
+    }
+    body.push_str("</Delete>");
+    body
+}
+
+/// Escape a key for XML text content.
+///
+/// Object keys may hold `&`, `<`, `"`, or `'`; interpolating them raw would let a
+/// key rewrite the request document. `normalize_object_path` has already rejected
+/// control characters, which XML text cannot carry at all.
+fn escape_xml(value: &str) -> String {
+    let mut out = String::with_capacity(value.len());
+    for character in value.chars() {
+        match character {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            '\'' => out.push_str("&apos;"),
+            other => out.push(other),
+        }
+    }
+    out
+}
+
+/// Base64 MD5 of a request body, as S3's `Content-MD5` header wants it.
+fn content_md5_base64(body: &[u8]) -> String {
+    use md5::Digest as _;
+    base64::engine::general_purpose::STANDARD.encode(md5::Md5::digest(body))
+}
+
+/// Every inner block of `tag`, in document order.
+fn xml_blocks<'a>(body: &'a str, tag: &str) -> Vec<&'a str> {
+    let open = format!("<{tag}>");
+    let close = format!("</{tag}>");
+    let mut blocks = Vec::new();
+    let mut remainder = body;
+    while let Some(start) = remainder.find(&open) {
+        let after = &remainder[start + open.len()..];
+        let Some(end) = after.find(&close) else {
+            break;
+        };
+        blocks.push(&after[..end]);
+        remainder = &after[end + close.len()..];
+    }
+    blocks
+}
+
+/// Parse a multi-object delete response.
+///
+/// A body that isn't a `DeleteResult` is a backend error, never a panic; a block
+/// that lost its `Key` is skipped rather than trusted, so a malformed answer can
+/// never make the caller believe a key it never named was deleted.
+fn parse_delete_result(body: &str) -> StorageResult<BatchDeleteResult> {
+    if !body.contains("<DeleteResult") {
+        return Err(StorageError::Backend {
+            status: Some(200),
+            message: truncate_message(body.as_bytes()),
+        });
+    }
+    let mut result = BatchDeleteResult::default();
+    for block in xml_blocks(body, "Deleted") {
+        if let Some(key) = text_of(block, "Key") {
+            result.deleted.push(unescape_xml(&key));
+        }
+    }
+    for block in xml_blocks(body, "Error") {
+        let Some(key) = text_of(block, "Key") else {
+            continue;
+        };
+        let code = text_of(block, "Code").map(|value| unescape_xml(&value));
+        let message = text_of(block, "Message")
+            .map(|value| unescape_xml(&value))
+            .unwrap_or_else(|| "the backend gave no message".to_owned());
+        result
+            .failures
+            .push(BatchDeleteFailure::new(unescape_xml(&key), code, message));
+    }
+    Ok(result)
+}
+
 fn unescape_xml(value: &str) -> String {
     let mut out = String::with_capacity(value.len());
     let mut rest = value;
@@ -809,5 +1068,159 @@ mod tests {
         assert!(!debug.contains("super-secret"));
         assert!(!debug.contains("token-secret"));
         assert!(debug.contains("<redacted>"));
+    }
+
+    #[test]
+    fn unconfigured_encryption_adds_no_upload_headers() {
+        let config = S3Config::new("bucket", "us-east-1", "AKIA", "secret");
+        assert!(config.upload_headers().is_empty());
+        assert!(!config.bucket_key_enabled);
+        assert_eq!(config.server_side_encryption, None);
+        assert_eq!(config.kms_key_id, None);
+        assert_eq!(config.storage_class, None);
+        config.validate().expect("defaults validate");
+    }
+
+    #[test]
+    fn encryption_headers_cover_sse_kms_bucket_key_and_storage_class() {
+        let config = S3Config::new("bucket", "us-east-1", "AKIA", "secret")
+            .with_server_side_encryption(" aws:kms ")
+            .with_kms_key_id(" arn:aws:kms:us-east-1:1:key/abc ")
+            .with_bucket_key_enabled(true)
+            .with_storage_class(" STANDARD_IA ");
+        config.validate().expect("kms config validates");
+        assert_eq!(
+            config.upload_headers(),
+            vec![
+                (
+                    "x-amz-server-side-encryption".to_owned(),
+                    "aws:kms".to_owned()
+                ),
+                (
+                    "x-amz-server-side-encryption-aws-kms-key-id".to_owned(),
+                    "arn:aws:kms:us-east-1:1:key/abc".to_owned()
+                ),
+                (
+                    "x-amz-server-side-encryption-bucket-key-enabled".to_owned(),
+                    "true".to_owned()
+                ),
+                ("x-amz-storage-class".to_owned(), "STANDARD_IA".to_owned()),
+            ]
+        );
+    }
+
+    #[test]
+    fn aes256_carries_no_kms_headers() {
+        let config = S3Config::new("bucket", "us-east-1", "AKIA", "secret")
+            .with_server_side_encryption("AES256");
+        config.validate().expect("aes256 config validates");
+        assert_eq!(
+            config.upload_headers(),
+            vec![(
+                "x-amz-server-side-encryption".to_owned(),
+                "AES256".to_owned()
+            )]
+        );
+        assert!(!config.bucket_key_enabled);
+    }
+
+    #[test]
+    fn kms_settings_fail_closed_without_aws_kms() {
+        let key_without_kms = S3Config::new("bucket", "us-east-1", "AKIA", "secret")
+            .with_kms_key_id("key-1");
+        assert!(matches!(key_without_kms.validate(), Err(StorageError::Config(_))));
+
+        let bucket_key_with_aes = S3Config::new("bucket", "us-east-1", "AKIA", "secret")
+            .with_server_side_encryption("AES256")
+            .with_bucket_key_enabled(true);
+        assert!(matches!(bucket_key_with_aes.validate(), Err(StorageError::Config(_))));
+
+        let unknown_algorithm = S3Config::new("bucket", "us-east-1", "AKIA", "secret")
+            .with_server_side_encryption("rot13");
+        assert!(matches!(unknown_algorithm.validate(), Err(StorageError::Config(_))));
+
+        let blank_storage_class = S3Config::new("bucket", "us-east-1", "AKIA", "secret")
+            .with_storage_class("  ");
+        assert!(matches!(blank_storage_class.validate(), Err(StorageError::Config(_))));
+    }
+
+    #[test]
+    fn delete_body_escapes_keys_strictly() {
+        let body = delete_objects_xml(&[
+            "a & b.txt".to_owned(),
+            "<script>".to_owned(),
+            "quote\"and'apostrophe".to_owned(),
+        ]);
+        assert_eq!(
+            body,
+            "<?xml version=\"1.0\" encoding=\"UTF-8\"?><Delete>\
+             <Object><Key>a &amp; b.txt</Key></Object>\
+             <Object><Key>&lt;script&gt;</Key></Object>\
+             <Object><Key>quote&quot;and&apos;apostrophe</Key></Object>\
+             </Delete>"
+        );
+        assert!(!body.contains("<script>"));
+    }
+
+    #[test]
+    fn delete_result_parses_deleted_and_error_entries() {
+        let xml = r#"<?xml version="1.0" encoding="UTF-8"?>
+            <DeleteResult>
+              <Deleted><Key>dir/a &amp; b.txt</Key></Deleted>
+              <Deleted><Key>plain.txt</Key><DeleteMarker>true</DeleteMarker></Deleted>
+              <Error><Key>denied.txt</Key><Code>AccessDenied</Code><Message>no &lt;way&gt;</Message></Error>
+            </DeleteResult>"#;
+        let result = parse_delete_result(xml).expect("parse");
+        assert_eq!(result.deleted, vec!["dir/a & b.txt", "plain.txt"]);
+        assert_eq!(result.deleted_count(), 2);
+        assert!(result.is_partial());
+        assert_eq!(result.failures.len(), 1);
+        assert_eq!(result.failures[0].key, "denied.txt");
+        assert_eq!(result.failures[0].code.as_deref(), Some("AccessDenied"));
+        assert_eq!(result.failures[0].message, "no <way>");
+    }
+
+    #[test]
+    fn malformed_delete_results_never_panic() {
+        // Not a DeleteResult at all.
+        let error = parse_delete_result("<html>boom</html>").unwrap_err();
+        assert!(matches!(error, StorageError::Backend { .. }), "{error:?}");
+
+        // Truncated document, a block with no Key, and an unterminated Key tag.
+        let truncated = "<DeleteResult><Deleted><Key>a.txt</Key></Deleted><Deleted><Key>b.txt";
+        let result = parse_delete_result(truncated).expect("tolerant parse");
+        assert_eq!(result.deleted, vec!["a.txt"]);
+        assert!(result.failures.is_empty());
+
+        let no_key = "<DeleteResult><Error><Code>AccessDenied</Code></Error></DeleteResult>";
+        let result = parse_delete_result(no_key).expect("tolerant parse");
+        assert!(result.deleted.is_empty());
+        assert!(result.failures.is_empty());
+
+        let empty = "<DeleteResult></DeleteResult>";
+        let result = parse_delete_result(empty).expect("empty parse");
+        assert_eq!(result, BatchDeleteResult::default());
+    }
+
+    #[test]
+    fn delete_bodies_are_split_at_the_s3_limit() {
+        let keys: Vec<String> = (0..2500).map(|index| format!("blob-{index}.bin")).collect();
+        let chunks: Vec<&[String]> = keys.chunks(MAX_DELETE_KEYS).collect();
+        assert_eq!(chunks.len(), 3, "2500 keys need three requests");
+        assert_eq!(chunks[0].len(), 1000);
+        assert_eq!(chunks[1].len(), 1000);
+        assert_eq!(chunks[2].len(), 500);
+        for chunk in chunks {
+            let body = delete_objects_xml(chunk);
+            assert_eq!(body.matches("<Object><Key>").count(), chunk.len());
+            assert!(!body.contains("&amp;amp;"), "no double escaping");
+        }
+    }
+
+    #[test]
+    fn content_md5_matches_rfc_1321_for_the_delete_body() {
+        // MD5("") is the well-known d41d8cd98f00b204e9800998ecf8427e.
+        assert_eq!(content_md5_base64(b""), "1B2M2Y8AsgTpgAmY7PhCfg==");
+        assert_eq!(content_md5_base64(b"abc"), "kAFQmDzST7DWlj99KOF/cg==");
     }
 }

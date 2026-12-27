@@ -97,6 +97,8 @@ pub struct Manifest {
     pub mail_driver: String,
     pub billing_providers: Vec<String>,
     pub installed_modules: Vec<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub landing: bool,
     pub managed_files: BTreeMap<String, String>,
     pub scaffold_files: BTreeMap<String, Vec<String>>,
 }

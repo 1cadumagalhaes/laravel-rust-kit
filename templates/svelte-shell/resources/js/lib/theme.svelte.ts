@@ -164,6 +164,7 @@ export const THEME_PRESETS: readonly ThemePresetMeta[] = [
 
 const STORAGE_KEY = 'svelte-shell:theme';
 const STORAGE_PRESET_KEY = 'svelte-shell:theme-preset';
+const LP_SCHEME_STORAGE_KEY = 'lrk-landing:scheme';
 
 let preference = $state<ThemePreference>('system');
 let presetState = $state<ThemePreset>('default');
@@ -189,15 +190,37 @@ function hasStorage(): boolean {
   return typeof window !== 'undefined' && typeof window.localStorage !== 'undefined';
 }
 
-function readStoredPreference(): ThemePreference {
-  if (!hasStorage()) {
+function isLandingEnabled(): boolean {
+  if (typeof document === 'undefined') {
+    return false;
+  }
+  return document.documentElement.hasAttribute('data-lp-theme');
+}
+
+function readDefaultScheme(): ThemePreference {
+  if (!isLandingEnabled()) {
     return 'system';
   }
+  const attr = document.documentElement.getAttribute('data-default-scheme');
+  return isThemePreference(attr) ? attr : 'system';
+}
+
+function readStoredPreference(): ThemePreference {
+  const fallback = readDefaultScheme();
+  if (!hasStorage()) {
+    return fallback;
+  }
   try {
+    if (isLandingEnabled()) {
+      const shared = window.localStorage.getItem(LP_SCHEME_STORAGE_KEY);
+      if (isThemePreference(shared)) {
+        return shared;
+      }
+    }
     const stored = window.localStorage.getItem(STORAGE_KEY);
-    return isThemePreference(stored) ? stored : 'system';
+    return isThemePreference(stored) ? stored : fallback;
   } catch {
-    return 'system';
+    return fallback;
   }
 }
 
@@ -206,6 +229,9 @@ function writeStoredPreference(value: ThemePreference): void {
     return;
   }
   try {
+    if (isLandingEnabled()) {
+      window.localStorage.setItem(LP_SCHEME_STORAGE_KEY, value);
+    }
     window.localStorage.setItem(STORAGE_KEY, value);
   } catch {
     // Storage can be blocked (private mode, quota); the in-memory choice still applies.
@@ -241,6 +267,12 @@ export function hasStoredTheme(): boolean {
     return false;
   }
   try {
+    if (
+      isLandingEnabled() &&
+      isThemePreference(window.localStorage.getItem(LP_SCHEME_STORAGE_KEY))
+    ) {
+      return true;
+    }
     return isThemePreference(window.localStorage.getItem(STORAGE_KEY));
   } catch {
     return false;

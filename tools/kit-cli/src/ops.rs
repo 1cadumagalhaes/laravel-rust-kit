@@ -11,6 +11,7 @@ use sha2::{Digest, Sha256};
 use toml_edit::{DocumentMut, InlineTable, Item, Table, TableLike, Value};
 
 use crate::errors::KitError;
+use crate::landing::stage_landing_integration;
 
 pub use crate::errors::ManagedFileConflict;
 use crate::manifest::{MANIFEST_SCHEMA_VERSION, Manifest, validate_app_slug, validate_relative_path};
@@ -1797,6 +1798,7 @@ pub struct NewOptions {
     pub billing_providers: Vec<String>,
     pub mail_driver: String,
     pub frontend: String,
+    pub landing: bool,
     pub kit_path: Option<PathBuf>,
     pub dry_run: bool,
 }
@@ -1811,6 +1813,7 @@ pub struct NewPlan {
     pub app_name: String,
     pub app_slug: String,
     pub frontend: String,
+    pub landing: bool,
     pub account_mode: String,
     pub mail_driver: String,
     pub billing_providers: Vec<String>,
@@ -1862,6 +1865,7 @@ pub struct StatusReport {
     pub mail_driver: String,
     pub billing_providers: Vec<String>,
     pub installed_modules: Vec<String>,
+    pub landing: bool,
     pub managed_files_clean: bool,
     pub managed_files: BTreeMap<String, ManagedFileStatus>,
     pub available_modules: Vec<String>,
@@ -2408,6 +2412,10 @@ pub fn new_with_templates(
         }
     }
 
+    if opts.landing {
+        stage_landing_integration(&mut staged)?;
+    }
+
     let manifest = Manifest {
         schema_version: MANIFEST_SCHEMA_VERSION,
         kit_version: KIT_VERSION.to_owned(),
@@ -2418,6 +2426,7 @@ pub fn new_with_templates(
         mail_driver: mail_driver.to_owned(),
         billing_providers: billing_providers.clone(),
         installed_modules: installed_modules.clone(),
+        landing: opts.landing,
         managed_files,
         scaffold_files,
     };
@@ -2495,6 +2504,7 @@ pub fn new_with_templates(
         app_name,
         app_slug,
         frontend: frontend.to_owned(),
+        landing: opts.landing,
         account_mode: account_mode.to_owned(),
         mail_driver: mail_driver.to_owned(),
         billing_providers,
@@ -2934,6 +2944,7 @@ pub fn status(app_dir: &Path) -> Result<StatusReport, KitError> {
         mail_driver: manifest.mail_driver,
         billing_providers: manifest.billing_providers,
         installed_modules,
+        landing: manifest.landing,
         managed_files_clean,
         managed_files,
         available_modules: available_module_ids(),
@@ -4331,6 +4342,37 @@ pub fn doctor(app_dir: &Path) -> DoctorReport {
         },
         details: None,
     });
+
+    if manifest_opt.as_ref().is_some_and(|manifest| manifest.landing) {
+        let build_script_present = app_dir.join("landing/build.mjs").is_file();
+        let index_html_present = app_dir.join("public/landing/index.html").is_file();
+        let (status, message) = if !build_script_present {
+            (
+                DoctorStatus::Error,
+                "landing/build.mjs is missing".to_owned(),
+            )
+        } else if !index_html_present {
+            (
+                DoctorStatus::Warn,
+                "landing/build.mjs is present, but public/landing/index.html has not been built yet (run `npm run build`)"
+                    .to_owned(),
+            )
+        } else {
+            (
+                DoctorStatus::Ok,
+                "landing/build.mjs and public/landing/index.html are present".to_owned(),
+            )
+        };
+        checks.push(DoctorCheck {
+            id: "landing_page".to_owned(),
+            status,
+            message,
+            details: Some(json!({
+                "buildScriptPresent": build_script_present,
+                "indexHtmlPresent": index_html_present,
+            })),
+        });
+    }
 
     let error_count = checks
         .iter()
