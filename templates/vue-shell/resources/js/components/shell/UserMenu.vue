@@ -14,6 +14,8 @@ const props = withDefaults(
     securityUrl?: string;
     appearanceUrl?: string;
     logoutUrl?: string;
+    /** Render compact circular avatar trigger for collapsed desktop sidebar rail. */
+    collapsed?: boolean;
     class?: string;
   }>(),
   {
@@ -21,6 +23,7 @@ const props = withDefaults(
     securityUrl: '/settings/security',
     appearanceUrl: '/settings/appearance',
     logoutUrl: '/logout',
+    collapsed: false,
     class: undefined,
   },
 );
@@ -75,15 +78,20 @@ function onSelect(id: string): void {
   <DropdownMenu
     v-if="user"
     :items="actions"
-    side="top"
-    align="start"
+    :side="props.collapsed ? 'right' : 'top'"
+    :align="props.collapsed ? 'end' : 'start'"
     :content-class="props.class"
     @select="onSelect"
   >
     <template #trigger>
       <button
         type="button"
-        class="flex min-h-11 w-full min-w-0 items-center gap-2.5 rounded-lg px-2 py-1.5 text-start transition-colors hover:bg-sidebar-accent/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        :class="
+          props.collapsed
+            ? 'mx-auto flex size-10 shrink-0 items-center justify-center rounded-lg transition-colors hover:bg-sidebar-accent/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring'
+            : 'flex min-h-11 w-full min-w-0 items-center gap-2.5 rounded-lg px-2 py-1.5 text-start transition-colors hover:bg-sidebar-accent/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring'
+        "
+        :title="props.collapsed ? `${user.name} (${user.email})` : undefined"
         :aria-label="t('user.menuLabel')"
       >
         <span
@@ -92,7 +100,10 @@ function onSelect(id: string): void {
         >
           {{ initials }}
         </span>
-        <span class="flex min-w-0 flex-1 flex-col text-start leading-tight">
+        <span
+          v-if="!props.collapsed"
+          class="flex min-w-0 flex-1 flex-col text-start leading-tight"
+        >
           <span class="truncate text-sm font-medium text-sidebar-foreground">
             {{ user.name }}
           </span>
@@ -100,7 +111,11 @@ function onSelect(id: string): void {
             {{ user.email }}
           </span>
         </span>
-        <MoreHorizontal class="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+        <MoreHorizontal
+          v-if="!props.collapsed"
+          class="size-4 shrink-0 text-muted-foreground"
+          aria-hidden="true"
+        />
       </button>
     </template>
 
