@@ -2,6 +2,7 @@
 import { computed, ref, type Component } from 'vue';
 import { Head, Link, router } from '@inertiajs/vue3';
 import {
+  ArrowRight,
   Ban,
   CalendarClock,
   CircleCheck,
@@ -9,7 +10,10 @@ import {
   CreditCard,
   ExternalLink,
   Gift,
+  Lock,
+  MessageSquare,
   PauseCircle,
+  Repeat,
   TriangleAlert,
   XCircle,
 } from 'lucide-vue-next';
@@ -25,6 +29,8 @@ import CardHeader from '@/components/ui/CardHeader.vue';
 import CardTitle from '@/components/ui/CardTitle.vue';
 import Dialog from '@/components/ui/Dialog.vue';
 import Table from '@/components/ui/Table.vue';
+import BillingSubNav from '@/components/billing/BillingSubNav.vue';
+import Label from '@/components/ui/Label.vue';
 import AppLayout from '@/layouts/AppLayout.vue';
 import { useI18n } from '@/composables/useI18n';
 import { csrfHeaders, extractErrorMessage } from '@/lib/webauthn';
@@ -77,12 +83,16 @@ const ACTIVE_SUBSCRIPTION_STATUSES = new Set<SubscriptionStatusDto>([
 const props = defineProps<BillingOverviewPageProps>();
 const { t, formatDate, formatMoney } = useI18n();
 
+const CANCEL_REASON_MAX_LENGTH = 500;
+const LOSS_PREVIEW_LIMIT = 6;
+
 const cancelProcessing = ref(false);
 const cancelError = ref<string | null>(null);
 const portalProcessing = ref(false);
 const portalError = ref<string | null>(null);
 const cancelOpen = ref(false);
 const cancelAtPeriodEndChoice = ref(true);
+const cancelReason = ref('');
 
 function safeRedirectUrl(raw: string): string | null {
   const trimmed = raw.trim();
@@ -132,6 +142,30 @@ const canCancel = computed(
     !subscription.value.cancelAtPeriodEnd,
 );
 
+const activeEntitlements = computed<EntitlementDto[]>(() =>
+  props.entitlements.filter((entitlement) => entitlementState(entitlement) === 'active'),
+);
+
+const visibleLostEntitlements = computed<EntitlementDto[]>(() =>
+  activeEntitlements.value.slice(0, LOSS_PREVIEW_LIMIT),
+);
+
+const extraLostEntitlementsCount = computed(() =>
+  Math.max(0, activeEntitlements.value.length - LOSS_PREVIEW_LIMIT),
+);
+
+const currentPlanName = computed(() => {
+  const key = subscription.value?.planKey;
+  if (!key) {
+    return t('billing.subscription.defaultName');
+  }
+  return props.plans.find((plan) => plan.planKey === key)?.name ?? key;
+});
+
+const willCancelAtPeriodEnd = computed(
+  () => canCancelAtPeriodEnd.value && cancelAtPeriodEndChoice.value,
+);
+
 function providerLabel(id: BillingProviderId): string {
   const key = `billing.provider.${id}`;
   const label = t(key);
@@ -152,6 +186,7 @@ function intervalLabel(interval: BillingIntervalDto): string {
 
 function openCancelDialog(): void {
   cancelError.value = null;
+  cancelReason.value = '';
   cancelAtPeriodEndChoice.value = canCancelAtPeriodEnd.value;
   cancelOpen.value = true;
 }
@@ -164,16 +199,21 @@ async function confirmCancel(): Promise<void> {
   cancelError.value = null;
   cancelProcessing.value = true;
   try {
+    const trimmedReason = cancelReason.value.trim().slice(0, CANCEL_REASON_MAX_LENGTH);
+    const body: Record<string, unknown> = {
+      provider: current.provider,
+      environment: current.environment,
+      providerSubscriptionId: current.providerSubscriptionId,
+      atPeriodEnd: canCancelAtPeriodEnd.value ? cancelAtPeriodEndChoice.value : false,
+    };
+    if (trimmedReason !== '') {
+      body.reason = trimmedReason;
+    }
     const response = await fetch('/billing/subscription/cancel', {
       method: 'POST',
       headers: csrfHeaders(),
       credentials: 'same-origin',
-      body: JSON.stringify({
-        provider: current.provider,
-        environment: current.environment,
-        providerSubscriptionId: current.providerSubscriptionId,
-        atPeriodEnd: canCancelAtPeriodEnd.value ? cancelAtPeriodEndChoice.value : false,
-      }),
+      body: JSON.stringify(body),
     });
     const payload: unknown = await response.json().catch(() => null);
     if (!response.ok) {
@@ -280,20 +320,27 @@ function entitlementState(entitlement: EntitlementDto): 'revoked' | 'expired' | 
         </Link>
       </header>
 
+      <BillingSubNav />
+
       <Card v-if="!subscription">
         <CardHeader>
-          <CardTitle as="h2">{{ t('billing.subscription.noActiveTitle') }}</CardTitle>
+          <CardTitle as="h2">{{ t('billing.rcd.subscriptionEmptyTitle') }}</CardTitle>
           <CardDescription>
-            {{ t('billing.subscription.noActiveDescription') }}
+            {{ t('billing.rcd.subscriptionEmptyDescription') }}
           </CardDescription>
         </CardHeader>
-        <CardFooter>
+        <CardFooter class="flex-col items-start gap-2">
           <Link
             href="/billing/plans"
             class="inline-flex min-h-10 items-center justify-center gap-2 rounded-md bg-primary px-4 text-sm font-medium text-primary-foreground transition-colors hover:bg-primary/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
           >
-            {{ t('nav.plans') }}
+            {{ t('billing.rcd.subscriptionEmptyCta') }}
+            <ArrowRight class="size-4" aria-hidden="true" />
           </Link>
+          <p class="flex items-center gap-1.5 text-xs text-muted-foreground">
+            <Lock class="size-3.5 shrink-0" aria-hidden="true" />
+            <span>{{ t('billing.rcd.subscriptionEmptyTrigger') }}</span>
+          </p>
         </CardFooter>
       </Card>
 
@@ -459,6 +506,80 @@ function entitlementState(entitlement: EntitlementDto): 'revoked' | 'expired' | 
         :close-label="t('app.close')"
       >
         <div class="grid gap-4">
+          <div class="grid gap-2 rounded-lg border border-warning/40 bg-warning/5 p-3.5">
+            <p class="flex items-center gap-2 text-sm font-semibold text-foreground">
+              <TriangleAlert class="size-4 shrink-0 text-warning" aria-hidden="true" />
+              {{ t('billing.rcd.cancelLossTitle') }}
+            </p>
+            <p class="text-xs text-foreground/90 tabular-nums">
+              {{
+                subscription && subscription.currentPeriodEnd
+                  ? t('billing.rcd.cancelLossSummaryWithDate', {
+                      plan: currentPlanName,
+                      date: formatDate(subscription.currentPeriodEnd),
+                      count: activeEntitlements.length,
+                    })
+                  : t('billing.rcd.cancelLossSummaryNoDate', {
+                      plan: currentPlanName,
+                      count: activeEntitlements.length,
+                    })
+              }}
+            </p>
+            <ul v-if="visibleLostEntitlements.length > 0" class="flex flex-wrap gap-1.5">
+              <li
+                v-for="item in visibleLostEntitlements"
+                :key="item.id"
+                class="rounded-md border border-border bg-background px-2 py-0.5 font-mono text-xs text-foreground"
+              >
+                {{ item.featureKey }}
+              </li>
+              <li
+                v-if="extraLostEntitlementsCount > 0"
+                class="rounded-md border border-border bg-background px-2 py-0.5 text-xs text-muted-foreground tabular-nums"
+              >
+                {{ t('billing.rcd.cancelLossMoreCount', { count: extraLostEntitlementsCount }) }}
+              </li>
+            </ul>
+            <p class="text-xs text-muted-foreground">
+              {{
+                willCancelAtPeriodEnd && subscription && subscription.currentPeriodEnd
+                  ? t('billing.rcd.cancelLossPeriodEndNote', {
+                      date: formatDate(subscription.currentPeriodEnd),
+                    })
+                  : t('billing.rcd.cancelLossImmediateNote')
+              }}
+            </p>
+          </div>
+
+          <div class="grid gap-2.5 rounded-lg border border-border bg-muted/40 p-3.5">
+            <div class="grid gap-0.5">
+              <p class="text-sm font-semibold text-foreground">
+                {{ t('billing.rcd.cancelAlternativesTitle') }}
+              </p>
+              <p class="text-xs text-muted-foreground">
+                {{ t('billing.rcd.cancelAlternativesDescription') }}
+              </p>
+            </div>
+            <div class="flex flex-wrap gap-2">
+              <Link
+                href="/billing/plans"
+                class="inline-flex min-h-10 items-center justify-center gap-1.5 rounded-md border border-input bg-background px-3 text-sm font-medium text-foreground transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
+                @click="cancelOpen = false"
+              >
+                <Repeat class="size-3.5 shrink-0" aria-hidden="true" />
+                {{ t('billing.rcd.cancelAlternativeSwitchPlan') }}
+              </Link>
+              <Link
+                href="/chat?mode=support"
+                class="inline-flex min-h-10 items-center justify-center gap-1.5 rounded-md border border-input bg-background px-3 text-sm font-medium text-foreground transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
+                @click="cancelOpen = false"
+              >
+                <MessageSquare class="size-3.5 shrink-0" aria-hidden="true" />
+                {{ t('billing.rcd.cancelAlternativeSupport') }}
+              </Link>
+            </div>
+          </div>
+
           <fieldset v-if="canCancelAtPeriodEnd" class="grid gap-2">
             <legend class="text-sm font-medium text-foreground">
               {{ t('billing.subscription.cancelTimingLegend') }}
@@ -518,6 +639,27 @@ function entitlementState(entitlement: EntitlementDto): 'revoked' | 'expired' | 
               {{ t('billing.subscription.cancelImmediateWarning') }}
             </AlertDescription>
           </Alert>
+
+          <div class="grid gap-1.5">
+            <Label for="cancel-reason">{{ t('billing.rcd.cancelReasonLabel') }}</Label>
+            <textarea
+              id="cancel-reason"
+              v-model="cancelReason"
+              name="reason"
+              rows="3"
+              :maxlength="CANCEL_REASON_MAX_LENGTH"
+              :placeholder="t('billing.rcd.cancelReasonPlaceholder')"
+              class="flex min-h-20 w-full rounded-md border border-input bg-background px-3 py-2 text-base text-foreground shadow-sm transition-colors placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background disabled:cursor-not-allowed disabled:opacity-50 md:text-sm"
+            />
+            <p class="text-end text-xs text-muted-foreground tabular-nums">
+              {{
+                t('billing.rcd.cancelReasonCount', {
+                  count: cancelReason.length,
+                  max: CANCEL_REASON_MAX_LENGTH,
+                })
+              }}
+            </p>
+          </div>
 
           <p v-if="cancelError" class="text-sm font-medium text-destructive" role="alert">
             {{ cancelError }}

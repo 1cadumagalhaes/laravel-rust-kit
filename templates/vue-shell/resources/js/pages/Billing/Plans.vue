@@ -1,20 +1,11 @@
 <script setup lang="ts">
-import { computed, reactive, ref, watch, type Component } from 'vue';
+import { computed, reactive, ref, watch } from 'vue';
 import { Head, Link, router } from '@inertiajs/vue3';
 import {
-  Building2,
   CalendarClock,
   CheckCircle2,
   CircleAlert,
-  CreditCard,
-  ExternalLink,
-  Gift,
-  MinusCircle,
-  QrCode,
-  RefreshCw,
-  Repeat,
-  ShieldCheck,
-  Undo2,
+  Lock,
   X,
 } from 'lucide-vue-next';
 import Alert from '@/components/ui/Alert.vue';
@@ -32,6 +23,7 @@ import Dialog from '@/components/ui/Dialog.vue';
 import Input from '@/components/ui/Input.vue';
 import Label from '@/components/ui/Label.vue';
 import Select from '@/components/ui/Select.vue';
+import BillingSubNav from '@/components/billing/BillingSubNav.vue';
 import AppLayout from '@/layouts/AppLayout.vue';
 import { useI18n } from '@/composables/useI18n';
 import { useShell } from '@/composables/useShell';
@@ -53,39 +45,20 @@ import type {
 } from '@/types/billing';
 
 type TaxIdType = 'cpf' | 'cnpj';
-
-interface CapabilityFlag {
-  flag: keyof Pick<
-    ProviderCapabilities,
-    | 'recurringCard'
-    | 'pixOneTime'
-    | 'pixAutomatico'
-    | 'pixManualRebilling'
-    | 'freeTrials'
-    | 'customerPortal'
-    | 'partialRefunds'
-    | 'cancelAtPeriodEnd'
-    | 'isMerchantOfRecord'
-  >;
-  labelKey: string;
-  icon: Component;
-}
+type BillingIntervalFilter = 'all' | BillingIntervalDto;
 
 interface PlanCard {
   plan: PlanDto;
   price: PlanPriceDto | null;
 }
 
-const CAPABILITY_FLAGS: CapabilityFlag[] = [
-  { flag: 'recurringCard', labelKey: 'billing.capability.recurringCard', icon: Repeat },
-  { flag: 'pixOneTime', labelKey: 'billing.capability.pixOneTime', icon: QrCode },
-  { flag: 'pixAutomatico', labelKey: 'billing.capability.pixAutomatico', icon: CreditCard },
-  { flag: 'pixManualRebilling', labelKey: 'billing.capability.pixManualRebilling', icon: RefreshCw },
-  { flag: 'freeTrials', labelKey: 'billing.capability.freeTrials', icon: Gift },
-  { flag: 'customerPortal', labelKey: 'billing.capability.customerPortal', icon: ExternalLink },
-  { flag: 'partialRefunds', labelKey: 'billing.capability.partialRefunds', icon: Undo2 },
-  { flag: 'cancelAtPeriodEnd', labelKey: 'billing.capability.cancelAtPeriodEnd', icon: CalendarClock },
-  { flag: 'isMerchantOfRecord', labelKey: 'billing.capability.isMerchantOfRecord', icon: Building2 },
+const INTERVAL_ORDER: readonly BillingIntervalDto[] = [
+  'monthly',
+  'annually',
+  'quarterly',
+  'semiannually',
+  'weekly',
+  'one_time',
 ];
 
 const PAYMENT_METHOD_KEYS: Record<PaymentMethodKindDto, string> = {
@@ -122,10 +95,6 @@ function providerLabel(id: BillingProviderId): string {
 
 function paymentMethodLabel(kind: PaymentMethodKindDto): string {
   return t(PAYMENT_METHOD_KEYS[kind]);
-}
-
-function taxIdPolicyLabel(policy: TaxIdPolicy): string {
-  return t(`billing.taxIdPolicy.${policy}`);
 }
 
 function supportedMethods(capabilities: ProviderCapabilities): PaymentMethodKindDto[] {
@@ -220,35 +189,176 @@ const pricingVariant = computed<string | null>(
   () => activeExperiments.value['pricing_cta_copy'] ?? null,
 );
 
-/**
- * Price used for display. Falls back to any active price when no provider is
- * selected, so the plans grid still renders readable pricing on a deployment
- * without billing adapters.
- */
-function priceFor(plan: PlanDto): PlanPriceDto | null {
-  const provider = selectedProvider.value;
-  if (!provider) {
-    return plan.prices.find((price) => price.active) ?? plan.prices[0] ?? null;
-  }
-  return (
-    plan.prices.find(
-      (price) =>
-        price.active &&
-        price.provider === provider.provider &&
-        price.environment === provider.environment,
-    ) ?? null
-  );
-}
-
 const activePlans = computed(() =>
   [...props.plans]
     .filter((plan) => plan.active)
     .sort((left, right) => left.sortOrder - right.sortOrder),
 );
 
+function activePricesForPlan(plan: PlanDto): PlanPriceDto[] {
+  const provider = selectedProvider.value;
+  if (!provider) {
+    return plan.prices.filter((price) => price.active);
+  }
+  return plan.prices.filter(
+    (price) =>
+      price.active &&
+      price.provider === provider.provider &&
+      price.environment === provider.environment,
+  );
+}
+
+const availableIntervals = computed<BillingIntervalDto[]>(() => {
+  const present = new Set<BillingIntervalDto>();
+  for (const plan of activePlans.value) {
+    for (const price of activePricesForPlan(plan)) {
+      present.add(price.interval);
+    }
+  }
+  return INTERVAL_ORDER.filter((interval) => present.has(interval));
+});
+
+const hasRecurringAndOneTime = computed(() => {
+  const hasOneTime = availableIntervals.value.includes('one_time');
+  const hasRecurring = availableIntervals.value.some((interval) => interval !== 'one_time');
+  return hasOneTime && hasRecurring;
+});
+
+function resolveDefaultInterval(intervals: readonly BillingIntervalDto[]): BillingIntervalFilter {
+  if (intervals.includes('monthly') && intervals.includes('annually')) {
+    return 'annually';
+  }
+  if (intervals.includes('one_time') && intervals.some((interval) => interval !== 'one_time')) {
+    return 'all';
+  }
+  return intervals[0] ?? 'all';
+}
+
+const selectedInterval = ref<BillingIntervalFilter>(
+  resolveDefaultInterval(availableIntervals.value),
+);
+
+watch(availableIntervals, (intervals) => {
+  if (selectedInterval.value === 'all') {
+    if (!intervals.includes('one_time') || !intervals.some((interval) => interval !== 'one_time')) {
+      selectedInterval.value = resolveDefaultInterval(intervals);
+    }
+    return;
+  }
+  if (!intervals.includes(selectedInterval.value)) {
+    selectedInterval.value = resolveDefaultInterval(intervals);
+  }
+});
+
+const intervalToggleOptions = computed<BillingIntervalFilter[]>(() => {
+  if (availableIntervals.value.length <= 1) {
+    return [];
+  }
+  return hasRecurringAndOneTime.value
+    ? [...availableIntervals.value, 'all']
+    : [...availableIntervals.value];
+});
+
+const yearlySavingsPct = computed<number | null>(() => {
+  let maxSavings = 0;
+  for (const plan of activePlans.value) {
+    const prices = activePricesForPlan(plan);
+    const monthlyPrices = prices.filter(
+      (price) => price.interval === 'monthly' && price.amount.minorUnits > 0,
+    );
+    const yearlyPrices = prices.filter(
+      (price) => price.interval === 'annually' && price.amount.minorUnits >= 0,
+    );
+    for (const monthly of monthlyPrices) {
+      const matchingYearly = yearlyPrices.find(
+        (yearly) => yearly.amount.currency === monthly.amount.currency,
+      );
+      if (!matchingYearly) {
+        continue;
+      }
+      const baseline = monthly.amount.minorUnits * 12;
+      if (baseline <= 0 || matchingYearly.amount.minorUnits >= baseline) {
+        continue;
+      }
+      const pct = Math.round(((baseline - matchingYearly.amount.minorUnits) / baseline) * 100);
+      if (pct > maxSavings && pct < 100) {
+        maxSavings = pct;
+      }
+    }
+  }
+  return maxSavings > 0 ? maxSavings : null;
+});
+
+function providerPillLabel(entry: ProviderCapabilityDto): string {
+  const sameProviderCount = props.providers.filter(
+    (item) => item.provider === entry.provider,
+  ).length;
+  const name = providerLabel(entry.provider);
+  return sameProviderCount > 1 ? `${name} · ${entry.environment}` : name;
+}
+
+/**
+ * Price used for display and checkout. Respects the selected billing cycle,
+ * falls back gracefully to a plan's available price (e.g., one-time PWYW) so
+ * no plan disappears, and falls back to any active price when no provider is
+ * configured.
+ */
+function priceFor(plan: PlanDto): PlanPriceDto | null {
+  const provider = selectedProvider.value;
+  if (!provider) {
+    const active = plan.prices.filter((price) => price.active);
+    const pool = active.length > 0 ? active : plan.prices;
+    if (selectedInterval.value !== 'all') {
+      const exact = pool.find((price) => price.interval === selectedInterval.value);
+      if (exact) {
+        return exact;
+      }
+    }
+    return pool[0] ?? null;
+  }
+  const matching = activePricesForPlan(plan);
+  if (matching.length === 0) {
+    return null;
+  }
+  if (selectedInterval.value !== 'all') {
+    const exact = matching.find((price) => price.interval === selectedInterval.value);
+    if (exact) {
+      return exact;
+    }
+  }
+  return matching[0] ?? null;
+}
+
 const planCards = computed<PlanCard[]>(() =>
   activePlans.value.map((plan) => ({ plan, price: priceFor(plan) })),
 );
+
+const paidPlanCards = computed<PlanCard[]>(() =>
+  planCards.value.filter((card) => !card.plan.isFree),
+);
+
+const freePlanCards = computed<PlanCard[]>(() =>
+  planCards.value.filter((card) => card.plan.isFree),
+);
+
+const showFreeStrip = computed(
+  () => paidPlanCards.value.length > 0 && freePlanCards.value.length > 0,
+);
+
+const displayedMainPlanCards = computed<PlanCard[]>(() =>
+  showFreeStrip.value ? paidPlanCards.value : planCards.value,
+);
+
+function featureEmphasisClass(index: number, total: number): string {
+  if (index === 0 || (total > 1 && index === total - 1)) {
+    return 'font-medium text-foreground';
+  }
+  return 'text-muted-foreground';
+}
+
+function intervalToggleLabel(option: BillingIntervalFilter): string {
+  return t(`billing.rcd.interval.${option}`);
+}
 
 function intervalLabel(interval: BillingIntervalDto): string {
   return t(`billing.interval.${interval}`);
@@ -460,6 +570,38 @@ const experimentPlanKey = computed<string | null>(() => {
   return (pro ?? paid[0])?.planKey ?? null;
 });
 
+/**
+ * Good-Better-Best featured plan: aligns with `experimentPlanKey` when an
+ * experiment is active, picks the middle paid plan when `>=3` paid plans exist,
+ * otherwise prefers `pro` or the highest-value non-free plan.
+ */
+const featuredPlanKey = computed<string | null>(() => {
+  const paid = paidPlanCards.value;
+  if (paid.length === 0) {
+    return null;
+  }
+  if (pricingVariant.value !== null && experimentPlanKey.value !== null) {
+    if (paid.some((card) => card.plan.planKey === experimentPlanKey.value)) {
+      return experimentPlanKey.value;
+    }
+  }
+  if (paid.length >= 3) {
+    return paid[Math.floor(paid.length / 2)]?.plan.planKey ?? null;
+  }
+  const pro = paid.find((card) => card.plan.planKey.toLowerCase().includes('pro'));
+  if (pro) {
+    return pro.plan.planKey;
+  }
+  const byValue = [...paid].sort(
+    (left, right) => (right.price?.amount.minorUnits ?? -1) - (left.price?.amount.minorUnits ?? -1),
+  );
+  return byValue[0]?.plan.planKey ?? null;
+});
+
+function isFeaturedPlan(plan: PlanDto): boolean {
+  return featuredPlanKey.value !== null && plan.planKey === featuredPlanKey.value;
+}
+
 const checkoutEnabled = computed(() => props.providers.length > 0);
 
 function checkoutButtonLabel(card: PlanCard): string {
@@ -507,6 +649,7 @@ const checkoutProcessing = ref(false);
 const checkoutError = ref<string | null>(null);
 const selectedPlan = ref<PlanDto | null>(null);
 const pwywAmountInput = ref('');
+const payerFieldsExpanded = ref(true);
 const pwywSuccessBanner = ref<{ planName: string; formattedAmount: string } | null>(null);
 
 const selectedPrice = computed<PlanPriceDto | null>(() =>
@@ -713,8 +856,11 @@ function openCheckout(plan: PlanDto): void {
   checkoutForm.paymentMethod = selectedMethods.value[0] ?? '';
   checkoutForm.successUrl = `${baseUrl}/billing/subscription`;
   checkoutForm.cancelUrl = `${baseUrl}/billing/plans`;
+  const prefilledEmail = (user.value?.email ?? '').trim();
+  const hasValidPrefilledEmail = prefilledEmail !== '' && prefilledEmail.includes('@');
+  payerFieldsExpanded.value = !hasValidPrefilledEmail;
   checkoutForm.payer = {
-    email: user.value?.email ?? '',
+    email: prefilledEmail,
     name: '',
     taxId: '',
     taxIdType: collectsPayerTaxFields.value ? 'cpf' : null,
@@ -736,6 +882,12 @@ async function submitCheckout(): Promise<void> {
     return;
   }
   const zeroPwyw = isZeroPwywSelected.value;
+  if (!zeroPwyw) {
+    const email = checkoutForm.payer.email.trim();
+    if (email === '' || !email.includes('@')) {
+      payerFieldsExpanded.value = true;
+    }
+  }
   const amountMinorUnits =
     isSelectedPwyw.value && parsedPwywMinor.value !== null
       ? parsedPwywMinor.value
@@ -839,6 +991,8 @@ async function submitCheckout(): Promise<void> {
         </Link>
       </header>
 
+      <BillingSubNav />
+
       <Alert v-if="pwywSuccessBanner" variant="success" role="status" class="items-start">
         <CheckCircle2 class="mt-0.5 size-5 shrink-0 text-success" aria-hidden="true" />
         <div class="grid flex-1 gap-2">
@@ -863,7 +1017,7 @@ async function submitCheckout(): Promise<void> {
               {{ tPwyw('billing.pwyw.successBannerPaymentsLink') }}
             </Link>
             <Link
-              href="/billing/overview"
+              href="/billing"
               class="inline-flex min-h-10 items-center justify-center rounded-md border border-input bg-background px-3 text-sm font-medium text-foreground transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
             >
               {{ tPwyw('billing.pwyw.successBannerOverviewLink') }}
@@ -888,179 +1042,259 @@ async function submitCheckout(): Promise<void> {
         </AlertDescription>
       </Alert>
 
-      <Card v-if="props.providers.length > 0">
-        <CardHeader>
-          <CardTitle as="h2">{{ t('billing.common.provider') }}</CardTitle>
-          <CardDescription>
-            {{ t('billing.plans.providerDescription', { country: props.merchantCountry }) }}
-          </CardDescription>
-        </CardHeader>
-
-        <CardContent class="grid gap-6">
-          <div class="grid gap-2 sm:max-w-sm">
-            <Label for="billing-provider">{{ t('billing.plans.selectProviderLabel') }}</Label>
-            <Select
-              id="billing-provider"
-              v-model="selectedProviderValue"
-              name="provider"
-              :options="providerOptions"
-              :placeholder="t('billing.plans.selectProviderPlaceholder')"
-            />
+      <section class="grid gap-4" aria-labelledby="billing-plans-heading">
+        <div class="flex flex-wrap items-center justify-between gap-3">
+          <div class="flex flex-wrap items-center gap-2">
+            <h2 id="billing-plans-heading" class="text-lg font-semibold tracking-tight">
+              {{ t('nav.plans') }}
+            </h2>
+            <Badge v-if="pixAutoEnabled" variant="info">{{ t('billing.plans.pixAutoBadge') }}</Badge>
+            <Badge v-if="pricingVariant" variant="secondary">
+              {{ t('billing.plans.experimentBadge', { variant: pricingVariant }) }}
+            </Badge>
           </div>
 
-          <div v-if="selectedProvider && capabilities" class="grid gap-3">
-            <div class="flex flex-wrap items-center gap-2">
-              <Badge variant="secondary">
-                <Building2 class="size-3.5 shrink-0" aria-hidden="true" />
-                {{ selectedProvider.environment }}
-              </Badge>
-              <Badge v-if="capabilities.isMerchantOfRecord" variant="info">
-                <Building2 class="size-3.5 shrink-0" aria-hidden="true" />
-                {{ t('billing.provider.merchantOfRecord') }}
-              </Badge>
-              <Badge variant="outline">
-                <ShieldCheck class="size-3.5 shrink-0" aria-hidden="true" />
-                {{ taxIdPolicyLabel(taxIdPolicy) }}
-              </Badge>
-              <Badge :variant="selectedMethods.length > 0 ? 'info' : 'destructive'">
-                <CreditCard class="size-3.5 shrink-0" aria-hidden="true" />
-                {{ t('billing.plans.paymentMethodsCount', { count: selectedMethods.length }) }}
-              </Badge>
+          <div
+            v-if="intervalToggleOptions.length > 0 || props.providers.length > 1"
+            role="region"
+            :aria-label="t('billing.rcd.controlsAria')"
+            class="flex flex-wrap items-center gap-2"
+          >
+            <div
+              v-if="intervalToggleOptions.length > 0"
+              role="group"
+              :aria-label="t('billing.rcd.intervalGroupAria')"
+              class="inline-flex flex-wrap items-center gap-1 rounded-lg border border-border bg-muted/40 p-1"
+            >
+              <button
+                v-for="option in intervalToggleOptions"
+                :key="option"
+                type="button"
+                :aria-pressed="selectedInterval === option"
+                class="inline-flex min-h-10 items-center gap-1.5 whitespace-nowrap rounded-md px-3 text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
+                :class="
+                  selectedInterval === option
+                    ? 'bg-background font-semibold text-foreground'
+                    : 'text-muted-foreground hover:text-foreground'
+                "
+                @click="selectedInterval = option"
+              >
+                <span>{{ intervalToggleLabel(option) }}</span>
+                <Badge
+                  v-if="option === 'annually' && yearlySavingsPct !== null"
+                  variant="success"
+                  class="tabular-nums"
+                >
+                  {{ t('billing.rcd.saveBadge', { pct: yearlySavingsPct }) }}
+                </Badge>
+              </button>
             </div>
 
-            <Alert
-              v-if="selectedProvider.provider === 'polar' && capabilities.isMerchantOfRecord"
-              variant="info"
-              role="note"
+            <div
+              v-if="props.providers.length > 1 && props.providers.length <= 5"
+              role="group"
+              :aria-label="t('billing.rcd.providerGroupAria')"
+              class="inline-flex flex-wrap items-center gap-1 rounded-lg border border-border bg-muted/40 p-1"
             >
-              <Building2 class="mt-0.5 size-4 shrink-0 text-info" aria-hidden="true" />
-              <AlertDescription>
-                {{ t('billing.provider.polarBrazilNote') }}
-              </AlertDescription>
-            </Alert>
+              <button
+                v-for="entry in props.providers"
+                :key="providerKey(entry)"
+                type="button"
+                :aria-pressed="selectedProviderValue === providerKey(entry)"
+                class="inline-flex min-h-10 items-center whitespace-nowrap rounded-md px-3 text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
+                :class="
+                  selectedProviderValue === providerKey(entry)
+                    ? 'bg-background font-semibold text-foreground'
+                    : 'text-muted-foreground hover:text-foreground'
+                "
+                @click="selectedProviderValue = providerKey(entry)"
+              >
+                {{ providerPillLabel(entry) }}
+              </button>
+            </div>
 
-            <ul class="flex flex-wrap gap-2">
-              <li v-for="entry in CAPABILITY_FLAGS" :key="entry.flag">
-                <Badge :variant="capabilities[entry.flag] ? 'success' : 'outline'">
-                  <component
-                    :is="capabilities[entry.flag] ? CheckCircle2 : MinusCircle"
-                    class="size-3.5 shrink-0"
-                    aria-hidden="true"
-                  />
-                  <component :is="entry.icon" class="size-3.5 shrink-0" aria-hidden="true" />
-                  <span>
-                    {{ capabilities[entry.flag] ? '' : `${t('billing.capability.noPrefix')} ` }}{{ t(entry.labelKey) }}
-                  </span>
-                </Badge>
-              </li>
-            </ul>
+            <div v-else-if="props.providers.length > 5" class="min-w-44">
+              <Label for="billing-provider" class="sr-only">
+                {{ t('billing.plans.selectProviderLabel') }}
+              </Label>
+              <Select
+                id="billing-provider"
+                v-model="selectedProviderValue"
+                name="provider"
+                :options="providerOptions"
+                :placeholder="t('billing.plans.selectProviderPlaceholder')"
+              />
+            </div>
           </div>
-        </CardContent>
-      </Card>
-
-      <section class="grid gap-4" aria-labelledby="billing-plans-heading">
-        <div class="flex flex-wrap items-center gap-2">
-          <h2 id="billing-plans-heading" class="text-lg font-semibold tracking-tight">
-            {{ t('nav.plans') }}
-          </h2>
-          <Badge v-if="pixAutoEnabled" variant="info">{{ t('billing.plans.pixAutoBadge') }}</Badge>
-          <Badge v-if="pricingVariant" variant="secondary">
-            {{ t('billing.plans.experimentBadge', { variant: pricingVariant }) }}
-          </Badge>
         </div>
 
         <p v-if="activePlans.length === 0" class="text-sm text-muted-foreground">
           {{ t('common.empty') }}
         </p>
 
-        <div v-else class="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
-          <Card v-for="card in planCards" :key="card.plan.id">
-            <CardHeader>
-              <div class="flex flex-wrap items-center gap-2">
-                <CardTitle as="h3">{{ card.plan.name }}</CardTitle>
-                <Badge v-if="isCurrentPlan(card.plan)" variant="success">
-                  <CheckCircle2 class="size-3.5 shrink-0" aria-hidden="true" />
-                  {{ t('billing.common.currentPlan') }}
-                </Badge>
-                <Badge v-if="isUnlockedOneTimePlan(card)" variant="success">
-                  <CheckCircle2 class="size-3.5 shrink-0" aria-hidden="true" />
-                  {{ tPwyw('billing.pwyw.unlockedBadge') }}
-                </Badge>
-                <Badge v-if="isPwywPrice(card.price)" variant="info">
-                  {{ tPwyw('billing.pwyw.badge') }}
-                </Badge>
-              </div>
-              <CardDescription>{{ card.plan.description ?? '' }}</CardDescription>
-            </CardHeader>
+        <template v-else>
+          <div class="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
+            <Card
+              v-for="card in displayedMainPlanCards"
+              :key="card.plan.id"
+              class="flex flex-col"
+              :class="
+                isFeaturedPlan(card.plan)
+                  ? 'border-primary shadow-none ring-1 ring-primary/20'
+                  : undefined
+              "
+            >
+              <CardHeader>
+                <div class="flex flex-wrap items-center gap-2">
+                  <CardTitle as="h3">{{ card.plan.name }}</CardTitle>
+                  <Badge v-if="isFeaturedPlan(card.plan)" variant="default">
+                    {{ t('billing.rcd.mostPopular') }}
+                  </Badge>
+                  <Badge v-if="isCurrentPlan(card.plan)" variant="success">
+                    <CheckCircle2 class="size-3.5 shrink-0" aria-hidden="true" />
+                    {{ t('billing.common.currentPlan') }}
+                  </Badge>
+                  <Badge v-if="isUnlockedOneTimePlan(card)" variant="success">
+                    <CheckCircle2 class="size-3.5 shrink-0" aria-hidden="true" />
+                    {{ tPwyw('billing.pwyw.unlockedBadge') }}
+                  </Badge>
+                  <Badge v-if="isPwywPrice(card.price)" variant="info">
+                    {{ tPwyw('billing.pwyw.badge') }}
+                  </Badge>
+                </div>
+                <CardDescription>{{ card.plan.description ?? '' }}</CardDescription>
+              </CardHeader>
 
-            <CardContent class="grid gap-4">
-              <div class="grid gap-1">
-                <template v-if="card.price">
-                  <p class="flex flex-wrap items-baseline gap-2">
-                    <span class="text-2xl font-semibold tabular-nums">
-                      {{ formatMoney(card.price.amount) }}
-                    </span>
-                    <span class="text-sm text-muted-foreground">
-                      {{ intervalLabel(card.price.interval) }}
-                    </span>
+              <CardContent class="grid flex-1 gap-4">
+                <div class="grid gap-1">
+                  <template v-if="card.price">
+                    <p class="flex flex-wrap items-baseline gap-2">
+                      <span class="text-2xl font-semibold tabular-nums">
+                        {{ formatMoney(card.price.amount) }}
+                      </span>
+                      <span class="text-sm text-muted-foreground">
+                        {{ intervalLabel(card.price.interval) }}
+                      </span>
+                    </p>
+                    <p
+                      v-if="isPwywPrice(card.price)"
+                      class="text-xs text-muted-foreground tabular-nums"
+                    >
+                      {{
+                        tPwyw('billing.pwyw.suggestedFrom', {
+                          min: formatMoney({
+                            minorUnits: card.price.minAmountMinor,
+                            currency: card.price.amount.currency,
+                          }),
+                        })
+                      }}
+                    </p>
+                  </template>
+                  <p v-else-if="card.plan.isFree" class="text-2xl font-semibold tabular-nums">
+                    {{ t('billing.common.free') }}
                   </p>
-                  <p
-                    v-if="isPwywPrice(card.price)"
-                    class="text-xs text-muted-foreground tabular-nums"
+                  <p v-else class="text-sm text-muted-foreground">
+                    {{ t('billing.plans.notAvailableFromProvider') }}
+                  </p>
+                </div>
+
+                <ul v-if="card.plan.features.length > 0" class="grid gap-2">
+                  <li
+                    v-for="(feature, featureIndex) in card.plan.features"
+                    :key="feature"
+                    class="flex items-start gap-2 text-sm"
+                    :class="featureEmphasisClass(featureIndex, card.plan.features.length)"
                   >
-                    {{
-                      tPwyw('billing.pwyw.suggestedFrom', {
-                        min: formatMoney({
-                          minorUnits: card.price.minAmountMinor,
-                          currency: card.price.amount.currency,
-                        }),
-                      })
-                    }}
-                  </p>
-                </template>
-                <p v-else-if="card.plan.isFree" class="text-2xl font-semibold tabular-nums">
-                  {{ t('billing.common.free') }}
+                    <CheckCircle2
+                      class="mt-0.5 size-4 shrink-0"
+                      :class="
+                        featureIndex === 0 ||
+                        (card.plan.features.length > 1 &&
+                          featureIndex === card.plan.features.length - 1)
+                          ? 'text-success'
+                          : 'text-muted-foreground'
+                      "
+                      aria-hidden="true"
+                    />
+                    <span>{{ feature }}</span>
+                  </li>
+                </ul>
+              </CardContent>
+
+              <CardFooter class="mt-auto flex-col items-stretch gap-2">
+                <Button
+                  v-if="card.price && !card.plan.isFree"
+                  :variant="isFeaturedPlan(card.plan) ? 'default' : 'outline'"
+                  :disabled="!canOpenCard(card) || (!isPwywPrice(card.price) && isCurrentPlan(card.plan))"
+                  @click="openCheckout(card.plan)"
+                >
+                  {{ checkoutButtonLabel(card) }}
+                  <span class="sr-only">{{ card.plan.name }}</span>
+                </Button>
+                <Button v-else-if="card.plan.isFree" variant="outline" disabled>
+                  {{ t('billing.common.included') }}
+                </Button>
+                <Button v-else variant="outline" disabled>
+                  {{ t('billing.common.unavailable') }}
+                </Button>
+                <p
+                  v-if="!card.plan.isFree && !canCheckout && !isZeroEligiblePwyw(card.price)"
+                  class="text-xs text-muted-foreground"
+                >
+                  {{ t('billing.plans.noProviderCheckoutHint') }}
                 </p>
-                <p v-else class="text-sm text-muted-foreground">
-                  {{ t('billing.plans.notAvailableFromProvider') }}
+              </CardFooter>
+            </Card>
+          </div>
+
+          <div
+            v-if="showFreeStrip"
+            class="grid gap-3 rounded-xl border border-border bg-muted/30 p-4 sm:p-5"
+          >
+            <div class="grid gap-0.5">
+              <h3 class="text-sm font-semibold text-foreground">
+                {{ t('billing.rcd.freeStripHeading') }}
+              </h3>
+              <p class="text-xs text-muted-foreground">
+                {{ t('billing.rcd.freeStripDescription') }}
+              </p>
+            </div>
+
+            <div
+              v-for="card in freePlanCards"
+              :key="card.plan.id"
+              class="flex flex-col gap-3 border-t border-border pt-3 sm:flex-row sm:items-center sm:justify-between"
+            >
+              <div class="grid gap-1">
+                <div class="flex flex-wrap items-center gap-2">
+                  <p class="text-sm font-semibold text-foreground">{{ card.plan.name }}</p>
+                  <Badge variant="outline">{{ t('billing.common.free') }}</Badge>
+                  <Badge v-if="isCurrentPlan(card.plan)" variant="success">
+                    <CheckCircle2 class="size-3.5 shrink-0" aria-hidden="true" />
+                    {{ t('billing.common.currentPlan') }}
+                  </Badge>
+                </div>
+                <p v-if="card.plan.description" class="text-xs text-muted-foreground">
+                  {{ card.plan.description }}
+                </p>
+                <p v-if="card.plan.features.length > 0" class="text-xs text-muted-foreground">
+                  {{ card.plan.features.join(' · ') }}
                 </p>
               </div>
-
-              <ul v-if="card.plan.features.length > 0" class="grid gap-2">
-                <li
-                  v-for="feature in card.plan.features"
-                  :key="feature"
-                  class="flex items-start gap-2 text-sm"
-                >
-                  <CheckCircle2 class="mt-0.5 size-4 shrink-0 text-success" aria-hidden="true" />
-                  <span>{{ feature }}</span>
-                </li>
-              </ul>
-            </CardContent>
-
-            <CardFooter class="flex-col items-stretch gap-2">
-              <Button
-                v-if="card.price && !card.plan.isFree"
-                :disabled="!canOpenCard(card) || (!isPwywPrice(card.price) && isCurrentPlan(card.plan))"
-                @click="openCheckout(card.plan)"
-              >
-                {{ checkoutButtonLabel(card) }}
-                <span class="sr-only">{{ card.plan.name }}</span>
-              </Button>
-              <Button v-else-if="card.plan.isFree" variant="outline" disabled>
+              <Button variant="outline" disabled class="shrink-0 sm:self-center">
                 {{ t('billing.common.included') }}
               </Button>
-              <Button v-else variant="outline" disabled>
-                {{ t('billing.common.unavailable') }}
-              </Button>
-              <p
-                v-if="!card.plan.isFree && !canCheckout && !isZeroEligiblePwyw(card.price)"
-                class="text-xs text-muted-foreground"
-              >
-                {{ t('billing.plans.noProviderCheckoutHint') }}
-              </p>
-            </CardFooter>
-          </Card>
+            </div>
+          </div>
+        </template>
+
+        <div v-if="props.providers.length > 0" class="flex justify-start">
+          <Link
+            href="/billing"
+            class="inline-flex min-h-10 items-center rounded-sm text-xs font-medium text-muted-foreground underline-offset-4 transition-colors hover:text-foreground hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
+          >
+            {{ t('billing.rcd.providerTechnicalLink') }}
+          </Link>
         </div>
       </section>
 
@@ -1205,8 +1439,34 @@ async function submitCheckout(): Promise<void> {
           </Alert>
 
           <div v-if="!isZeroPwywSelected" class="grid gap-2">
-            <Label for="checkout-payment-method">{{ t('billing.plans.paymentMethodLabel') }}</Label>
+            <Label :for="paymentMethodOptions.length > 5 ? 'checkout-payment-method' : undefined">
+              {{ t('billing.plans.paymentMethodLabel') }}
+            </Label>
+            <div
+              v-if="paymentMethodOptions.length > 0 && paymentMethodOptions.length <= 5"
+              role="group"
+              :aria-label="t('billing.rcd.paymentMethodGroupAria')"
+              class="flex flex-wrap gap-2"
+            >
+              <button
+                v-for="option in paymentMethodOptions"
+                :key="option.value"
+                type="button"
+                :aria-pressed="checkoutForm.paymentMethod === option.value"
+                :disabled="checkoutProcessing"
+                class="inline-flex min-h-10 items-center rounded-md border px-3 text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background disabled:pointer-events-none disabled:opacity-50"
+                :class="
+                  checkoutForm.paymentMethod === option.value
+                    ? 'border-primary bg-primary text-primary-foreground'
+                    : 'border-input bg-background text-foreground hover:bg-accent hover:text-accent-foreground'
+                "
+                @click="checkoutForm.paymentMethod = option.value as PaymentMethodKindDto"
+              >
+                {{ option.label }}
+              </button>
+            </div>
             <Select
+              v-else
               id="checkout-payment-method"
               v-model="checkoutForm.paymentMethod"
               name="payment_method"
@@ -1216,43 +1476,63 @@ async function submitCheckout(): Promise<void> {
             />
           </div>
 
-          <div class="grid gap-2">
-            <Label for="checkout-email">{{ t('auth.email') }}</Label>
-            <Input
-              id="checkout-email"
-              v-model="checkoutForm.payer.email"
-              type="email"
-              name="email"
-              inputmode="email"
-              autocomplete="email"
-              autocapitalize="none"
-              spellcheck="false"
-              :required="!isZeroPwywSelected"
-              :aria-describedby="isZeroPwywSelected ? 'checkout-email-optional-hint' : undefined"
-            />
-            <p
-              v-if="isZeroPwywSelected"
-              id="checkout-email-optional-hint"
-              class="text-xs text-muted-foreground"
-            >
-              {{ tPwyw('billing.pwyw.emailOptionalHint') }}
+          <div
+            v-if="!payerFieldsExpanded && checkoutForm.payer.email.trim() !== ''"
+            class="flex items-center justify-between gap-2 rounded-lg border border-border bg-muted/30 px-3 py-2 text-sm"
+          >
+            <p class="min-w-0 truncate text-foreground">
+              {{ t('billing.rcd.checkoutPayerSummary', { email: checkoutForm.payer.email }) }}
             </p>
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              class="shrink-0"
+              @click="payerFieldsExpanded = true"
+            >
+              {{ t('billing.rcd.checkoutPayerEdit') }}
+            </Button>
           </div>
 
-          <div class="grid gap-2">
-            <Label for="checkout-name">{{ isZeroPwywSelected ? tPwyw('billing.pwyw.nameOptional') : t('billing.plans.nameOptional') }}</Label>
-            <Input
-              id="checkout-name"
-              :model-value="checkoutForm.payer.name ?? ''"
-              name="name"
-              autocomplete="name"
-              @update:model-value="
-                (value) => {
-                  checkoutForm.payer.name = String(value);
-                }
-              "
-            />
-          </div>
+          <template v-else>
+            <div class="grid gap-2">
+              <Label for="checkout-email">{{ t('auth.email') }}</Label>
+              <Input
+                id="checkout-email"
+                v-model="checkoutForm.payer.email"
+                type="email"
+                name="email"
+                inputmode="email"
+                autocomplete="email"
+                autocapitalize="none"
+                spellcheck="false"
+                :required="!isZeroPwywSelected"
+                :aria-describedby="isZeroPwywSelected ? 'checkout-email-optional-hint' : undefined"
+              />
+              <p
+                v-if="isZeroPwywSelected"
+                id="checkout-email-optional-hint"
+                class="text-xs text-muted-foreground"
+              >
+                {{ tPwyw('billing.pwyw.emailOptionalHint') }}
+              </p>
+            </div>
+
+            <div class="grid gap-2">
+              <Label for="checkout-name">{{ isZeroPwywSelected ? tPwyw('billing.pwyw.nameOptional') : t('billing.plans.nameOptional') }}</Label>
+              <Input
+                id="checkout-name"
+                :model-value="checkoutForm.payer.name ?? ''"
+                name="name"
+                autocomplete="name"
+                @update:model-value="
+                  (value) => {
+                    checkoutForm.payer.name = String(value);
+                  }
+                "
+              />
+            </div>
+          </template>
 
           <fieldset
             v-if="collectsPayerTaxFields && !isZeroPwywSelected"
@@ -1272,8 +1552,34 @@ async function submitCheckout(): Promise<void> {
 
             <div class="grid gap-4 sm:grid-cols-2">
               <div class="grid gap-2">
-                <Label for="checkout-tax-id-type">{{ t('billing.plans.taxIdTypeLabel') }}</Label>
+                <Label :for="taxIdTypeOptions.length > 5 ? 'checkout-tax-id-type' : undefined">
+                  {{ t('billing.plans.taxIdTypeLabel') }}
+                </Label>
+                <div
+                  v-if="taxIdTypeOptions.length <= 5"
+                  role="group"
+                  :aria-label="t('billing.rcd.taxIdTypeGroupAria')"
+                  class="flex flex-wrap gap-2"
+                >
+                  <button
+                    v-for="option in taxIdTypeOptions"
+                    :key="option.value"
+                    type="button"
+                    :aria-pressed="(checkoutForm.payer.taxIdType ?? 'cpf') === option.value"
+                    :disabled="checkoutProcessing"
+                    class="inline-flex min-h-10 items-center rounded-md border px-3 text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background disabled:pointer-events-none disabled:opacity-50"
+                    :class="
+                      (checkoutForm.payer.taxIdType ?? 'cpf') === option.value
+                        ? 'border-primary bg-primary text-primary-foreground'
+                        : 'border-input bg-background text-foreground hover:bg-accent hover:text-accent-foreground'
+                    "
+                    @click="setTaxIdType(option.value)"
+                  >
+                    {{ option.label }}
+                  </button>
+                </div>
                 <Select
+                  v-else
                   id="checkout-tax-id-type"
                   :model-value="checkoutForm.payer.taxIdType ?? 'cpf'"
                   name="tax_id_type"
@@ -1348,14 +1654,26 @@ async function submitCheckout(): Promise<void> {
             {{ checkoutError }}
           </p>
 
-          <div class="flex flex-wrap justify-end gap-2">
-            <Button variant="outline" @click="checkoutOpen = false">{{ t('common.cancel') }}</Button>
-            <Button
-              type="submit"
-              :disabled="!canSubmitCheckout"
-            >
-              {{ submitButtonLabel }}
-            </Button>
+          <div class="grid gap-2">
+            <div class="flex flex-wrap justify-end gap-2">
+              <Button variant="outline" @click="checkoutOpen = false">{{ t('common.cancel') }}</Button>
+              <Button
+                type="submit"
+                :disabled="!canSubmitCheckout"
+              >
+                {{ submitButtonLabel }}
+              </Button>
+            </div>
+            <p class="flex items-center justify-end gap-1.5 text-xs text-muted-foreground">
+              <Lock class="size-3.5 shrink-0" aria-hidden="true" />
+              <span>
+                {{
+                  isZeroPwywSelected
+                    ? t('billing.rcd.ctaClickTriggerFree')
+                    : t('billing.rcd.ctaClickTriggerPaid')
+                }}
+              </span>
+            </p>
           </div>
         </form>
       </Dialog>

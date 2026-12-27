@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { type Component } from 'vue';
-import { Head } from '@inertiajs/vue3';
+import { Head, Link } from '@inertiajs/vue3';
 import {
   CircleCheck,
   CircleX,
@@ -18,6 +18,7 @@ import CardDescription from '@/components/ui/CardDescription.vue';
 import CardHeader from '@/components/ui/CardHeader.vue';
 import CardTitle from '@/components/ui/CardTitle.vue';
 import Table from '@/components/ui/Table.vue';
+import BillingSubNav from '@/components/billing/BillingSubNav.vue';
 import AppLayout from '@/layouts/AppLayout.vue';
 import { useI18n } from '@/composables/useI18n';
 import type {
@@ -74,6 +75,8 @@ function providerLabel(id: BillingProviderId): string {
         <p class="text-sm text-muted-foreground">{{ t('billing.payments.description') }}</p>
       </header>
 
+      <BillingSubNav />
+
       <Card>
         <CardHeader>
           <CardTitle as="h2">{{ t('billing.payments.historyTitle') }}</CardTitle>
@@ -91,13 +94,21 @@ function providerLabel(id: BillingProviderId): string {
         <CardContent class="grid gap-4">
           <div
             v-if="props.payments.length === 0"
-            class="flex flex-col items-center gap-2 rounded-lg border border-dashed border-border px-6 py-10 text-center"
+            class="flex flex-col items-center gap-3 rounded-lg border border-dashed border-border px-6 py-10 text-center"
           >
             <ReceiptText class="size-6 text-muted-foreground" aria-hidden="true" />
-            <p class="text-sm font-medium">{{ t('billing.payments.emptyTitle') }}</p>
-            <p class="text-sm text-muted-foreground">
-              {{ t('billing.payments.emptyDescription') }}
-            </p>
+            <div class="grid gap-1">
+              <p class="text-sm font-medium">{{ t('billing.payments.emptyTitle') }}</p>
+              <p class="text-sm text-muted-foreground">
+                {{ t('billing.payments.emptyDescription') }}
+              </p>
+            </div>
+            <Link
+              href="/billing/plans"
+              class="mt-1 inline-flex min-h-10 items-center justify-center rounded-md bg-primary px-4 text-sm font-medium text-primary-foreground transition-colors hover:bg-primary/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
+            >
+              {{ t('billing.rcd.paymentsEmptyCta') }}
+            </Link>
           </div>
 
           <Table v-else :caption="t('billing.payments.caption')">

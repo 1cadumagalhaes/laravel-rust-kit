@@ -25,6 +25,7 @@ import CardContent from '@/components/ui/CardContent.vue';
 import CardDescription from '@/components/ui/CardDescription.vue';
 import CardHeader from '@/components/ui/CardHeader.vue';
 import CardTitle from '@/components/ui/CardTitle.vue';
+import BillingSubNav from '@/components/billing/BillingSubNav.vue';
 import AppLayout from '@/layouts/AppLayout.vue';
 import { useI18n } from '@/composables/useI18n';
 import type {
@@ -121,6 +122,8 @@ const primarySubscription = computed<SubscriptionDto | null>(() => {
           <Badge variant="secondary">{{ props.defaultEnvironment }}</Badge>
         </div>
       </header>
+
+      <BillingSubNav />
 
       <Alert v-if="props.providers.length === 0" variant="warning" role="status">
         <CircleAlert class="mt-0.5 size-5 shrink-0 text-warning" aria-hidden="true" />
