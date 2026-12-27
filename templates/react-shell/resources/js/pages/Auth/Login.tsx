@@ -21,6 +21,7 @@ import {
   Separator,
 } from '@/components/ui';
 import { useI18n } from '@/hooks/useI18n';
+import { useShell } from '@/hooks/useShell';
 import AuthLayout from '@/layouts/AuthLayout';
 import { isValidEmail } from '@/lib/validation';
 import {
@@ -104,6 +105,7 @@ export default function Login({
   status,
 }: LoginPageProps) {
   const { t } = useI18n();
+  const { registrationEnabled } = useShell();
 
   const form = useForm({
     email: '',
@@ -665,7 +667,7 @@ export default function Login({
           ) : null}
         </CardContent>
 
-        {canRegister ? (
+        {canRegister && registrationEnabled ? (
           <CardFooter className="flex-wrap justify-center gap-1 text-sm">
             <span className="text-muted-foreground">{t('auth.noAccount')}</span>
             <Link href="/register" className={inlineLinkClass}>
