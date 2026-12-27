@@ -11,6 +11,7 @@
     Globe,
     HardDrive,
     Home,
+    Inbox,
     KeyRound,
     LayoutDashboard,
     LayoutGrid,
@@ -64,6 +65,7 @@
     globe: Globe,
     bell: Bell,
     'hard-drive': HardDrive,
+    inbox: Inbox,
     link: LinkIcon,
     'folder-kanban': FolderKanban,
     'bar-chart-3': BarChart3,
@@ -107,6 +109,8 @@
     '/admin/flags': 'nav.admin.flags',
     '/admin/audit': 'nav.admin.audit',
     '/admin/jobs': 'nav.admin.jobs',
+    '/admin/leads': 'nav.admin.leads',
+    '/admin/mail': 'nav.admin.mail',
   };
 
   const PERSONAL_SETTINGS_PATHS: readonly string[] = [

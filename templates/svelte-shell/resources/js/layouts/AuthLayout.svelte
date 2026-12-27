@@ -2,7 +2,9 @@
   import { Link } from '@inertiajs/svelte';
   import { Moon, Sun } from '@lucide/svelte';
   import type { Snippet } from 'svelte';
+  import ConsentBanner from '@/components/privacy/ConsentBanner.svelte';
   import FlashBanner from '@/components/shell/FlashBanner.svelte';
+  import PublicFooter from '@/components/shell/PublicFooter.svelte';
   import Button from '@/components/ui/Button.svelte';
   import { useI18n } from '@/lib/i18n.svelte';
   import { useShell } from '@/lib/shell.svelte';
@@ -72,4 +74,8 @@
       {@render children?.()}
     </div>
   </main>
+
+  <PublicFooter />
 </div>
+
+<ConsentBanner />
