@@ -1,6 +1,16 @@
 import { useState } from 'react';
 import { Head, router } from '@inertiajs/react';
-import { Download } from 'lucide-react';
+import { Download, X } from 'lucide-react';
+import {
+  CohortHeatmapChart,
+  RankedBarChart,
+  SegmentedShareBar,
+  TimeSeriesChart,
+  computeDeltaBadge,
+  formatCompactCount,
+  formatCompactMoney,
+  formatSharePct,
+} from '@/components/charts';
 import {
   Badge,
   Button,
@@ -14,36 +24,44 @@ import {
   Table,
   type SelectOption,
 } from '@/components/ui';
-import { AreaLineChart, type AreaLinePoint } from '@/components/charts/AreaLineChart';
-import { BarBreakdownChart, type BarBreakdownItem } from '@/components/charts/BarBreakdownChart';
 import { useI18n } from '@/hooks/useI18n';
 import AppLayout from '@/layouts/AppLayout';
+import { minorUnitExponent } from '@/lib/i18n';
+import { useChartI18n } from '@/lib/i18n-charts';
 import { cn } from '@/lib/utils';
-import type { AnalyticsPageProps } from '@/types/pages';
+import type {
+  AnalyticsPageV12Props,
+  DeltaBadgeModel,
+  RankedBarItem,
+  SegmentedShareItem,
+  TimeSeriesPoint,
+} from '@/types/charts';
 
 type TimeseriesMetric = 'revenueMinor' | 'activeUsers' | 'conversions';
-type BadgeVariant = 'default' | 'secondary' | 'outline' | 'success' | 'warning';
 
-interface KpiCard {
+interface KpiTileItem {
+  key: string;
   label: string;
   value: string;
+  tooltip: string;
+  directionCue?: string;
+  delta: DeltaBadgeModel;
 }
 
-interface MetricTab {
-  id: TimeseriesMetric;
-  label: string;
+interface ExperimentReadout {
+  kind: 'small-sample' | 'winner' | 'none';
+  winnerKey?: string;
+  liftLabel?: string;
 }
 
-function formatPct(value: number): string {
-  return `${Number.isFinite(value) ? value.toFixed(1) : '0.0'}%`;
-}
+const DEFAULT_FILTERS: AnalyticsPageV12Props['filters'] = {
+  range: '30d',
+  provider: 'all',
+  granularity: 'daily',
+};
 
-function clampPct(value: number): number {
-  if (!Number.isFinite(value)) {
-    return 0;
-  }
-  return Math.min(100, Math.max(0, value));
-}
+const SMALL_SAMPLE_EXPOSURE_THRESHOLD = 100;
+const MIN_VARIANT_EXPOSURE_THRESHOLD = 10;
 
 function providerLabel(provider: string): string {
   switch (provider) {
@@ -60,21 +78,42 @@ function providerLabel(provider: string): string {
   }
 }
 
-function cohortTint(pct: number): string {
-  const alpha = Math.round(clampPct(pct) * 0.35);
-  return `color-mix(in srgb, var(--primary) ${alpha}%, transparent)`;
+function deltaToneClass(tone: DeltaBadgeModel['tone']): string {
+  switch (tone) {
+    case 'positive':
+      return 'bg-success/10 text-success';
+    case 'negative':
+      return 'bg-destructive/10 text-destructive';
+    case 'neutral':
+    default:
+      return 'bg-muted text-muted-foreground';
+  }
 }
 
 function variantMaxRate(
-  variants: AnalyticsPageProps['experiments'][number]['variants'],
+  variants: AnalyticsPageV12Props['experiments'][number]['variants'],
 ): number {
   let max = 0;
   for (const variant of variants) {
-    if (variant.conversionRatePct > max) {
+    if (Number.isFinite(variant.conversionRatePct) && variant.conversionRatePct > max) {
       max = variant.conversionRatePct;
     }
   }
   return max > 0 ? max : 1;
+}
+
+function variantBarWidth(
+  ratePct: number,
+  variants: AnalyticsPageV12Props['experiments'][number]['variants'],
+): string {
+  if (!Number.isFinite(ratePct) || ratePct <= 0) {
+    return '0%';
+  }
+  const ratio = (ratePct / variantMaxRate(variants)) * 100;
+  if (!Number.isFinite(ratio)) {
+    return '0%';
+  }
+  return `${Math.min(100, Math.max(0, ratio))}%`;
 }
 
 function csvEscape(raw: string | number): string {
@@ -87,8 +126,9 @@ function csvEscape(raw: string | number): string {
   return formulaSafe;
 }
 
-export default function Analytics(props: AnalyticsPageProps) {
-  const { t, formatMoney, formatNumber } = useI18n();
+export default function Analytics(props: AnalyticsPageV12Props) {
+  const { locale, t, formatDate, formatMoney, formatNumber } = useI18n();
+  const { tc } = useChartI18n();
 
   const [activeMetric, setActiveMetric] = useState<TimeseriesMetric>('revenueMinor');
 
@@ -112,13 +152,47 @@ export default function Analytics(props: AnalyticsPageProps) {
     { value: 'weekly', label: t('analytics.filters.weekly') },
   ];
 
-  const metricTabs: MetricTab[] = [
+  const metricTabs: { id: TimeseriesMetric; label: string }[] = [
     { id: 'revenueMinor', label: t('analytics.charts.metricRevenue') },
     { id: 'activeUsers', label: t('analytics.charts.metricUsers') },
     { id: 'conversions', label: t('analytics.charts.metricConversions') },
   ];
 
-  function updateFilters(patch: Partial<AnalyticsPageProps['filters']>): void {
+  const formattedDataAsOfTime = props.dataAsOf
+    ? formatDate(props.dataAsOf, { hour: '2-digit', minute: '2-digit' })
+    : '';
+
+  const formattedDataAsOfFull = props.dataAsOf ? formatDate(props.dataAsOf) : '';
+
+  const freshnessLabel =
+    formattedDataAsOfTime !== ''
+      ? tc('charts.freshness.updatedAt', { time: formattedDataAsOfTime })
+      : tc('charts.freshness.updatedNow');
+
+  const freshnessTooltip =
+    formattedDataAsOfFull !== ''
+      ? tc('charts.freshness.dataAsOfTooltip', { time: formattedDataAsOfFull })
+      : undefined;
+
+  const moneyMinBase = 5 * 10 ** minorUnitExponent(props.kpis.currency);
+
+  const hasActiveFilters =
+    props.filters.provider !== DEFAULT_FILTERS.provider ||
+    props.filters.range !== DEFAULT_FILTERS.range ||
+    props.filters.granularity !== DEFAULT_FILTERS.granularity;
+
+  const selectedProviderId: string | null =
+    props.filters.provider === 'all' ? null : props.filters.provider;
+
+  const activeRangeLabel =
+    rangeOptions.find((option) => option.value === props.filters.range)?.label ??
+    props.filters.range;
+
+  const activeGranularityLabel =
+    granularityOptions.find((option) => option.value === props.filters.granularity)?.label ??
+    props.filters.granularity;
+
+  function updateFilters(patch: Partial<AnalyticsPageV12Props['filters']>): void {
     const next = {
       range: patch.range ?? props.filters.range,
       provider: patch.provider ?? props.filters.provider,
@@ -127,8 +201,23 @@ export default function Analytics(props: AnalyticsPageProps) {
     router.get('/analytics', next, { preserveState: true, preserveScroll: true });
   }
 
+  function resetFilters(): void {
+    updateFilters(DEFAULT_FILTERS);
+  }
+
+  function toggleProviderFilter(item: { id: string }): void {
+    updateFilters({ provider: item.id === props.filters.provider ? 'all' : item.id });
+  }
+
   function formatMoneyValue(minorUnits: number): string {
     return formatMoney({ minorUnits, currency: props.kpis.currency });
+  }
+
+  function formatPct(value: number): string {
+    if (!Number.isFinite(value)) {
+      return '—';
+    }
+    return `${formatNumber(value, { minimumFractionDigits: 1, maximumFractionDigits: 1 })}%`;
   }
 
   function funnelStepLabel(raw: string): string {
@@ -146,7 +235,167 @@ export default function Analytics(props: AnalyticsPageProps) {
     }
   }
 
-  function experimentStatusMeta(status: string): { label: string; variant: BadgeVariant } {
+  function buildDelta(input: {
+    current: number;
+    previous: number | null | undefined;
+    polarity: 'higher-is-better' | 'lower-is-better' | 'neutral';
+    minBase: number;
+    formatPrevious: (prev: number) => string;
+  }): DeltaBadgeModel {
+    return computeDeltaBadge({
+      current: input.current,
+      previous: input.previous,
+      polarity: input.polarity,
+      minBase: input.minBase,
+      formatPrevious: input.formatPrevious,
+      wasLabel: (formattedPrev) => tc('charts.delta.was', { value: formattedPrev }),
+      flatLabel: tc('charts.delta.flat'),
+      over999Label: tc('charts.delta.over999'),
+    });
+  }
+
+  const prev = props.previousKpis;
+
+  const kpiCards: KpiTileItem[] = [
+    {
+      key: 'mrr',
+      label: t('analytics.kpi.mrr'),
+      value: formatMoneyValue(props.kpis.mrrMinor),
+      tooltip: tc('charts.analytics.kpi.mrrTooltip'),
+      delta: buildDelta({
+        current: props.kpis.mrrMinor,
+        previous: prev?.mrrMinor,
+        polarity: 'higher-is-better',
+        minBase: moneyMinBase,
+        formatPrevious: formatMoneyValue,
+      }),
+    },
+    {
+      key: 'arpu',
+      label: t('analytics.kpi.arpu'),
+      value: formatMoneyValue(props.kpis.arpuMinor),
+      tooltip: tc('charts.analytics.kpi.arpuTooltip'),
+      delta: buildDelta({
+        current: props.kpis.arpuMinor,
+        previous: prev?.arpuMinor,
+        polarity: 'higher-is-better',
+        minBase: moneyMinBase,
+        formatPrevious: formatMoneyValue,
+      }),
+    },
+    {
+      key: 'churnRate',
+      label: t('analytics.kpi.churnRate'),
+      value: formatPct(props.kpis.churnRatePct),
+      tooltip: tc('charts.analytics.kpi.churnTooltip'),
+      directionCue: tc('charts.delta.lowerIsBetter'),
+      delta: buildDelta({
+        current: props.kpis.churnRatePct,
+        previous: prev?.churnRatePct,
+        polarity: 'lower-is-better',
+        minBase: 1,
+        formatPrevious: formatPct,
+      }),
+    },
+    {
+      key: 'conversionRate',
+      label: t('analytics.kpi.conversionRate'),
+      value: formatPct(props.kpis.conversionRatePct),
+      tooltip: tc('charts.analytics.kpi.conversionTooltip'),
+      delta: buildDelta({
+        current: props.kpis.conversionRatePct,
+        previous: prev?.conversionRatePct,
+        polarity: 'higher-is-better',
+        minBase: 1,
+        formatPrevious: formatPct,
+      }),
+    },
+    {
+      key: 'activeUsers',
+      label: t('analytics.kpi.activeUsers'),
+      value: formatNumber(props.kpis.activeUsers),
+      tooltip: tc('charts.analytics.kpi.activeUsersTooltip'),
+      delta: buildDelta({
+        current: props.kpis.activeUsers,
+        previous: prev?.activeUsers,
+        polarity: 'higher-is-better',
+        minBase: 5,
+        formatPrevious: (v) => formatNumber(v),
+      }),
+    },
+    {
+      key: 'netRevenue',
+      label: t('analytics.kpi.netRevenue'),
+      value: formatMoneyValue(props.kpis.netRevenueMinor),
+      tooltip: tc('charts.analytics.kpi.netRevenueTooltip'),
+      delta: buildDelta({
+        current: props.kpis.netRevenueMinor,
+        previous: prev?.netRevenueMinor,
+        polarity: 'higher-is-better',
+        minBase: moneyMinBase,
+        formatPrevious: formatMoneyValue,
+      }),
+    },
+  ];
+
+  const timeseriesData: TimeSeriesPoint[] = props.timeseries.map((point) => ({
+    label: point.label,
+    value: point[activeMetric],
+  }));
+
+  const previousTimeseriesData: TimeSeriesPoint[] | undefined =
+    props.previousTimeseries && props.previousTimeseries.length > 0
+      ? props.previousTimeseries.map((point) => ({
+          label: point.label,
+          value: point[activeMetric],
+        }))
+      : undefined;
+
+  const timeseriesFormat = (value: number): string =>
+    activeMetric === 'revenueMinor' ? formatMoneyValue(value) : formatNumber(value);
+
+  const timeseriesAxisTick = (value: number): string =>
+    activeMetric === 'revenueMinor'
+      ? formatCompactMoney(value, props.kpis.currency, locale.locale)
+      : formatCompactCount(value, locale.locale);
+
+  const activeMetricLabel = metricTabs.find((tab) => tab.id === activeMetric)?.label ?? '';
+
+  const funnelItems: RankedBarItem[] = props.funnel.map((step) => ({
+    id: step.step,
+    label: funnelStepLabel(step.step),
+    value: step.count,
+    meta: tc('charts.analytics.funnelStepRate', { rate: formatPct(step.ratePct) }),
+  }));
+
+  const providerShareItems: SegmentedShareItem[] = props.byProvider.map((entry) => ({
+    id: entry.provider,
+    label: providerLabel(entry.provider),
+    value: entry.revenueMinor,
+    sharePct: entry.sharePct,
+    formattedValue: formatMoneyValue(entry.revenueMinor),
+    count: entry.paymentsCount,
+  }));
+
+  const providerBarItems: RankedBarItem[] = props.byProvider.map((entry) => ({
+    id: entry.provider,
+    label: providerLabel(entry.provider),
+    value: entry.revenueMinor,
+    sharePct: entry.sharePct,
+    count: entry.paymentsCount,
+  }));
+
+  const weekLabels: [string, string, string, string] = [
+    t('analytics.cohorts.w1'),
+    t('analytics.cohorts.w2'),
+    t('analytics.cohorts.w3'),
+    t('analytics.cohorts.w4'),
+  ];
+
+  function experimentStatusMeta(status: string): {
+    label: string;
+    variant: 'default' | 'secondary' | 'outline' | 'success' | 'warning';
+  } {
     switch (status) {
       case 'running':
         return { label: t('analytics.experiments.statusRunning'), variant: 'success' };
@@ -160,40 +409,65 @@ export default function Analytics(props: AnalyticsPageProps) {
     }
   }
 
-  const kpiCards: KpiCard[] = [
-    { label: t('analytics.kpi.mrr'), value: formatMoneyValue(props.kpis.mrrMinor) },
-    { label: t('analytics.kpi.arpu'), value: formatMoneyValue(props.kpis.arpuMinor) },
-    { label: t('analytics.kpi.churnRate'), value: formatPct(props.kpis.churnRatePct) },
-    { label: t('analytics.kpi.conversionRate'), value: formatPct(props.kpis.conversionRatePct) },
-    { label: t('analytics.kpi.activeUsers'), value: formatNumber(props.kpis.activeUsers) },
-    { label: t('analytics.kpi.netRevenue'), value: formatMoneyValue(props.kpis.netRevenueMinor) },
-  ];
-
-  const timeseriesData: AreaLinePoint[] = props.timeseries.map((point) => ({
-    label: point.label,
-    value: point[activeMetric],
-  }));
-
-  const timeseriesFormat = (value: number): string =>
-    activeMetric === 'revenueMinor' ? formatMoneyValue(value) : formatNumber(value);
-
-  const activeMetricLabel =
-    metricTabs.find((tab) => tab.id === activeMetric)?.label ?? '';
-
-  const providerChartData: BarBreakdownItem[] = props.byProvider.map((entry) => ({
-    label: providerLabel(entry.provider),
-    value: entry.revenueMinor,
-    meta: `${formatPct(entry.sharePct)} · ${formatNumber(entry.paymentsCount)}`,
-  }));
-
-  const maxFunnelCount = (() => {
-    let max = 0;
-    for (const step of props.funnel) {
-      if (step.count > max) {
-        max = step.count;
+  const experimentReadouts: Record<string, ExperimentReadout> = (() => {
+    const result: Record<string, ExperimentReadout> = {};
+    for (const experiment of props.experiments) {
+      if (
+        !Number.isFinite(experiment.totalExposures) ||
+        experiment.totalExposures < SMALL_SAMPLE_EXPOSURE_THRESHOLD
+      ) {
+        result[experiment.experimentKey] = { kind: 'small-sample' };
+        continue;
       }
+
+      const eligible = experiment.variants
+        .filter(
+          (variant) =>
+            Number.isFinite(variant.exposures) &&
+            variant.exposures >= MIN_VARIANT_EXPOSURE_THRESHOLD &&
+            Number.isFinite(variant.conversionRatePct),
+        )
+        .slice()
+        .sort((a, b) => b.conversionRatePct - a.conversionRatePct);
+
+      if (eligible.length < 2) {
+        result[experiment.experimentKey] = {
+          kind: experiment.variants.length >= 2 ? 'small-sample' : 'none',
+        };
+        continue;
+      }
+
+      const top = eligible[0];
+      const runnerUp = eligible[1];
+      if (!top || !runnerUp || top.conversionRatePct <= runnerUp.conversionRatePct) {
+        result[experiment.experimentKey] = { kind: 'none' };
+        continue;
+      }
+
+      let liftLabel: string | undefined;
+      if (runnerUp.conversionRatePct > 0) {
+        const liftPct =
+          ((top.conversionRatePct - runnerUp.conversionRatePct) / runnerUp.conversionRatePct) * 100;
+        if (Number.isFinite(liftPct) && liftPct > 0) {
+          const digits = liftPct >= 10 ? 0 : 1;
+          const formattedLift =
+            liftPct > 999
+              ? tc('charts.delta.over999')
+              : `+${formatNumber(liftPct, {
+                  minimumFractionDigits: digits,
+                  maximumFractionDigits: digits,
+                })}%`;
+          liftLabel = tc('charts.analytics.experiment.lift', { lift: formattedLift });
+        }
+      }
+
+      result[experiment.experimentKey] = {
+        kind: 'winner',
+        winnerKey: top.key,
+        liftLabel,
+      };
     }
-    return max > 0 ? max : 1;
+    return result;
   })();
 
   function exportCsv(): void {
@@ -244,8 +518,8 @@ export default function Analytics(props: AnalyticsPageProps) {
           '',
           '',
           entry.paymentsCount,
-          entry.refundRatePct.toFixed(2),
-          entry.sharePct.toFixed(2),
+          Number.isFinite(entry.refundRatePct) ? entry.refundRatePct.toFixed(2) : '',
+          Number.isFinite(entry.sharePct) ? entry.sharePct.toFixed(2) : '',
         ]
           .map(csvEscape)
           .join(','),
@@ -259,10 +533,7 @@ export default function Analytics(props: AnalyticsPageProps) {
     const safeRange = props.filters.range.replace(/[^a-zA-Z0-9_-]/g, '');
     const safeProvider = props.filters.provider.replace(/[^a-zA-Z0-9_-]/g, '');
     link.href = url;
-    link.setAttribute(
-      'download',
-      `analytics-${safeRange || 'range'}-${safeProvider || 'all'}.csv`,
-    );
+    link.setAttribute('download', `analytics-${safeRange || 'range'}-${safeProvider || 'all'}.csv`);
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
@@ -275,7 +546,7 @@ export default function Analytics(props: AnalyticsPageProps) {
       <Head title={t('analytics.title')} />
 
       <div className="grid min-w-0 gap-6">
-        <header className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+        <header className="flex min-w-0 flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
           <div className="grid min-w-0 gap-1">
             <h1 className="text-2xl font-semibold tracking-tight text-foreground">
               {t('analytics.title')}
@@ -283,84 +554,180 @@ export default function Analytics(props: AnalyticsPageProps) {
             <p className="text-sm text-muted-foreground">{t('analytics.description')}</p>
           </div>
 
-          <Button type="button" variant="outline" onClick={exportCsv}>
-            <Download className="size-4 shrink-0" aria-hidden="true" />
-            {t('analytics.exportCsv')}
-          </Button>
+          <div className="flex min-w-0 flex-wrap items-center gap-2">
+            <span
+              className="inline-flex min-h-9 items-center gap-2 rounded-full border border-border bg-card px-3 text-xs font-medium text-muted-foreground tabular-nums"
+              title={freshnessTooltip}
+            >
+              <span className="size-2 shrink-0 rounded-full bg-success" aria-hidden="true" />
+              <span className="truncate">{freshnessLabel}</span>
+            </span>
+
+            <Button type="button" variant="outline" onClick={exportCsv}>
+              <Download className="size-4 shrink-0" aria-hidden="true" />
+              {t('analytics.exportCsv')}
+            </Button>
+          </div>
         </header>
 
         <Card className="min-w-0">
-          <CardContent className="grid min-w-0 gap-4 p-4 sm:grid-cols-3">
-            <div className="grid min-w-0 gap-1.5">
-              <Label htmlFor="analytics-range">{t('analytics.filters.range')}</Label>
-              <Select
-                id="analytics-range"
-                value={props.filters.range}
-                onValueChange={(value) => {
-                  if (value) {
-                    updateFilters({ range: value });
-                  }
-                }}
-                options={rangeOptions}
-              />
+          <CardContent className="grid min-w-0 gap-4 p-4">
+            <div className="grid min-w-0 gap-4 sm:grid-cols-3">
+              <div className="grid min-w-0 gap-1.5">
+                <Label htmlFor="analytics-range">{t('analytics.filters.range')}</Label>
+                <Select
+                  id="analytics-range"
+                  value={props.filters.range}
+                  options={rangeOptions}
+                  onValueChange={(value) => {
+                    if (value) {
+                      updateFilters({ range: value });
+                    }
+                  }}
+                />
+              </div>
+
+              <div className="grid min-w-0 gap-1.5">
+                <Label htmlFor="analytics-provider">{t('analytics.filters.provider')}</Label>
+                <Select
+                  id="analytics-provider"
+                  value={props.filters.provider}
+                  options={providerOptions}
+                  onValueChange={(value) => {
+                    if (value) {
+                      updateFilters({ provider: value });
+                    }
+                  }}
+                />
+              </div>
+
+              <div className="grid min-w-0 gap-1.5">
+                <Label htmlFor="analytics-granularity">{t('analytics.filters.granularity')}</Label>
+                <Select
+                  id="analytics-granularity"
+                  value={props.filters.granularity}
+                  options={granularityOptions}
+                  onValueChange={(value) => {
+                    if (value) {
+                      updateFilters({ granularity: value });
+                    }
+                  }}
+                />
+              </div>
             </div>
 
-            <div className="grid min-w-0 gap-1.5">
-              <Label htmlFor="analytics-provider">{t('analytics.filters.provider')}</Label>
-              <Select
-                id="analytics-provider"
-                value={props.filters.provider}
-                onValueChange={(value) => {
-                  if (value) {
-                    updateFilters({ provider: value });
-                  }
-                }}
-                options={providerOptions}
-              />
-            </div>
+            <div className="flex min-w-0 flex-wrap items-center justify-between gap-2 border-t border-border/60 pt-3">
+              <p className="min-w-0 text-xs text-muted-foreground">
+                <span className="font-medium text-foreground">
+                  {t('analytics.filters.allProviders')}:
+                </span>{' '}
+                {tc('charts.analytics.allProvidersDefinition')}
+              </p>
 
-            <div className="grid min-w-0 gap-1.5">
-              <Label htmlFor="analytics-granularity">{t('analytics.filters.granularity')}</Label>
-              <Select
-                id="analytics-granularity"
-                value={props.filters.granularity}
-                onValueChange={(value) => {
-                  if (value) {
-                    updateFilters({ granularity: value });
-                  }
-                }}
-                options={granularityOptions}
-              />
+              {hasActiveFilters ? (
+                <div className="flex min-w-0 flex-wrap items-center gap-2 text-xs">
+                  <span className="text-muted-foreground">
+                    {tc('charts.analytics.activeFilters')}:
+                  </span>
+
+                  {props.filters.range !== DEFAULT_FILTERS.range ? (
+                    <button
+                      type="button"
+                      className="inline-flex min-h-6 items-center gap-1 rounded-md border border-border bg-muted/60 px-2 py-0.5 font-medium text-foreground transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                      aria-label={`${t('common.remove')}: ${activeRangeLabel}`}
+                      onClick={() => updateFilters({ range: DEFAULT_FILTERS.range })}
+                    >
+                      <span>{activeRangeLabel}</span>
+                      <X className="size-3 shrink-0" aria-hidden="true" />
+                    </button>
+                  ) : null}
+
+                  {props.filters.provider !== DEFAULT_FILTERS.provider ? (
+                    <button
+                      type="button"
+                      className="inline-flex min-h-6 items-center gap-1 rounded-md border border-border bg-muted/60 px-2 py-0.5 font-medium text-foreground transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                      aria-label={tc('charts.analytics.clearProvider')}
+                      onClick={() => updateFilters({ provider: 'all' })}
+                    >
+                      <span>{providerLabel(props.filters.provider)}</span>
+                      <X className="size-3 shrink-0" aria-hidden="true" />
+                    </button>
+                  ) : null}
+
+                  {props.filters.granularity !== DEFAULT_FILTERS.granularity ? (
+                    <button
+                      type="button"
+                      className="inline-flex min-h-6 items-center gap-1 rounded-md border border-border bg-muted/60 px-2 py-0.5 font-medium text-foreground transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                      aria-label={`${t('common.remove')}: ${activeGranularityLabel}`}
+                      onClick={() => updateFilters({ granularity: DEFAULT_FILTERS.granularity })}
+                    >
+                      <span>{activeGranularityLabel}</span>
+                      <X className="size-3 shrink-0" aria-hidden="true" />
+                    </button>
+                  ) : null}
+
+                  <button
+                    type="button"
+                    className="font-medium text-primary underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                    onClick={resetFilters}
+                  >
+                    {tc('charts.analytics.resetFilters')}
+                  </button>
+                </div>
+              ) : null}
             </div>
           </CardContent>
         </Card>
 
-        <section className="grid min-w-0 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+        <section className="grid min-w-0 gap-3 sm:grid-cols-2 lg:grid-cols-3">
           {kpiCards.map((kpi) => (
-            <Card key={kpi.label} className="min-w-0">
-              <CardContent className="grid min-w-0 gap-1 p-5">
-                <p className="text-xs font-medium text-muted-foreground">{kpi.label}</p>
+            <Card key={kpi.key} className="min-w-0" title={kpi.tooltip}>
+              <CardContent className="grid min-w-0 gap-1.5 p-4">
+                <div className="flex min-w-0 items-baseline justify-between gap-2">
+                  <p className="min-w-0 truncate text-xs font-medium text-muted-foreground">
+                    {kpi.label}
+                  </p>
+                  {kpi.directionCue ? (
+                    <span className="shrink-0 text-[11px] font-normal text-muted-foreground">
+                      {kpi.directionCue}
+                    </span>
+                  ) : null}
+                </div>
+
                 <p className="text-2xl font-semibold tracking-tight text-foreground tabular-nums">
                   {kpi.value}
                 </p>
+
+                {kpi.delta.kind !== 'none' ? (
+                  <div className="flex min-w-0 flex-wrap items-center gap-1.5 pt-0.5">
+                    <span
+                      className={cn(
+                        'inline-flex items-center rounded px-1.5 py-0.5 text-xs font-medium leading-none tabular-nums',
+                        deltaToneClass(kpi.delta.tone),
+                      )}
+                    >
+                      {kpi.delta.label}
+                    </span>
+                    <span className="text-xs text-muted-foreground">
+                      {tc('charts.baseline.vsPrevPeriod')}
+                    </span>
+                  </div>
+                ) : null}
               </CardContent>
             </Card>
           ))}
         </section>
 
         <Card className="min-w-0">
-          <CardHeader className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
-            <div className="grid min-w-0 gap-1">
-              <CardTitle as="h2" className="text-base">
-                {t('analytics.charts.timeseriesTitle')}
-              </CardTitle>
-              <CardDescription>{t('analytics.charts.timeseriesDescription')}</CardDescription>
-            </div>
+          <CardHeader className="flex min-w-0 flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+            <CardTitle as="h2" className="min-w-0 text-base">
+              {t('analytics.charts.timeseriesTitle')}
+            </CardTitle>
 
             <div
               role="group"
               aria-label={t('analytics.charts.timeseriesTitle')}
-              className="inline-flex flex-wrap rounded-lg border border-border bg-muted p-0.5"
+              className="grid w-full min-w-0 grid-cols-3 rounded-lg border border-border bg-muted p-0.5 sm:inline-flex sm:w-auto"
             >
               {metricTabs.map((tab) => (
                 <button
@@ -368,7 +735,7 @@ export default function Analytics(props: AnalyticsPageProps) {
                   type="button"
                   aria-pressed={activeMetric === tab.id}
                   className={cn(
-                    'min-h-10 rounded-md px-3 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+                    'min-h-9 min-w-0 truncate rounded-md px-2.5 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
                     activeMetric === tab.id
                       ? 'bg-background text-foreground shadow-sm'
                       : 'text-muted-foreground hover:text-foreground',
@@ -381,12 +748,17 @@ export default function Analytics(props: AnalyticsPageProps) {
             </div>
           </CardHeader>
           <CardContent className="min-w-0">
-            <AreaLineChart
+            <TimeSeriesChart
               data={timeseriesData}
-              ariaLabel={t('analytics.charts.timeseriesTitle')}
+              previousData={previousTimeseriesData}
+              tone={activeMetric === 'revenueMinor' ? 'money' : 'accent'}
+              yMinCeiling={activeMetric === 'revenueMinor' ? 400 : 4}
               formatValue={timeseriesFormat}
+              formatAxisTick={timeseriesAxisTick}
+              seriesLabel={activeMetricLabel}
+              previousLabel={tc('charts.series.previousPeriod')}
               emptyLabel={t('analytics.empty')}
-              valueLabel={activeMetricLabel}
+              ariaLabel={t('analytics.charts.timeseriesTitle')}
             />
           </CardContent>
         </Card>
@@ -397,46 +769,16 @@ export default function Analytics(props: AnalyticsPageProps) {
               <CardTitle as="h2" className="text-base">
                 {t('analytics.funnel.title')}
               </CardTitle>
-              <CardDescription>{t('analytics.funnel.description')}</CardDescription>
             </CardHeader>
             <CardContent className="min-w-0">
-              {props.funnel.length === 0 ? (
-                <p className="rounded-lg border border-dashed border-border px-4 py-10 text-center text-sm text-muted-foreground">
-                  {t('analytics.funnel.empty')}
-                </p>
-              ) : (
-                <ul className="grid min-w-0 gap-3.5">
-                  {props.funnel.map((step) => (
-                    <li key={step.step} className="grid min-w-0 gap-1.5">
-                      <div className="flex flex-wrap items-baseline justify-between gap-2 text-sm">
-                        <span className="font-medium text-foreground">
-                          {funnelStepLabel(step.step)}
-                        </span>
-                        <span className="flex items-baseline gap-2 tabular-nums">
-                          <span className="font-semibold text-foreground">
-                            {formatNumber(step.count)}
-                          </span>
-                          <span className="text-xs text-muted-foreground">
-                            {step.ratePct.toFixed(1)}
-                            {t('analytics.funnel.conversionSuffix')}
-                          </span>
-                        </span>
-                      </div>
-                      <div
-                        className="h-2.5 w-full overflow-hidden rounded-full bg-muted"
-                        aria-hidden="true"
-                      >
-                        <div
-                          className="h-full rounded-full bg-primary transition-[width] duration-300 ease-out"
-                          style={{
-                            width: `${Math.min(100, Math.max(2, (step.count / maxFunnelCount) * 100))}%`,
-                          }}
-                        />
-                      </div>
-                    </li>
-                  ))}
-                </ul>
-              )}
+              <RankedBarChart
+                items={funnelItems}
+                preserveOrder={true}
+                showShare={false}
+                formatValue={(v) => formatNumber(v)}
+                emptyLabel={t('analytics.funnel.empty')}
+                ariaLabel={t('analytics.funnel.title')}
+              />
             </CardContent>
           </Card>
 
@@ -445,14 +787,32 @@ export default function Analytics(props: AnalyticsPageProps) {
               <CardTitle as="h2" className="text-base">
                 {t('analytics.charts.providerTitle')}
               </CardTitle>
-              <CardDescription>{t('analytics.charts.providerDescription')}</CardDescription>
             </CardHeader>
-            <CardContent className="min-w-0">
-              <BarBreakdownChart
-                data={providerChartData}
-                ariaLabel={t('analytics.charts.providerTitle')}
+            <CardContent className="grid min-w-0 gap-5">
+              <div className="grid min-w-0 gap-2">
+                <p className="text-xs font-medium text-muted-foreground">
+                  {tc('charts.analytics.shareTitle')}
+                </p>
+                <SegmentedShareBar
+                  items={providerShareItems}
+                  formatValue={formatMoneyValue}
+                  clickable={true}
+                  selectedId={selectedProviderId}
+                  emptyLabel={t('analytics.empty')}
+                  ariaLabel={tc('charts.analytics.shareTitle')}
+                  onSelect={toggleProviderFilter}
+                />
+              </div>
+
+              <RankedBarChart
+                items={providerBarItems}
+                tone="money"
                 formatValue={formatMoneyValue}
+                clickable={true}
+                selectedId={selectedProviderId}
                 emptyLabel={t('analytics.empty')}
+                ariaLabel={t('analytics.charts.providerTitle')}
+                onSelect={toggleProviderFilter}
               />
             </CardContent>
           </Card>
@@ -500,8 +860,12 @@ export default function Analytics(props: AnalyticsPageProps) {
                       <td className="text-end tabular-nums">
                         {formatNumber(entry.paymentsCount)}
                       </td>
-                      <td className="text-end tabular-nums">{formatPct(entry.refundRatePct)}</td>
-                      <td className="text-end tabular-nums">{formatPct(entry.sharePct)}</td>
+                      <td className="text-end tabular-nums">
+                        {formatPct(entry.refundRatePct)}
+                      </td>
+                      <td className="text-end tabular-nums">
+                        {formatSharePct(entry.sharePct, tc('charts.share.belowThreshold'))}
+                      </td>
                     </tr>
                   ))}
                 </tbody>
@@ -515,71 +879,14 @@ export default function Analytics(props: AnalyticsPageProps) {
             <CardTitle as="h2" className="text-base">
               {t('analytics.cohorts.title')}
             </CardTitle>
-            <CardDescription>{t('analytics.cohorts.description')}</CardDescription>
           </CardHeader>
           <CardContent className="min-w-0">
-            {props.cohorts.length === 0 ? (
-              <p className="rounded-lg border border-dashed border-border px-4 py-10 text-center text-sm text-muted-foreground">
-                {t('analytics.cohorts.empty')}
-              </p>
-            ) : (
-              <Table caption={t('analytics.cohorts.caption')}>
-                <thead>
-                  <tr>
-                    <th scope="col">{t('analytics.cohorts.colCohort')}</th>
-                    <th scope="col" className="text-end">
-                      {t('analytics.cohorts.colSize')}
-                    </th>
-                    <th scope="col" className="text-end">
-                      {t('analytics.cohorts.w1')}
-                    </th>
-                    <th scope="col" className="text-end">
-                      {t('analytics.cohorts.w2')}
-                    </th>
-                    <th scope="col" className="text-end">
-                      {t('analytics.cohorts.w3')}
-                    </th>
-                    <th scope="col" className="text-end">
-                      {t('analytics.cohorts.w4')}
-                    </th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {props.cohorts.map((cohort) => (
-                    <tr key={cohort.cohort}>
-                      <td className="font-medium text-foreground tabular-nums">
-                        {cohort.cohort}
-                      </td>
-                      <td className="text-end tabular-nums">{formatNumber(cohort.size)}</td>
-                      <td
-                        className="text-end font-medium text-foreground tabular-nums"
-                        style={{ backgroundColor: cohortTint(cohort.w1) }}
-                      >
-                        {formatPct(cohort.w1)}
-                      </td>
-                      <td
-                        className="text-end font-medium text-foreground tabular-nums"
-                        style={{ backgroundColor: cohortTint(cohort.w2) }}
-                      >
-                        {formatPct(cohort.w2)}
-                      </td>
-                      <td
-                        className="text-end font-medium text-foreground tabular-nums"
-                        style={{ backgroundColor: cohortTint(cohort.w3) }}
-                      >
-                        {formatPct(cohort.w3)}
-                      </td>
-                      <td
-                        className="text-end font-medium text-foreground tabular-nums"
-                        style={{ backgroundColor: cohortTint(cohort.w4) }}
-                      >
-                        {formatPct(cohort.w4)}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </Table>
-            )}
+            <CohortHeatmapChart
+              cohorts={props.cohorts}
+              weekLabels={weekLabels}
+              emptyLabel={t('analytics.cohorts.empty')}
+              ariaLabel={t('analytics.cohorts.title')}
+            />
           </CardContent>
         </Card>
 
@@ -588,9 +895,6 @@ export default function Analytics(props: AnalyticsPageProps) {
             <h2 className="text-lg font-semibold tracking-tight text-foreground">
               {t('analytics.experiments.title')}
             </h2>
-            <p className="text-sm text-muted-foreground">
-              {t('analytics.experiments.description')}
-            </p>
           </div>
 
           {props.experiments.length === 0 ? (
@@ -600,26 +904,33 @@ export default function Analytics(props: AnalyticsPageProps) {
           ) : (
             <div className="grid min-w-0 gap-4">
               {props.experiments.map((experiment) => {
-                const meta = experimentStatusMeta(experiment.status);
-                const maxRate = variantMaxRate(experiment.variants);
+                const statusMeta = experimentStatusMeta(experiment.status);
+                const readout = experimentReadouts[experiment.experimentKey];
                 return (
                   <Card key={experiment.experimentKey} className="min-w-0">
-                    <CardHeader className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
+                    <CardHeader className="flex min-w-0 flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
                       <div className="grid min-w-0 gap-1">
-                        <div className="flex flex-wrap items-center gap-2">
+                        <div className="flex min-w-0 flex-wrap items-center gap-2">
                           <CardTitle as="h3" className="text-base">
                             {experiment.name}
                           </CardTitle>
-                          <Badge variant={meta.variant}>{meta.label}</Badge>
+                          <Badge variant={statusMeta.variant}>{statusMeta.label}</Badge>
+                          {readout?.kind === 'small-sample' ? (
+                            <Badge variant="outline">
+                              {tc('charts.analytics.experiment.smallSample')}
+                            </Badge>
+                          ) : null}
                         </div>
                         <CardDescription>
-                          <code className="text-xs">{experiment.experimentKey}</code>
+                          <code className="break-all text-xs">{experiment.experimentKey}</code>
                         </CardDescription>
                       </div>
-                      <p className="text-xs text-muted-foreground tabular-nums">
+                      <p className="shrink-0 text-xs text-muted-foreground tabular-nums">
                         {t('analytics.experiments.exposures')}:{' '}
                         <span className="font-semibold text-foreground">
-                          {formatNumber(experiment.totalExposures)}
+                          {Number.isFinite(experiment.totalExposures)
+                            ? formatNumber(experiment.totalExposures)
+                            : '—'}
                         </span>
                       </p>
                     </CardHeader>
@@ -641,43 +952,56 @@ export default function Analytics(props: AnalyticsPageProps) {
                           </tr>
                         </thead>
                         <tbody>
-                          {experiment.variants.map((variant) => (
-                            <tr key={variant.key}>
-                              <td>
-                                <div className="grid gap-1">
-                                  <span className="font-medium text-foreground">
-                                    {variant.label || variant.key}
-                                  </span>
-                                  <div
-                                    className="h-1.5 w-full max-w-44 overflow-hidden rounded-full bg-muted"
-                                    aria-hidden="true"
-                                  >
+                          {experiment.variants.map((variant) => {
+                            const isWinner =
+                              readout?.kind === 'winner' && readout.winnerKey === variant.key;
+                            return (
+                              <tr key={variant.key}>
+                                <td className="min-w-0">
+                                  <div className="grid min-w-0 gap-1">
+                                    <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+                                      <span className="font-medium text-foreground">
+                                        {variant.label || variant.key}
+                                      </span>
+                                      {isWinner ? (
+                                        <Badge variant="success">
+                                          {tc('charts.analytics.experiment.winner')}
+                                        </Badge>
+                                      ) : null}
+                                      {isWinner && readout.liftLabel ? (
+                                        <span className="text-xs font-medium text-success tabular-nums">
+                                          {readout.liftLabel}
+                                        </span>
+                                      ) : null}
+                                    </div>
                                     <div
-                                      className="h-full rounded-full bg-primary transition-[width] duration-300 ease-out"
-                                      style={{
-                                        width: `${Math.min(
-                                          100,
-                                          Math.max(
-                                            0,
-                                            (variant.conversionRatePct / maxRate) * 100,
+                                      className="h-1.5 w-full max-w-44 overflow-hidden rounded-full bg-muted"
+                                      aria-hidden="true"
+                                    >
+                                      <div
+                                        className="h-full rounded-full bg-primary transition-[width] duration-300 ease-out"
+                                        style={{
+                                          width: variantBarWidth(
+                                            variant.conversionRatePct,
+                                            experiment.variants,
                                           ),
-                                        )}%`,
-                                      }}
-                                    />
+                                        }}
+                                      />
+                                    </div>
                                   </div>
-                                </div>
-                              </td>
-                              <td className="text-end tabular-nums">
-                                {formatNumber(variant.exposures)}
-                              </td>
-                              <td className="text-end tabular-nums">
-                                {formatNumber(variant.conversions)}
-                              </td>
-                              <td className="text-end font-semibold text-foreground tabular-nums">
-                                {formatPct(variant.conversionRatePct)}
-                              </td>
-                            </tr>
-                          ))}
+                                </td>
+                                <td className="text-end tabular-nums">
+                                  {formatNumber(variant.exposures)}
+                                </td>
+                                <td className="text-end tabular-nums">
+                                  {formatNumber(variant.conversions)}
+                                </td>
+                                <td className="text-end font-semibold text-foreground tabular-nums">
+                                  {formatPct(variant.conversionRatePct)}
+                                </td>
+                              </tr>
+                            );
+                          })}
                         </tbody>
                       </Table>
                     </CardContent>

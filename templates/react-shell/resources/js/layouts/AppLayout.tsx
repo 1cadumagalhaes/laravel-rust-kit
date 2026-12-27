@@ -1,6 +1,7 @@
 import { useEffect, type ReactNode } from 'react';
 import { Link } from '@inertiajs/react';
 import { Bell, ChevronRight, ExternalLink, X } from 'lucide-react';
+import ChatWidget from '@/components/chat/ChatWidget';
 import AppSidebar from '@/components/shell/AppSidebar';
 import FlashBanner from '@/components/shell/FlashBanner';
 import { useI18n } from '@/hooks/useI18n';
@@ -50,7 +51,15 @@ export interface AppLayoutProps {
 
 export function AppLayout({ children }: AppLayoutProps) {
   const { t } = useI18n();
-  const { activeToast, dismissToast } = useShell();
+  const { page, user, activeToast, dismissToast } = useShell();
+
+  const showChatWidget = (() => {
+    if (!user) {
+      return false;
+    }
+    const cleanPath = (page.url ?? '/').split('?')[0]?.split('#')[0] ?? '/';
+    return cleanPath !== '/chat' && !cleanPath.startsWith('/chat/');
+  })();
 
   useEffect(() => {
     if (activeToast === null || typeof window === 'undefined') {
@@ -144,7 +153,7 @@ export function AppLayout({ children }: AppLayoutProps) {
             <button
               type="button"
               className="-me-1.5 -mt-1.5 inline-flex min-h-10 min-w-10 shrink-0 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-              aria-label={t('app.close')}
+              aria-label={t('notifications.toast.dismiss')}
               onClick={dismissToast}
             >
               <X className="size-4" aria-hidden="true" />
@@ -152,6 +161,8 @@ export function AppLayout({ children }: AppLayoutProps) {
           </div>
         </div>
       ) : null}
+
+      {showChatWidget ? <ChatWidget /> : null}
     </div>
   );
 }
