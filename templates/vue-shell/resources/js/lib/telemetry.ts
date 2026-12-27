@@ -350,7 +350,7 @@ export function identifyAnalyticsUser(
     return;
   }
   const normalizedId = typeof userId === 'string' ? userId.trim() : '';
-  if (normalizedId === '') {
+  if (normalizedId === '' || normalizedId.includes('@')) {
     return;
   }
   const sanitizedTraits = sanitizeAnalyticsProperties(traits);

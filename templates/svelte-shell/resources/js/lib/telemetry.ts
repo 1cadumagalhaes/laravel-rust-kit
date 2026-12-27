@@ -252,11 +252,23 @@ export function sanitizeAnalyticsProperties(
 
 export function redactAnalyticsPath(rawPath: string): string {
   const trimmed = rawPath.trim();
-  const withoutQuery = (trimmed.split(/[?#]/, 1)[0] ?? '').trim();
+  if (trimmed === '') {
+    return '/';
+  }
+  let path = trimmed;
+  if (/^https?:\/\//i.test(trimmed)) {
+    try {
+      path = new URL(trimmed).pathname;
+    } catch {
+      path = trimmed;
+    }
+  }
+  const withoutQuery = (path.split(/[?#]/, 1)[0] ?? '').trim();
   if (withoutQuery === '') {
     return '/';
   }
-  return withoutQuery.replace(/(\/checkout\/public\/thanks\/)[^/]+/i, '$1[redacted]');
+  const normalized = withoutQuery.startsWith('/') ? withoutQuery : `/${withoutQuery}`;
+  return normalized.replace(/(\/checkout\/public\/thanks\/)[^/]+/i, '$1[redacted]');
 }
 
 function dispatchAnalyticsEvent(

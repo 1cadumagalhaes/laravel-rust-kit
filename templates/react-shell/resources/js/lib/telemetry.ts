@@ -94,11 +94,13 @@ interface AnalyticsWindow extends Window {
 
 const emittedSentryDsns = new Set<string>();
 const adapters = new Set<AnalyticsAdapter>();
+const initializedAdapters = new Set<AnalyticsAdapter>();
 const eventQueue: QueuedAnalyticsEvent[] = [];
 
 let analyticsConsentGranted = false;
 let analyticsReady = false;
 let activeProvider: AnalyticsProvider = 'none';
+let activeCustomTelemetry: TelemetryPublicDto | null = null;
 let ga4Initialized = false;
 let posthogInitialized = false;
 let lastPagePath: string | null = null;
@@ -259,8 +261,22 @@ export function isSafeSentryDsn(raw: string | null | undefined): raw is string {
 
 export function registerAnalyticsAdapter(adapter: AnalyticsAdapter): () => void {
   adapters.add(adapter);
+  if (
+    analyticsConsentGranted &&
+    activeProvider === 'custom' &&
+    activeCustomTelemetry !== null &&
+    !initializedAdapters.has(adapter)
+  ) {
+    try {
+      adapter.init?.(activeCustomTelemetry);
+      initializedAdapters.add(adapter);
+    } catch {
+      /* Isolate custom adapter errors. */
+    }
+  }
   return () => {
     adapters.delete(adapter);
+    initializedAdapters.delete(adapter);
   };
 }
 
@@ -476,6 +492,8 @@ function revokeAnalytics(): void {
   analyticsConsentGranted = false;
   analyticsReady = false;
   activeProvider = 'none';
+  activeCustomTelemetry = null;
+  initializedAdapters.clear();
   eventQueue.length = 0;
   pendingPageView = null;
   pendingIdentity = null;
@@ -793,6 +811,7 @@ function initUmami(telemetry: TelemetryPublicDto, siteId: string): void {
 function initCustom(telemetry: TelemetryPublicDto, siteId: string): void {
   analyticsConsentGranted = true;
   activeProvider = 'custom';
+  activeCustomTelemetry = telemetry;
 
   if (isSafeHttpsUrl(telemetry.analyticsScriptUrl) && !findAnalyticsScript()) {
     appendAnalyticsScript(telemetry.analyticsScriptUrl, 'custom', (script) => {
@@ -802,14 +821,19 @@ function initCustom(telemetry: TelemetryPublicDto, siteId: string): void {
     });
   }
 
-  if (!analyticsReady) {
-    for (const adapter of adapters) {
-      try {
-        adapter.init?.(telemetry);
-      } catch {
-        /* Isolate custom adapter errors. */
-      }
+  for (const adapter of adapters) {
+    if (initializedAdapters.has(adapter)) {
+      continue;
     }
+    try {
+      adapter.init?.(telemetry);
+      initializedAdapters.add(adapter);
+    } catch {
+      /* Isolate custom adapter errors. */
+    }
+  }
+
+  if (!analyticsReady) {
     flushAnalyticsQueue(true);
   }
 }
