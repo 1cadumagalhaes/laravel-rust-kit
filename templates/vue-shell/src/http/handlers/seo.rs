@@ -52,14 +52,16 @@ pub fn escape_xml(input: &str) -> String {
     out
 }
 
-/// Normalize a configured base URL, stripping control chars and trailing slashes.
+/// Normalize a configured base URL, rejecting control chars and stripping trailing slashes.
 ///
 /// Only `http://` and `https://` URLs with a non-empty host are accepted; all
 /// other inputs fall back to `"http://localhost"`.
 #[must_use]
 pub fn normalize_base_url(raw: &str) -> String {
-    let cleaned: String = raw.chars().filter(|ch| !ch.is_control()).collect();
-    let trimmed = cleaned.trim().trim_end_matches('/');
+    if raw.chars().any(char::is_control) {
+        return DEFAULT_BASE_URL.to_owned();
+    }
+    let trimmed = raw.trim().trim_end_matches('/');
     if trimmed.is_empty() || trimmed.chars().any(char::is_whitespace) {
         return DEFAULT_BASE_URL.to_owned();
     }
@@ -184,6 +186,15 @@ mod tests {
         assert!(robots.contains("Disallow: /admin\n"));
         assert!(robots.contains("Sitemap: http://localhost/sitemap.xml\n"));
         assert!(!robots.contains('\r'));
+
+        assert_eq!(
+            normalize_base_url("https://example.test\n"),
+            "http://localhost"
+        );
+        assert_eq!(
+            normalize_base_url("https://example.test\0"),
+            "http://localhost"
+        );
     }
 
     #[test]

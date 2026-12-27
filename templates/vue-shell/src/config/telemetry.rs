@@ -9,6 +9,24 @@ use serde::Serialize;
 /// Default consent policy version stamped on public telemetry configuration.
 pub const DEFAULT_CONSENT_POLICY_VERSION: &str = "2026-12";
 
+/// Parse the `Cookie` header for explicit `kit_consent` opt-in (`granted`, `true`, or `1`).
+#[must_use]
+pub fn has_telemetry_consent_cookie(cookie_header: Option<&str>) -> bool {
+    let Some(header) = cookie_header else {
+        return false;
+    };
+    header.split(';').any(|pair| {
+        let Some((name, value)) = pair.split_once('=') else {
+            return false;
+        };
+        name.trim() == "kit_consent"
+            && matches!(
+                value.trim().to_ascii_lowercase().as_str(),
+                "granted" | "true" | "1"
+            )
+    })
+}
+
 /// Supported optional web analytics providers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Default)]
 #[serde(rename_all = "snake_case")]
@@ -502,5 +520,20 @@ mod tests {
             fallback.to_public_dto(true).sentry_environment.as_deref(),
             Some("production")
         );
+    }
+
+    #[test]
+    fn consent_cookie_fails_closed_and_accepts_explicit_opt_in() {
+        assert!(!has_telemetry_consent_cookie(None));
+        assert!(!has_telemetry_consent_cookie(Some(
+            "session=abc; theme=dark"
+        )));
+        assert!(!has_telemetry_consent_cookie(Some("kit_consent=denied")));
+        assert!(has_telemetry_consent_cookie(Some("kit_consent=granted")));
+        assert!(has_telemetry_consent_cookie(Some(
+            "a=1; kit_consent=true; b=2"
+        )));
+        assert!(has_telemetry_consent_cookie(Some("kit_consent=1")));
+        assert!(has_telemetry_consent_cookie(Some("kit_consent=GRANTED")));
     }
 }
