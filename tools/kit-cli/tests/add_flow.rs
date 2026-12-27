@@ -2523,6 +2523,7 @@ fn new_with_templates_emits_frontend_constant_in_kit_config() {
             billing_providers: vec![],
             mail_driver: "log".to_owned(),
             frontend: frontend.to_owned(),
+            landing: false,
             kit_path: None,
             dry_run: false,
         };
