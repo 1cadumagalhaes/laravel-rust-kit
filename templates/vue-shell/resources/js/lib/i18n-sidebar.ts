@@ -13,6 +13,10 @@ export const sidebarEnMessages: Readonly<Record<string, string>> = {
   'sidebar.group.expand': 'Expand {group}',
   'sidebar.group.collapse': 'Collapse {group}',
   'sidebar.group.itemCount': '{group} ({count})',
+  'sidebar.upgrade.title': 'Unlock full workspace',
+  'sidebar.upgrade.description': 'Compare plans and flexible pricing.',
+  'sidebar.upgrade.cta': 'View plans',
+  'sidebar.upgrade.dismiss': 'Dismiss plan notice',
 };
 
 /**
@@ -28,4 +32,8 @@ export const sidebarPtBrMessages: Readonly<Record<string, string>> = {
   'sidebar.group.expand': 'Expandir {group}',
   'sidebar.group.collapse': 'Recolher {group}',
   'sidebar.group.itemCount': '{group} ({count})',
+  'sidebar.upgrade.title': 'Desbloqueie mais recursos',
+  'sidebar.upgrade.description': 'Compare planos e escolha o seu.',
+  'sidebar.upgrade.cta': 'Ver planos',
+  'sidebar.upgrade.dismiss': 'Dispensar aviso de planos',
 };

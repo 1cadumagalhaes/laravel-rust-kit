@@ -49,6 +49,7 @@ import {
   ScrollText,
   Settings,
   ShieldCheck,
+  Sparkles,
   Sun,
   User,
   Users,
@@ -79,6 +80,8 @@ import type { NavItemDto } from '@/types/generated';
 
 const SIDEBAR_GROUPS_STORAGE_KEY = 'kit.sidebar.groups.v1';
 const SIDEBAR_COLLAPSED_STORAGE_KEY = 'kit.sidebar.collapsed.v1';
+const SIDEBAR_UPGRADE_DISMISSED_STORAGE_KEY = 'kit.sidebar.upgradeDismissed.v1';
+const PAID_PLAN_STATUSES: ReadonlySet<string> = new Set(['active', 'trialing', 'past_due']);
 
 type CollapsibleGroupId = 'workspace' | 'account' | 'admin';
 
@@ -306,6 +309,29 @@ function writeStoredCollapsed(collapsed: boolean): void {
   }
 }
 
+function readStoredUpgradeDismissed(): boolean {
+  if (typeof window === 'undefined') {
+    return false;
+  }
+  try {
+    const raw = window.localStorage.getItem(SIDEBAR_UPGRADE_DISMISSED_STORAGE_KEY);
+    return raw === 'true' || raw === '1';
+  } catch {
+    return false;
+  }
+}
+
+function writeStoredUpgradeDismissed(dismissed: boolean): void {
+  if (typeof window === 'undefined') {
+    return;
+  }
+  try {
+    window.localStorage.setItem(SIDEBAR_UPGRADE_DISMISSED_STORAGE_KEY, String(dismissed));
+  } catch {
+    /* Storage may be unavailable in restricted browser contexts. */
+  }
+}
+
 const notificationBadgeText = computed(() =>
   unreadNotificationsCount.value > 99 ? '99+' : String(unreadNotificationsCount.value),
 );
@@ -316,7 +342,13 @@ const compactNotificationBadgeText = computed(() =>
 const mobileOpen = ref(false);
 const menuButton = ref<HTMLButtonElement | null>(null);
 const desktopCollapsed = ref<boolean>(readStoredCollapsed());
+const upgradeDismissed = ref<boolean>(readStoredUpgradeDismissed());
 const groupOpen = ref<Record<CollapsibleGroupId, boolean>>(readStoredGroupOpen());
+
+function dismissUpgradeCue(): void {
+  upgradeDismissed.value = true;
+  writeStoredUpgradeDismissed(true);
+}
 
 function isSurfaceCollapsed(surfaceId: string): boolean {
   return surfaceId === 'desktop' && desktopCollapsed.value;
@@ -607,6 +639,41 @@ const adminNavItems = computed<NavLinkItem[]>(() => {
   ranked.sort((left, right) => left.rank - right.rank || left.index - right.index);
   return ranked.map((entry) => entry.item);
 });
+
+const hasBillingModule = computed(
+  () =>
+    (shell.value.installedModules ?? []).includes('billing') ||
+    sortedNavigation.value.some((i) => normalizePath(i.href).startsWith('/billing')),
+);
+
+const hasPaidPlan = computed(() => {
+  const propsRecord = (page.props ?? {}) as Record<string, unknown>;
+  if (propsRecord.hasPaidPlan === true) {
+    return true;
+  }
+  const subscriptions = propsRecord.subscriptions;
+  if (!Array.isArray(subscriptions)) {
+    return false;
+  }
+  return subscriptions.some((entry) => {
+    if (typeof entry !== 'object' || entry === null) {
+      return false;
+    }
+    const status = (entry as Record<string, unknown>).status;
+    return typeof status === 'string' && PAID_PLAN_STATUSES.has(status);
+  });
+});
+
+const isOnBillingRoute = computed(() => normalizePath(page.url ?? '/').startsWith('/billing'));
+
+const showUpgradeCue = computed(
+  () =>
+    Boolean(user.value) &&
+    hasBillingModule.value &&
+    !hasPaidPlan.value &&
+    !isOnBillingRoute.value &&
+    !upgradeDismissed.value,
+);
 
 const primaryCollapsibleGroups = computed<CollapsibleNavGroup[]>(() => {
   const groups: CollapsibleNavGroup[] = [];
@@ -1313,6 +1380,19 @@ const surfaces = computed<
 
         <!-- Pinned Support footer + UserMenu -->
         <template v-if="isSurfaceCollapsed(surface.id)">
+          <div v-if="showUpgradeCue" class="flex justify-center px-2 pb-2">
+            <RailTooltip :label="t('sidebar.upgrade.cta')" :enabled="true">
+              <Link
+                href="/billing/plans"
+                :aria-label="t('sidebar.upgrade.cta')"
+                :title="t('sidebar.upgrade.cta')"
+                class="mx-auto flex size-10 shrink-0 items-center justify-center rounded-lg border border-sidebar-border/90 bg-background/70 text-primary transition-colors hover:bg-sidebar-accent/70 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              >
+                <Sparkles class="size-4 shrink-0" aria-hidden="true" />
+              </Link>
+            </RailTooltip>
+          </div>
+
           <div
             class="flex flex-col items-center gap-1.5 border-t border-sidebar-border/80 px-2 py-2.5"
           >
@@ -1363,6 +1443,37 @@ const surfaces = computed<
         </template>
 
         <template v-else>
+          <div v-if="showUpgradeCue" class="px-3 pb-2">
+            <div class="rounded-lg border border-sidebar-border/90 bg-background/70 p-2.5">
+              <div class="flex items-start justify-between gap-2">
+                <div class="flex min-w-0 items-center gap-1.5 pt-0.5">
+                  <Sparkles class="size-3.5 shrink-0 text-primary" aria-hidden="true" />
+                  <p class="text-xs font-semibold leading-snug text-sidebar-foreground">
+                    {{ t('sidebar.upgrade.title') }}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  class="-me-1.5 -mt-1.5 inline-flex size-8 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-sidebar-accent/70 hover:text-sidebar-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                  :aria-label="t('sidebar.upgrade.dismiss')"
+                  :title="t('sidebar.upgrade.dismiss')"
+                  @click="dismissUpgradeCue"
+                >
+                  <X class="size-3.5" aria-hidden="true" />
+                </button>
+              </div>
+              <p class="mt-1 text-[11px] leading-snug text-muted-foreground">
+                {{ t('sidebar.upgrade.description') }}
+              </p>
+              <Link
+                href="/billing/plans"
+                class="mt-2.5 flex min-h-9 w-full items-center justify-center rounded-md bg-primary px-3 text-xs font-medium text-primary-foreground transition-colors hover:bg-primary/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              >
+                {{ t('sidebar.upgrade.cta') }}
+              </Link>
+            </div>
+          </div>
+
           <div v-if="supportNavItems.length > 0" class="px-3 pb-2">
             <ul class="grid gap-0.5">
               <li v-for="item in supportNavItems" :key="item.id">
