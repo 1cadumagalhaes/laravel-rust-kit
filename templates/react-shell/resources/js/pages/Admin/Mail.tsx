@@ -258,11 +258,13 @@ export default function Mail(props: AdminMailProps) {
     if (selectedKey === '') {
       return;
     }
-    skipNextDebounceRef.current = true;
     const match = findTemplate(templates, selectedKey, selectedLocale);
     const nextSubject = match?.subject ?? '';
     const nextBody = match?.bodyMarkdown ?? '';
     const nextEnabled = match?.enabled ?? true;
+    if (nextSubject !== subject || nextBody !== bodyMarkdown) {
+      skipNextDebounceRef.current = true;
+    }
     setSubject(nextSubject);
     setBodyMarkdown(nextBody);
     setEnabled(nextEnabled);

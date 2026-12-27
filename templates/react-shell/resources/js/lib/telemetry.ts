@@ -236,32 +236,42 @@ export async function syncConsentWithServer(
   isAuthenticated: boolean,
   hasPrivacyModule: boolean,
   prefs: ConsentPreferences,
+  previousPrefs?: ConsentPreferences | null,
 ): Promise<void> {
   if (!isAuthenticated || !hasPrivacyModule) {
     return;
   }
 
   const headers = csrfHeaders();
-  const entries: readonly [string, boolean][] = [
-    ['telemetry_analytics', prefs.analytics],
-    ['telemetry_error_reporting', prefs.errorReporting],
+  const entries: readonly [string, boolean, boolean][] = [
+    ['telemetry_analytics', prefs.analytics, previousPrefs?.analytics === true],
+    ['telemetry_error_reporting', prefs.errorReporting, previousPrefs?.errorReporting === true],
   ];
 
-  await Promise.allSettled(
-    entries.map(([purpose, enabled]) => {
-      const url = enabled ? '/settings/privacy/consents' : '/settings/privacy/consents/withdraw';
-      const body = enabled
-        ? { purpose, policyVersion: prefs.policyVersion, source: 'consent_banner' }
-        : { purpose };
+  const requests = entries.flatMap(([purpose, enabled, wasEnabled]) => {
+    if (!enabled && !wasEnabled) {
+      return [];
+    }
+    const url = enabled ? '/settings/privacy/consents' : '/settings/privacy/consents/withdraw';
+    const body = enabled
+      ? { purpose, policyVersion: prefs.policyVersion, source: 'consent_banner' }
+      : { purpose };
 
-      return fetch(url, {
+    return [
+      fetch(url, {
         method: 'POST',
         credentials: 'same-origin',
         headers,
         body: JSON.stringify(body),
-      }).catch(() => undefined);
-    }),
-  );
+      }).catch(() => undefined),
+    ];
+  });
+
+  if (requests.length === 0) {
+    return;
+  }
+
+  await Promise.allSettled(requests);
 }
 
 export function openConsentPreferences(): void {

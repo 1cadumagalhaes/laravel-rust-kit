@@ -82,7 +82,7 @@ export function ConsentBanner() {
     setOpen(false);
     setExpanded(false);
     applyTelemetry(telemetry, next);
-    void syncConsentWithServer(user !== null, hasModule('privacy'), next);
+    void syncConsentWithServer(user !== null, hasModule('privacy'), next, savedPrefsRef.current);
 
     if ((next.analytics || next.errorReporting) && telemetry && !telemetry.enabled) {
       router.reload({

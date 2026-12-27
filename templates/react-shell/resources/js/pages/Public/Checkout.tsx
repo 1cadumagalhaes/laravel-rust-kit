@@ -75,7 +75,11 @@ function safeExternalCheckoutUrl(raw: string): string | null {
   }
   try {
     const parsed = new URL(trimmed);
-    if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+    if (
+      (parsed.protocol === 'https:' || parsed.protocol === 'http:') &&
+      parsed.username === '' &&
+      parsed.password === ''
+    ) {
       return parsed.toString();
     }
   } catch {
@@ -483,6 +487,7 @@ interface FieldErrors {
   name?: string;
   amount?: string;
   price?: string;
+  taxId?: string;
 }
 
 export function Checkout(props: PublicCheckoutPageProps) {
@@ -596,6 +601,11 @@ export function Checkout(props: PublicCheckoutPageProps) {
     matchingCapability !== null &&
     matchingCapability.pixTaxIdPolicy !== 'prohibited';
 
+  const taxIdRequired =
+    showPayerSection &&
+    matchingCapability !== null &&
+    matchingCapability.pixTaxIdPolicy === 'required';
+
   const visibleAmountError =
     fieldErrors.amount ?? (amountTouched ? evaluateAmount.error : null);
 
@@ -672,12 +682,18 @@ export function Checkout(props: PublicCheckoutPageProps) {
       }
     }
 
+    const trimmedTaxId = taxId.trim();
+    if (taxIdRequired && trimmedTaxId === '') {
+      nextErrors.taxId = t('billing.taxIdPolicy.required');
+    }
+
     setFieldErrors(nextErrors);
     if (
       nextErrors.price ||
       nextErrors.email ||
       nextErrors.name ||
       nextErrors.amount ||
+      nextErrors.taxId ||
       !selectedPlan ||
       !selectedPrice ||
       evaluateAmount.amountMinor === null
@@ -685,7 +701,6 @@ export function Checkout(props: PublicCheckoutPageProps) {
       return;
     }
 
-    const trimmedTaxId = taxId.trim();
     const trimmedPhone = phone.trim();
     const payer =
       showPayerSection && (trimmedTaxId !== '' || trimmedPhone !== '')
@@ -812,10 +827,11 @@ export function Checkout(props: PublicCheckoutPageProps) {
 
   const isFreeSubmission =
     selectedPrice !== null &&
-    selectedPrice.pricingMode === 'pay_what_you_want' &&
-    selectedPrice.minAmountMinor === 0 &&
-    evaluateAmount.error === null &&
-    resolvedAmountMinor === 0;
+    ((selectedPrice.pricingMode === 'pay_what_you_want' &&
+      selectedPrice.minAmountMinor === 0 &&
+      evaluateAmount.error === null &&
+      resolvedAmountMinor === 0) ||
+      (selectedPrice.pricingMode === 'fixed' && selectedPrice.amount.minorUnits === 0));
 
   const submitLabel = submitting
     ? t('public.checkout.submitting')
@@ -1058,7 +1074,7 @@ export function Checkout(props: PublicCheckoutPageProps) {
                         <Label htmlFor="checkout-amount">{t('public.checkout.amountLabel')}</Label>
                         <div className="relative">
                           <span
-                            className="pointer-events-none absolute inset-y-0 left-3 flex items-center text-sm font-medium text-muted-foreground"
+                            className="pointer-events-none absolute inset-y-0 start-3 flex items-center text-sm font-medium text-muted-foreground"
                             aria-hidden="true"
                           >
                             {currencyPrefix(selectedPrice.amount.currency, locale.locale)}
@@ -1085,7 +1101,7 @@ export function Checkout(props: PublicCheckoutPageProps) {
                                   ? 'checkout-amount-hint'
                                   : undefined
                             }
-                            className="pl-12 tabular-nums"
+                            className="ps-12 tabular-nums"
                           />
                         </div>
                         {rangeHint ? (
@@ -1226,10 +1242,37 @@ export function Checkout(props: PublicCheckoutPageProps) {
                         name="taxId"
                         type="text"
                         autoComplete="off"
+                        required={taxIdRequired}
                         placeholder={t('public.checkout.taxIdPlaceholder')}
                         value={taxId}
-                        onChange={(event) => setTaxId(event.target.value)}
+                        onChange={(event) => {
+                          setTaxId(event.target.value);
+                          if (fieldErrors.taxId) {
+                            setFieldErrors((prev) => ({ ...prev, taxId: undefined }));
+                          }
+                        }}
+                        aria-invalid={fieldErrors.taxId ? 'true' : undefined}
+                        aria-describedby={
+                          fieldErrors.taxId ? 'checkout-tax-id-error' : 'checkout-tax-id-hint'
+                        }
                       />
+                      {fieldErrors.taxId ? (
+                        <p
+                          id="checkout-tax-id-error"
+                          role="alert"
+                          className="text-xs font-medium text-destructive"
+                        >
+                          {fieldErrors.taxId}
+                        </p>
+                      ) : (
+                        <p id="checkout-tax-id-hint" className="text-xs text-muted-foreground">
+                          {t(
+                            taxIdRequired
+                              ? 'billing.taxIdPolicy.required'
+                              : 'billing.taxIdPolicy.optional',
+                          )}
+                        </p>
+                      )}
                     </div>
 
                     <div className="space-y-1.5">
