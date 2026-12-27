@@ -13,13 +13,13 @@ node templates/landing/build.mjs dist/landing
 # Deployed with index.html served at "/" and assets served under "/landing/"
 node templates/landing/build.mjs public/landing --asset-base /landing/
 
-# Pick theme and conversion mode independently (3 × 3 matrix)
+# Pick theme and conversion mode independently (3 × 4 matrix)
 node templates/landing/build.mjs dist/landing --theme editorial --mode lead --scheme dark
 
 # Custom config override (.json or .mjs)
 node templates/landing/build.mjs dist/landing --config my-landing.json
 
-# Include the noindex 3×3 preview showcase (never enable by default in production)
+# Include the noindex 3×4 preview showcase (never enable by default in production)
 node templates/landing/build.mjs dist/preview --showcase
 
 # Optional: add the 10 standalone pt-BR original designs into the compiled showcase
@@ -33,15 +33,15 @@ node templates/landing/originals/build.mjs dist/preview
 |---|---|---|
 | `<outdir>` | required positional | Output directory receiving `index.html` and `assets/` |
 | `--theme` | `precision` (default), `editorial`, `playful` | Independent visual direction |
-| `--mode` | `waitlist` (default), `lead`, `sale` | Independent conversion module |
+| `--mode` | `waitlist` (default), `lead`, `sale`, `pwyw` | Independent conversion module |
 | `--scheme` | `system` (default), `light`, `dark` | Initial color scheme |
 | `--asset-base` | `./` (default), e.g. `/landing/` | URL prefix for `assets/*` references in emitted HTML |
 | `--config` | path to `.json` or `.mjs` | Deep-merged override over `content.default.mjs` |
-| `--showcase` | boolean flag (off by default) | Emits `showcase/index.html` (`noindex, nofollow`) and all 9 variant pages |
+| `--showcase` | boolean flag (off by default) | Emits `showcase/index.html` (`noindex, nofollow`) and all 12 variant pages (3 themes × 4 modes) |
 
 ## Visual directions (`--theme`) & conversion modes (`--mode`)
 
-Themes and modes are completely independent (3 × 3 = 9 valid combinations):
+Themes and modes are completely independent (3 × 4 = 12 valid combinations):
 
 - **Precision** (Pulse / Gobbi / Linear obsidian studio register): cinematic dark luminous stage with an original exploded isometric glass hardware-like stack (`assets/precision-stack.webp`) and interactive layer explorer, flowing continuously into a full real app UI zoom (`app-dashboard-dark.webp` / `app-analytics-dark.webp`) with floating magnified detail callouts, plus the interactive tabbed console and live module builder lower on the page.
 - **Editorial** (Arki warm-paper ink & monograph register): rag-paper drafting grid, expressive serif display, bespoke etched cutaway illustration of a SaaS assembly foundry (`assets/editorial-factory.webp` and dark plate `assets/editorial-factory-dark.webp`), asymmetric illustrated plates (`app-dashboard-editorial-light.webp` / `app-auth-light.webp`), drop-cap narrative story, interactive Before / After comparison ledger, and an annotated SVG boundary diagram.
@@ -53,17 +53,19 @@ Conversion modes:
 
 - **Waitlist (`waitlist`)**: single required email field, native HTTP `POST` to `conversion.waitlist.action`.
 - **Lead (`lead`)**: minimal configurable fields (`text`, `email`, `url`, `textarea`, `select`), native HTTP `POST` to `conversion.lead.action`. Defaults to 3 fields with no phone number.
-- **Sale (`sale`)**: transparent upfront offer adaptable to templates, skill packs, or info-products (`offerKindLabel`, `deliverables`, `audienceItems`, `formatSpecs`, `sampleLabel`/`sampleHref`), fixed explicit prices on `plans[]` (no fake urgency, no countdowns, no pay-what-you-want checkout), and hosted `https://` checkout links (`conversion.sale.plans[].checkoutUrl`).
+- **Sale (`sale`)**: transparent upfront offer adaptable to templates, skill packs, or info-products (`offerKindLabel`, `deliverables`, `audienceItems`, `formatSpecs`, `sampleLabel`/`sampleHref`), fixed explicit prices on `plans[]` (no fake urgency, no countdowns), an optional billing interval toggle (`pricingIntervals` + `defaultInterval` with per-interval `pricesByInterval`), and hosted `https://` checkout links (`conversion.sale.plans[].checkoutUrl`).
+- **Pay what you want (`pwyw`)**: suggested one-click amounts (`presets`, optional `presetsByInterval`), a custom `amount` input with `minAmount`/`allowZero` rules, delivery email and optional marketing consent, a dynamic CTA label (`ctaLabel` / `freeCtaLabel`), and an optional billing interval toggle. Native HTTP `POST` to `conversion.pwyw.action`.
 
 ### Safe demo defaults (never fake success)
 
 By default, `demo: true` is set on every conversion mode in `content.default.mjs`:
 
 - Forms display an explicit **Demo mode** banner and validate locally without sending or persisting data.
-- Sale checkout links point to an in-page disclosure (`#demo-checkout-status`) instead of simulating payment or linking externally.
+- Sale checkout links point to an in-page disclosure (`#demo-checkout-status`) instead of simulating payment or linking externally. Demo builds never serialize a live checkout URL into any attribute, including the interval price map.
+- The PWYW form is labeled **Demo PWYW**, omits `action`/`method`/hidden fields entirely, keeps submit disabled without JavaScript, and never charges anything.
 - Setting `demo: false` activates strict validation in `build.mjs`:
-  - `waitlist` and `lead` require a relative path (`/...`) or `https://` URL in `action`.
-  - `sale` requires a valid `https://` `checkoutUrl` on every plan (rejects `http://` and `javascript:`).
+  - `waitlist`, `lead`, and `pwyw` require a relative path (`/...`) or `https://` URL in `action`, and only HTTP `POST` is accepted.
+  - `sale` requires a valid `https://` `checkoutUrl` on every plan and on every configured `pricesByInterval` entry that has no plan-level fallback (rejects `http://`, `javascript:`, `data:`, and `//`).
 
 ## Reusing `theme.css` in app shells
 
@@ -111,7 +113,7 @@ Ten standalone `pt-BR` prototypes live under `templates/landing/originals/` with
 - **VÃO (`studio`)**: studio-blue 3D-printed lighting storefront (`Luminária Duna`, `Vaso Sopro`, `Bandeja Maré`) with day/dusk lighting toggle, finish switching, local shopping bag dialog, and accessible custom-order summary form.
 - **entrelinha (`merch`)**: cool-paper minimalist apparel lookbook for developers with signature `Peça / Ponto` flat-lay ↔ macro view toggles, color swatches, size validation, size-guide dialog, local bag drawer, and simulated checkout.
 
-They are **not** linked from standard `--showcase` builds (so standard builds never emit broken links). To bundle them alongside the 3×3 matrix and inject the compact 13-design gallery navigation into `<outdir>/showcase/index.html`:
+They are **not** linked from standard `--showcase` builds (so standard builds never emit broken links). To bundle them alongside the 3×4 matrix and inject the compact 13-design gallery navigation into `<outdir>/showcase/index.html`:
 
 ```bash
 node templates/landing/build.mjs dist/preview --showcase
@@ -153,4 +155,4 @@ Run the dependency-free Node test suite (requires Node 22+):
 node --test templates/landing/*.test.mjs
 ```
 
-It verifies standalone builds, `--asset-base /landing/`, strict CSP (`script-src 'self'`), all 9 theme × mode variants, noindex showcase exclusion/inclusion, semantic HTML without JS, accessibility attributes, demo vs live endpoint validation, HTTPS checkout enforcement, XSS escaping, section reordering, CSS variable parity across shells, and WCAG 2.2 AA contrast ratios for all 3 themes × light/dark palettes.
+It verifies standalone builds, `--asset-base /landing/`, strict CSP (`script-src 'self'`), all 12 theme × mode variants, noindex showcase exclusion/inclusion, semantic HTML without JS, accessibility attributes, demo vs live endpoint validation (`waitlist`, `lead`, `sale`, `pwyw`), billing interval toggle rendering and live `href` updates, HTTPS checkout enforcement, XSS escaping, section reordering, CSS variable parity across shells, and WCAG 2.2 AA contrast ratios for all 3 themes × light/dark palettes.
