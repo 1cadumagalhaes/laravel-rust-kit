@@ -50,7 +50,10 @@ fn resolve_locale(request: &Request) -> String {
     [from_actor, from_session, from_header]
         .into_iter()
         .find(|locale| !locale.trim().is_empty())
-        .map_or_else(|| laravel::config().app.locale.clone(), |locale| normalize(&locale))
+        .map_or_else(
+            || normalize(&laravel::config().app.locale),
+            |locale| normalize(&locale),
+        )
 }
 
 /// Spell a locale the way a `lang` file does: `pt_BR` for `pt-BR`, `pt-br` and

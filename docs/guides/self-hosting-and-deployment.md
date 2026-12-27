@@ -14,10 +14,10 @@ Verified against the integrated `v1.0` tree (`main` with all Phase 4 workstreams
 Related: [customization and upgrades](./customization-and-upgrades.md),
 [supported vs deferred capabilities](./supported-vs-deferred.md), [ARCHITECTURE.md](../../ARCHITECTURE.md).
 
-Environment variables are marked **[.env.example]** when `templates/vue-shell/.env.example` lists
-them, **[compose]** when `templates/vue-shell/compose.yaml` consumes them, and **[crate]** when they
-exist only in `crates/**` (or in `tools/kit-cli/src/ops.rs` for a generated provider) and therefore
-must be added to your own secret store.
+Environment variables are marked **[.env.example](../../templates/vue-shell/.env.example)** when that
+file lists them, **[compose]** when `templates/vue-shell/compose.yaml` consumes them, and **[crate]**
+when they exist only in `crates/**` (or in `tools/kit-cli/src/ops.rs` for a generated provider) and
+therefore must be added to your own secret store.
 
 ---
 
@@ -463,7 +463,10 @@ back to a default.
 | `STORAGE_S3_PATH_STYLE` | `false` | `true` for MinIO/R2-style endpoints |
 | `STORAGE_S3_ENDPOINT` | AWS default | |
 | `STORAGE_S3_SESSION_TOKEN` | none | temporary credentials |
-| `STORAGE_S3_SSE` / `STORAGE_S3_KMS_KEY_ID` / `STORAGE_S3_BUCKET_KEY` / `STORAGE_S3_STORAGE_CLASS` | none | **reserved**: listed in `[.env.example]` but not read by the `kit-storage` S3 driver today. `laravel-rust`'s own S3 disk supports server-side encryption, a KMS key, a bucket key and a storage class, but `kit-storage`'s `S3Config` does not forward them, so set encryption and the storage class on the bucket instead. |
+| `STORAGE_S3_SSE` | none | Server-side encryption for uploads: `AES256`, `aws:kms` or `aws:kms:dsse` (case-insensitive); any other value fails boot. Sent as the SigV4-signed `x-amz-server-side-encryption` header on `PUT` only. |
+| `STORAGE_S3_KMS_KEY_ID` | none | KMS key id or ARN, signed as `x-amz-server-side-encryption-aws-kms-key-id` on `PUT`. **Requires** `STORAGE_S3_SSE=aws:kms` (or `aws:kms:dsse`); a key id without it fails boot, and so does a blank value supplied in code. |
+| `STORAGE_S3_BUCKET_KEY` | `false` | `true` adds the signed `x-amz-server-side-encryption-bucket-key-enabled: true` header on `PUT`; **requires** `STORAGE_S3_SSE=aws:kms` (or `aws:kms:dsse`) or boot fails. |
+| `STORAGE_S3_STORAGE_CLASS` | none | e.g. `STANDARD_IA`, `INTELLIGENT_TIERING`, signed as `x-amz-storage-class` on `PUT`; a blank value fails boot. |
 | `STORAGE_GCS_BUCKET` | — | required |
 | `STORAGE_GCS_ENDPOINT` | `https://storage.googleapis.com` | |
 | `STORAGE_GCS_URL_STYLE` | `path_style` | `path_style`, `virtual_hosted_style`, `custom_endpoint` |
@@ -473,6 +476,12 @@ back to a default.
 
 All `STORAGE_*` names above except `STORAGE_ROUTE_PREFIX` are `[.env.example]` (driver keys commented out;
 `STORAGE_SIGNED_URL_TTL_SECS` and `STORAGE_MAX_UPLOAD_BYTES` uncommented) and `[crate]`-enforced.
+
+S3 encryption and storage class are live in `kit-storage`: the four `x-amz-*` headers above are signed
+into the `PUT` that writes an object and into no other request, so `GET`, `HEAD` and `DELETE` are
+unchanged. Leave all four unset and an upload carries exactly the headers it carried before they
+existed, which keeps a bucket with default encryption, or a policy that mandates `AES256`, working
+as it did.
 
 Keyless GCS: instead of a service-account key, `IamSignBlobSigner` signs V4 URLs through
 `https://iamcredentials.googleapis.com` (`:signBlob`) using the workload's own identity — the
