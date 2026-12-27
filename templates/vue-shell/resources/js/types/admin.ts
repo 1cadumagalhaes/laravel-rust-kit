@@ -16,6 +16,9 @@ export type {
   AdminFlagsPageProps,
   AdminJobDto,
   AdminJobsPageProps,
+  AdminLeadDto,
+  AdminLeadsPageProps,
+  AdminMailPageProps,
   AdminPaymentDto,
   AdminSubscriptionDto,
   AdminUserDetailDto,
@@ -26,9 +29,13 @@ export type {
   AuditFilter,
   AuditFilterDto,
   BillingFilter,
+  EmailTemplateDto,
+  EmailTemplatePreviewDto,
   JobsFilter,
+  LeadsFilter,
   PaginationMeta,
   PaginationParams,
+  SendTestEmailResultDto,
   UsersFilter,
 } from './generated/admin';
 

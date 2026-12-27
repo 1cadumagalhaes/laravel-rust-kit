@@ -2,6 +2,7 @@ import { useEffect, type ReactNode } from 'react';
 import { Link } from '@inertiajs/react';
 import { Bell, ChevronRight, ExternalLink, X } from 'lucide-react';
 import ChatWidget from '@/components/chat/ChatWidget';
+import { ConsentBanner } from '@/components/privacy/ConsentBanner';
 import AppSidebar from '@/components/shell/AppSidebar';
 import FlashBanner from '@/components/shell/FlashBanner';
 import { useI18n } from '@/hooks/useI18n';
@@ -163,6 +164,7 @@ export function AppLayout({ children }: AppLayoutProps) {
       ) : null}
 
       {showChatWidget ? <ChatWidget /> : null}
+      <ConsentBanner />
     </div>
   );
 }

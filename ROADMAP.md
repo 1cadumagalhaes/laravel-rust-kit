@@ -1,6 +1,6 @@
 # SaaS Starter — Implementation roadmap
 
-Date: 2026-12-20 | Status: v1.0 completed on main (Phases 0–4 complete)
+Date: 2026-12-27 | Status: Phases 0–6 complete on `main`; Phase 7 (`v1.3`) full 3-shell parity integrated on `feat/v1.3-integrate`
 
 See PRODUCT.md and ARCHITECTURE.md. These are dependency-ordered continuous delivery waves (`v0.1` → `v0.2` → `v1.0`) toward a full reusable starter kit, not release dates. Stabilize serial core contracts first so independent modules, billing adapters and frontends can be built in parallel without rework, rather than stopping at a minimal `v0.1`. Sequencing may change based on upstream support and implementation evidence.
 
@@ -61,6 +61,35 @@ Exit: completed and merged to `main` (`docs/phase-3/01-react-adapter.md` through
 - [x] Publish usage examples and clear documentation of supported versus deferred capabilities.
 
 Exit: completed and merged to `main` (`docs/phase-4/01-upgrade-cli.md` through `docs/phase-4/04-v1-release-report.md` — 838/838 workspace + 12-cell 3-frontend matrix + 11 upgrade_flow + PG 17 adversarial readiness tests across 19 crates/76 targets, 0 clippy warnings, 0 unused/forbidden deps, 19/19 workspace members forbid `unsafe_code`, 0 `unsafe` blocks, 106/106 doc links, 11/11 modules, 6/6 CLI subcommands, 0 unknown env vars, P4-F1/F2/F3 resolved).
+
+## Phase 5 — v1.1 UX & Live Telemetry
+
+- [x] Upgraded Vue, React 19, and Svelte 5 shells with `Analytics/Index` and `Onboarding/Index` (`36` → `38` pages), accessible `PasswordInput`, `Select`, `Dialog`, `SocialProviderIcon`, inline SVG charts, live notification polling/toasts, and live form validation.
+- [x] Added backend Inertia auth validation, live notifications/flags evaluation endpoints, dashboard/analytics/onboarding handlers, and `is_some()` subject-scope guard in `kit-admin`.
+- [x] Zero new npm or Cargo dependencies across the `v1.1` UX wave.
+
+Exit: completed and merged to `main` (`docs/phase-5/01-v1.1-ux-release-report.md` — 849/849 workspace tests on PG 17 across 19 crates/76 targets, `38/38` pages, `982/982` + `372/372` `en`/`pt-BR` i18n keys across all 3 shells, 0 clippy warnings).
+
+## Phase 6 — v1.2 (Multi-Frontend ECharts, Chat + AI, PWYW & Theme Studio)
+
+- [x] Upgraded workspace to `laravel-rust = "=0.7.0"` with `mimalloc 3`, native `laravel::lang::get!` + `lang/pt_BR.json` localization middleware (`localize.rs`), `TRUSTED_PROXIES` / `TRUSTED_FORWARDED_HEADERS` / `SERVER_IDLE_TIMEOUT` / `ASSET_URL`, S3 SSE/KMS/StorageClass (`STORAGE_S3_*`) + batched `delete_many`, and TypeScript `~7.1.2` on React & Svelte.
+- [x] Replaced baseline SVG charts with **ECharts `^6.1.0`** wrappers across Vue, React, and Svelte.
+- [x] Shipped dual-mode (`assistant` / `support`) SSE **Chat** (`Chat/Index`, `39` pages) backed by `chat_conversations` / `chat_messages` (`FORCE ROW LEVEL SECURITY`), pluggable `ChatResponderRegistry`, zero-key `WorkspaceChatResponder`, and opt-in `LaravelAiChatResponder` (`--features ai`, `AI_CHAT_ENABLED=false` default).
+- [x] Added authenticated one-time & Pay What You Want (`$0` instant grant `pwyw_zero:*`) checkout across all 4 PSPs.
+- [x] Shipped **Theme Studio** (`6` personality style packs × `8` `<html data-*>` CSS token axes) and standalone `templates/landing` (`precision`/`editorial`/`playful`, `lrk-landing:scheme` bridge, and 10 `pt-BR` originals in the showcase gallery).
+
+Exit: completed and merged to `main` (`ea4df48`, `9a80c6a` — `23` `ENABLE + FORCE` RLS tables, ECharts `6.1.0`, Dual-Mode SSE Chat + opt-in AI, PWYW, and Theme Studio across Vue, React, and Svelte).
+
+## Phase 7 — v1.3 (Brand-Agnostic Product Launch Capabilities)
+
+- [x] **Guest PWYW & leads:** `/checkout/public`, `POST /checkout/public` (rate-limited), `/checkout/public/thanks/{token}`, `billing_public_leads` with `FORCE ROW LEVEL SECURITY` (`app.public_lead_token_hash`), webhook isolation (stripping spoofed `public_lead_id` metadata), and `billing_find_public_lead_for_webhook` `SECURITY DEFINER`.
+- [x] **Platform Admin operations:** `/admin/leads` & formula-safe `/admin/leads/export.csv` (`admin.leads.{read,export}`), `/admin/jobs` failed-job retry (`admin.jobs.manage`), and `AUTH_REGISTRATION_ENABLED` toggle (`AuthConfig::public_config()` / `registrationEnabled`).
+- [x] **Mail & templates:** pure-Rust `postmark` HTTP driver (`kit_core::mail_postmark`, `--mail-driver postmark`) and `kit_email_templates` (`FORCE ROW LEVEL SECURITY`, 5 keys × 2 locales = 10 defaults, XSS-proof markdown renderer, `/admin/mail*` routes & audit).
+- [x] **Landing, legal, status, SEO & telemetry:** LP `--mode pwyw` + billing interval toggle (`kit-cli --landing-mode`), parameterized `/terms` and `/privacy` (`LEGAL_*`), `/contact` (`contact_submissions` `FORCE ROW LEVEL SECURITY`, honeypot, salted IP hash), `/status` (Inertia/JSON always HTTP `200`), `/sitemap.xml` & `/robots.txt` (XML/CRLF-safe from `APP_URL`), and opt-in LGPD consent-gated `telemetry.rs` (`SENTRY_*`, `ANALYTICS_*`, `CONSENT_POLICY_VERSION`).
+- [x] **3-shell UI parity (`46` Inertia pages):** Vue, React, and Svelte shells ship all `46` pages (`10` `Admin/*` incl. `Admin/Leads` and `Admin/Mail`, plus `5` `Public/*`: `Checkout`, `Terms`, `Privacy`, `Contact`, and `Status`) and `ConsentBanner` LGPD opt-in UI (`AppLayout`, `AuthLayout`, `PublicLayout`).
+- [x] **Contracts & RLS gate:** `136` deterministic `ts-rs` `.ts` DTOs (`0` `bigint`, byte-for-byte identical across Vue/React/Svelte), `26` `ENABLE + FORCE` RLS tables (`23` tenant + `3` platform/public; `15` core), and v1.3 engineering/deploy playbooks ([PATTERNS.md](docs/PATTERNS.md), [deploy-docker-vps.md](docs/guides/deploy-docker-vps.md), [deploy-fly-and-cloud-run.md](docs/guides/deploy-fly-and-cloud-run.md)).
+
+> **Operator decision remaining:** `laravel-rust-kit` stays deliberately brand-agnostic (`APP_NAME`, `APP_URL`, `LEGAL_*`). Commercial branding, domain-specific copy, live PSP/mail credentials, `git push`, and public launch/publishing remain operator decisions.
 
 ## Decisions still open
 

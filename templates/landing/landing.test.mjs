@@ -64,6 +64,57 @@ async function withTempDir(fn) {
   }
 }
 
+function createVmElement(tag, attrs = {}, props = {}) {
+  const attrMap = new Map(Object.entries(attrs));
+  const listeners = new Map();
+  const el = {
+    tagName: tag.toUpperCase(),
+    attrs: attrMap,
+    listeners,
+    className: '',
+    textContent: props.textContent ?? '',
+    focused: false,
+    noValidate: false,
+    hidden: Boolean(props.hidden),
+    disabled: Boolean(props.disabled),
+    value: props.value ?? '',
+    type: attrs.type ?? props.type ?? '',
+    style: {},
+    classList: {
+      contains: () => false,
+      toggle: () => {},
+    },
+    getAttribute: (name) => (attrMap.has(name) ? attrMap.get(name) : null),
+    setAttribute: (name, val) => attrMap.set(name, String(val)),
+    removeAttribute: (name) => attrMap.delete(name),
+    hasAttribute: (name) => attrMap.has(name),
+    addEventListener: (ev, fn) => {
+      if (!listeners.has(ev)) listeners.set(ev, []);
+      listeners.get(ev).push(fn);
+    },
+    dispatch: (ev, eventObj = {}) => {
+      let defaultPrevented = false;
+      const evt = {
+        ...eventObj,
+        preventDefault: () => {
+          defaultPrevented = true;
+        },
+        get defaultPrevented() {
+          return defaultPrevented;
+        },
+      };
+      for (const fn of listeners.get(ev) || []) fn(evt);
+      return evt;
+    },
+    focus() {
+      el.focused = true;
+    },
+    querySelector: (sel) => (props.querySelector ? props.querySelector(sel) : null),
+    querySelectorAll: (sel) => (props.querySelectorAll ? props.querySelectorAll(sel) : []),
+  };
+  return el;
+}
+
 function assertStrictCspAndNoExternalAssets(html, label) {
   // No executable inline <script> blocks (allow application/ld+json non-executable data)
   const scriptRegex = /<script\b([^>]*)>([\s\S]*?)<\/script>/gi;
@@ -216,16 +267,19 @@ test('supports --asset-base /landing/ for serving index.html at / with assets un
   });
 });
 
-test('explicit --showcase emits noindex switcher and all 9 valid variants', async () => {
+test('explicit --showcase emits noindex switcher and all 12 valid variants', async () => {
   await withTempDir(async (outDir) => {
     await execFileAsync(process.execPath, [BUILD_SCRIPT, outDir, '--showcase']);
 
     const showcaseHtml = await readFile(path.join(outDir, 'showcase', 'index.html'), 'utf8');
     assert.match(showcaseHtml, /<meta name="robots" content="noindex, nofollow">/i);
+    assert.match(showcaseHtml, /3 themes × 4 modes/);
+    assert.match(showcaseHtml, /All 12 variants direct links/);
+    assert.match(showcaseHtml, /data-mode="pwyw"/);
     assertStrictCspAndNoExternalAssets(showcaseHtml, 'showcase/index.html');
 
     const variants = await readdir(path.join(outDir, 'showcase', 'variants'));
-    assert.equal(variants.length, 9, 'expected exactly 9 variant HTML files');
+    assert.equal(variants.length, 12, 'expected exactly 12 variant HTML files');
 
     for (const theme of VALID_THEMES) {
       for (const mode of VALID_MODES) {
@@ -284,7 +338,19 @@ test('explicit --showcase emits noindex switcher and all 9 valid variants', asyn
           assert.match(html, /data-demo-checkout/, `${filename}: default sale must use safe demo checkout`);
           assert.match(html, /Demo pricing/, `${filename}: demo pricing must be visibly labeled`);
           assert.match(html, /See plans &amp; pricing/, `${filename}: sale hero CTA should match pricing destination`);
+          assert.match(html, /data-billing-toggle/, `${filename}: sale must render the billing interval toggle`);
+          assert.doesNotMatch(html, /data-checkout-/, `${filename}: demo sale must not emit live checkout data attributes`);
           assert.doesNotMatch(html, /Clear upfront offer|adapt for templates|Open Starter Example|Complete Kit Example/i, `${filename}: meta template copy forbidden`);
+        } else if (mode === 'pwyw') {
+          assert.match(html, /data-lp-pwyw/, `${filename}: missing PWYW form hook`);
+          assert.match(html, /data-pwyw-amount/, `${filename}: missing PWYW amount input`);
+          assert.match(html, /Demo PWYW/, `${filename}: PWYW demo must be visibly labeled`);
+          assert.match(html, /Choose your price/, `${filename}: PWYW hero CTA should match the pricing destination`);
+          assert.match(html, /\$0 · Free/, `${filename}: PWYW must render a free preset`);
+          assert.match(html, /data-billing-toggle/, `${filename}: PWYW must render the billing interval toggle`);
+          assert.match(html, /data-demo-submit/, `${filename}: PWYW demo must disable submit without JS`);
+          assert.doesNotMatch(html, /<form[^>]*\bmethod=/i, `${filename}: PWYW demo form must not emit method`);
+          assert.doesNotMatch(html, /<form[^>]*\baction=/i, `${filename}: PWYW demo form must not emit action`);
         }
       }
     }
@@ -516,54 +582,7 @@ test('sale demo never navigates to configured checkoutUrl even when demo is true
 test('landing.js progressively enhances forms and blocks demo submit and checkout navigation', async () => {
   const scriptSrc = await readFile(path.join(MODULE_DIR, 'src', 'landing.js'), 'utf8');
 
-  function createEl(tag, attrs = {}, props = {}) {
-    const attrMap = new Map(Object.entries(attrs));
-    const listeners = new Map();
-    return {
-      tagName: tag.toUpperCase(),
-      attrs: attrMap,
-      listeners,
-      className: '',
-      textContent: '',
-      focused: false,
-      noValidate: false,
-      disabled: Boolean(props.disabled),
-      value: props.value ?? '',
-      type: attrs.type ?? props.type ?? '',
-      style: {},
-      classList: {
-        contains: () => false,
-        toggle: () => {},
-      },
-      getAttribute: (name) => (attrMap.has(name) ? attrMap.get(name) : null),
-      setAttribute: (name, val) => attrMap.set(name, String(val)),
-      removeAttribute: (name) => attrMap.delete(name),
-      hasAttribute: (name) => attrMap.has(name),
-      addEventListener: (ev, fn) => {
-        if (!listeners.has(ev)) listeners.set(ev, []);
-        listeners.get(ev).push(fn);
-      },
-      dispatch: (ev, eventObj = {}) => {
-        let defaultPrevented = false;
-        const evt = {
-          ...eventObj,
-          preventDefault: () => {
-            defaultPrevented = true;
-          },
-          get defaultPrevented() {
-            return defaultPrevented;
-          },
-        };
-        for (const fn of listeners.get(ev) || []) fn(evt);
-        return evt;
-      },
-      focus() {
-        this.focused = true;
-      },
-      querySelector: (sel) => (props.querySelector ? props.querySelector(sel) : null),
-      querySelectorAll: (sel) => (props.querySelectorAll ? props.querySelectorAll(sel) : []),
-    };
-  }
+  const createEl = createVmElement;
 
   // Demo form with configured action (defense-in-depth)
   const demoErr = createEl('p', { id: 'demo-email-err' });
@@ -867,4 +886,642 @@ test('themes use distinct app dashboard screenshots and match intrinsic WebP dim
       `unreferenced app asset ${asset} left in templates/landing/src/assets/`,
     );
   }
+});
+
+test('pwyw demo build isolates endpoints, hidden fields, and submit state', () => {
+  const demo = structuredClone(DEFAULT_CONFIG);
+  demo.mode = 'pwyw';
+  // Defense in depth: a configured endpoint must never leak in demo mode.
+  demo.conversion.pwyw.action = 'https://pay.example.com/secret-pwyw';
+  demo.conversion.pwyw.hiddenFields = { _token: 'secret-pwyw-token', form_type: 'pwyw' };
+
+  const html = renderPage(demo);
+  const formMatch = html.match(/<form\b([^>]*)>([\s\S]*?)<\/form>/i);
+  assert.ok(formMatch, 'pwyw demo: missing <form>');
+  const [, formAttrs, formBody] = formMatch;
+
+  assert.match(formAttrs, /data-lp-pwyw/, 'pwyw demo: missing PWYW hook');
+  assert.match(formAttrs, /data-demo="true"/);
+  assert.doesNotMatch(formAttrs, /\baction=/i, 'pwyw demo: form must not emit action');
+  assert.doesNotMatch(formAttrs, /\bmethod=/i, 'pwyw demo: form must not emit method');
+  assert.doesNotMatch(html, /pay\.example\.com/, 'pwyw demo: endpoint URL leaked');
+  assert.doesNotMatch(html, /secret-pwyw-token/, 'pwyw demo: hidden fields must not emit');
+  assert.match(formBody, /<button[^>]*type="submit"[^>]*\bdisabled\b[^>]*data-demo-submit/i);
+  assert.match(formBody, /<noscript>/i);
+  assert.match(html, /Demo PWYW/, 'pwyw demo: banner must be visible');
+  assert.match(html, /data-pwyw-amount/);
+  assert.match(html, /data-allow-zero="true"/);
+  assert.match(html, /data-min-amount="0"/);
+  assert.match(html, /\$0 · Free/, 'pwyw demo: free preset must render');
+  assert.match(html, /data-presets-by-interval=/);
+  assert.match(html, /data-pwyw-preset-group="monthly"/);
+  assert.match(html, /\$9/, 'pwyw demo: monthly presets must render');
+  assert.match(html, /name="amount"/);
+  assert.match(html, /id="pwyw-email"/);
+  assert.match(html, /id="pwyw-consent"/);
+  assert.match(html, /data-cta-label="Continue to checkout"/);
+  assert.match(html, /data-free-cta-label="Get it free \(\$0\)"/);
+  assert.doesNotMatch(html, /name="billing_interval"/, 'pwyw demo: no hidden interval input');
+  assertStrictCspAndNoExternalAssets(html, 'pwyw-demo');
+  assertSemanticAndA11yHtml(html, 'pwyw-demo');
+});
+
+test('live pwyw requires a relative or https:// endpoint and HTTP POST only', () => {
+  const live = structuredClone(DEFAULT_CONFIG);
+  live.mode = 'pwyw';
+  live.conversion.pwyw.demo = false;
+  live.conversion.pwyw.action = '/checkout/public';
+
+  const html = renderPage(live);
+  const formMatch = html.match(/<form\b([^>]*)>([\s\S]*?)<\/form>/i);
+  assert.ok(formMatch, 'pwyw live: missing <form>');
+  const [, formAttrs, formBody] = formMatch;
+  assert.match(formAttrs, /action="\/checkout\/public"/);
+  assert.match(formAttrs, /method="post"/);
+  assert.match(formAttrs, /data-demo="false"/);
+  assert.doesNotMatch(html, /Demo PWYW/);
+  assert.doesNotMatch(html, /data-demo-submit/);
+  assert.match(formBody, /name="currency" value="USD"/);
+  assert.match(formBody, /name="billing_interval" value="one_time" data-pwyw-interval-input/);
+  assert.match(formBody, /name="form_type" value="pwyw"/);
+
+  const https = structuredClone(live);
+  https.conversion.pwyw.action = 'https://pay.example.com/checkout';
+  assert.match(renderPage(https), /action="https:\/\/pay\.example\.com\/checkout"/);
+
+  const omittedMethod = structuredClone(live);
+  delete omittedMethod.conversion.pwyw.method;
+  assert.doesNotThrow(() => validateConfig(omittedMethod), 'pwyw: omitted method must pass');
+  assert.match(renderPage(omittedMethod), /<form[^>]*\bmethod="post"/i);
+
+  for (const unsafe of [
+    'javascript:alert(1)',
+    'http://pay.example.com/insecure',
+    'data:text/html,<script>alert(1)</script>',
+    '//evil.example/steal',
+    '',
+  ]) {
+    const bad = structuredClone(live);
+    bad.conversion.pwyw.action = unsafe;
+    assert.throws(
+      () => renderPage(bad),
+      /conversion\.pwyw\.action/,
+      `pwyw live must reject endpoint ${JSON.stringify(unsafe)}`,
+    );
+  }
+
+  for (const badMethod of ['get', 'GET', 'put', 'PATCH', 'delete']) {
+    const bad = structuredClone(live);
+    bad.conversion.pwyw.method = badMethod;
+    assert.throws(
+      () => validateConfig(bad),
+      /Live pwyw mode only allows HTTP POST/,
+      `pwyw live must reject method ${badMethod}`,
+    );
+  }
+
+  // Demo mode still neutralizes unsafe schemes in a configured action.
+  const demoScheme = structuredClone(DEFAULT_CONFIG);
+  demoScheme.mode = 'pwyw';
+  demoScheme.conversion.pwyw.action = 'javascript:alert(1)';
+  assert.throws(() => validateConfig(demoScheme), /conversion\.pwyw\.action/);
+});
+
+test('pwyw allowZero, minAmount, suggestedAmount, and preset rules fail closed', () => {
+  const base = structuredClone(DEFAULT_CONFIG);
+  base.mode = 'pwyw';
+
+  const zeroPreset = structuredClone(base);
+  zeroPreset.conversion.pwyw.allowZero = false;
+  assert.throws(() => validateConfig(zeroPreset), /must not include 0/);
+
+  const zeroMin = structuredClone(base);
+  zeroMin.conversion.pwyw.allowZero = false;
+  zeroMin.conversion.pwyw.presets = [15, 29];
+  zeroMin.conversion.pwyw.minAmount = 0;
+  assert.throws(() => validateConfig(zeroMin), /greater than 0 when conversion\.pwyw\.allowZero is false/);
+
+  const zeroSuggested = structuredClone(base);
+  zeroSuggested.conversion.pwyw.allowZero = false;
+  zeroSuggested.conversion.pwyw.minAmount = 5;
+  zeroSuggested.conversion.pwyw.presets = [5, 15];
+  zeroSuggested.conversion.pwyw.suggestedAmount = 0;
+  assert.throws(() => validateConfig(zeroSuggested), /may be 0 only when conversion\.pwyw\.allowZero is true/);
+
+  const belowMinPreset = structuredClone(base);
+  belowMinPreset.conversion.pwyw.minAmount = 10;
+  belowMinPreset.conversion.pwyw.suggestedAmount = 10;
+  belowMinPreset.conversion.pwyw.presets = [5];
+  assert.throws(() => validateConfig(belowMinPreset), /must be 0 \(free\) or at least/);
+
+  const belowMinSuggested = structuredClone(base);
+  belowMinSuggested.conversion.pwyw.minAmount = 10;
+  belowMinSuggested.conversion.pwyw.suggestedAmount = 5;
+  belowMinSuggested.conversion.pwyw.presets = [10];
+  assert.throws(() => validateConfig(belowMinSuggested), /must be at least conversion\.pwyw\.minAmount/);
+
+  const nonBoolean = structuredClone(base);
+  nonBoolean.conversion.pwyw.allowZero = 'yes';
+  assert.throws(() => validateConfig(nonBoolean), /allowZero" must be a boolean/);
+
+  const nonNumeric = structuredClone(base);
+  nonNumeric.conversion.pwyw.minAmount = 'free';
+  assert.throws(() => validateConfig(nonNumeric), /minAmount" must be a finite number/);
+
+  const badPresetsByInterval = structuredClone(base);
+  badPresetsByInterval.conversion.pwyw.presetsByInterval.weekly = [1, 2];
+  assert.throws(() => validateConfig(badPresetsByInterval), /Unknown billing interval "weekly"/);
+
+  // A free preset must not be rendered when allowZero is false.
+  const minOnly = structuredClone(base);
+  minOnly.conversion.pwyw.allowZero = false;
+  minOnly.conversion.pwyw.minAmount = 5;
+  minOnly.conversion.pwyw.suggestedAmount = 15;
+  minOnly.conversion.pwyw.presets = [5, 15];
+  minOnly.conversion.pwyw.presetsByInterval = { one_time: [5, 15] };
+  const minOnlyHtml = renderPage(minOnly);
+  assert.doesNotMatch(minOnlyHtml, /\$0 · Free/);
+  assert.match(minOnlyHtml, /data-allow-zero="false"/);
+  assert.match(minOnlyHtml, /data-min-amount="5"/);
+});
+
+test('sale billing intervals validate ids, defaults, and live checkout URLs', () => {
+  const sale = structuredClone(DEFAULT_CONFIG);
+  sale.mode = 'sale';
+
+  const html = renderPage(sale);
+  assert.match(html, /data-billing-toggle/);
+  assert.match(html, /data-billing-interval="one_time"/);
+  assert.match(html, /data-billing-interval="monthly"/);
+  assert.match(html, /data-billing-interval="annual"/);
+  assert.match(html, /data-price-monthly/);
+  assert.match(html, /data-cycle-monthly/);
+  assert.match(html, /data-price-annual/);
+  assert.match(html, /aria-checked="true"[^>]*data-billing-interval="one_time"|data-billing-interval="one_time"[^>]*aria-checked="true"/);
+  assert.match(html, /\$149/, 'one_time default must keep the plan priceDisplay');
+  assert.match(html, /one-time · unlimited projects/, 'one_time default must keep the plan billingCycle');
+
+  // Demo must never emit live checkout data, even when interval URLs are configured.
+  sale.conversion.sale.plans[1].pricesByInterval.monthly.checkoutUrl = 'https://pay.example.com/monthly';
+  sale.conversion.sale.plans[1].pricesByInterval.monthly.note = 'Monthly note';
+  const demoHtml = renderPage(sale);
+  assert.doesNotMatch(demoHtml, /pay\.example\.com/);
+  assert.doesNotMatch(demoHtml, /data-checkout-/, 'demo sale must not emit data-checkout-* attributes');
+  assert.match(demoHtml, /data-note-monthly[^>]*>Monthly note</);
+
+  const badIntervalId = structuredClone(DEFAULT_CONFIG);
+  badIntervalId.conversion.sale.plans[0].pricesByInterval.weekly = { priceDisplay: '$3' };
+  assert.throws(() => renderPage(badIntervalId), /Unknown billing interval "weekly"/);
+
+  const badDefault = structuredClone(DEFAULT_CONFIG);
+  badDefault.conversion.sale.defaultInterval = 'weekly';
+  assert.throws(() => renderPage(badDefault), /defaultInterval "weekly"/);
+
+  const badDisplay = structuredClone(DEFAULT_CONFIG);
+  badDisplay.conversion.sale.plans[1].pricesByInterval.annual.priceDisplay = '  ';
+  assert.throws(() => renderPage(badDisplay), /requires a non-empty "priceDisplay"/);
+
+  const live = structuredClone(DEFAULT_CONFIG);
+  live.mode = 'sale';
+  live.conversion.sale.demo = false;
+  for (const plan of live.conversion.sale.plans) {
+    plan.checkoutUrl = 'https://pay.example.com/one-time';
+  }
+  live.conversion.sale.plans[1].pricesByInterval.monthly.checkoutUrl = 'https://pay.example.com/monthly';
+  const liveHtml = renderPage(live);
+  assert.match(liveHtml, /data-checkout-one_time="https:\/\/pay\.example\.com\/one-time"/);
+  assert.match(liveHtml, /data-checkout-monthly="https:\/\/pay\.example\.com\/monthly"/);
+  assert.match(liveHtml, /href="https:\/\/pay\.example\.com\/one-time"/);
+  assert.doesNotMatch(liveHtml, /data-demo-checkout/);
+
+  const insecure = structuredClone(live);
+  insecure.conversion.sale.plans[0].pricesByInterval.annual.checkoutUrl = 'http://pay.example.com/insecure';
+  assert.throws(() => renderPage(insecure), /interval "annual" requires an https:\/\/ checkoutUrl/);
+});
+
+function createPwywHarness({ demo, allowZero, minAmount, presets, amount, email, endpoint }) {
+  const byId = new Map();
+  const statusEl = createVmElement('div', { 'data-form-status': '' });
+  const amountInput = createVmElement(
+    'input',
+    {
+      id: 'pwyw-amount',
+      name: 'amount',
+      type: 'number',
+      required: '',
+      'data-pwyw-amount': '',
+      'data-min-amount': String(minAmount),
+      'data-allow-zero': allowZero ? 'true' : 'false',
+      'data-error-id': 'pwyw-amount-error',
+    },
+    { value: String(amount) },
+  );
+  const emailInput = createVmElement(
+    'input',
+    {
+      id: 'pwyw-email',
+      name: 'email',
+      type: 'email',
+      required: '',
+      'data-error-id': 'pwyw-email-error',
+    },
+    { value: email },
+  );
+  const amountError = createVmElement('p', { id: 'pwyw-amount-error' });
+  const emailError = createVmElement('p', { id: 'pwyw-email-error' });
+  byId.set('pwyw-amount-error', amountError);
+  byId.set('pwyw-email-error', emailError);
+
+  const submitAttrs = {
+    type: 'submit',
+    'data-pwyw-submit': '',
+    'data-cta-label': 'Continue to checkout',
+    'data-free-cta-label': 'Get it free ($0)',
+  };
+  if (demo) submitAttrs['data-demo-submit'] = '';
+  const submitBtn = createVmElement('button', submitAttrs, { disabled: demo });
+
+  const presetEls = presets.map((value) =>
+    createVmElement('button', {
+      type: 'button',
+      'data-pwyw-preset': '',
+      'data-amount': String(value),
+      'aria-pressed': value === Number(amount) ? 'true' : 'false',
+    }),
+  );
+
+  const form = createVmElement(
+    'form',
+    {
+      'data-lp-form': '',
+      'data-lp-pwyw': '',
+      'data-demo': demo ? 'true' : 'false',
+      ...(endpoint ? { action: endpoint } : {}),
+    },
+    {
+      querySelector: (sel) => {
+        if (sel === '[data-form-status]') return statusEl;
+        if (sel === '[data-pwyw-amount]') return amountInput;
+        if (sel === '[data-pwyw-submit]') return submitBtn;
+        return null;
+      },
+      querySelectorAll: (sel) => {
+        if (sel === 'input, select, textarea') return [amountInput, emailInput];
+        if (sel === '[data-pwyw-preset]') return presetEls;
+        if (sel === '[data-demo-submit]') return demo ? [submitBtn] : [];
+        return [];
+      },
+    },
+  );
+
+  return { form, byId, statusEl, amountInput, emailInput, amountError, emailError, submitBtn, presetEls };
+}
+
+function runLandingScript(scriptSrc, harness) {
+  const doc = {
+    documentElement: createVmElement('html', { 'data-scheme-preference': 'light' }),
+    getElementById: (id) => harness.byId.get(id) || null,
+    querySelector: () => null,
+    querySelectorAll: (sel) => {
+      if (sel === 'form[data-lp-form]') return [harness.form];
+      if (sel === 'form[data-lp-pwyw]') return [harness.form];
+      return [];
+    },
+  };
+  vm.runInNewContext(scriptSrc, {
+    document: doc,
+    window: { localStorage: { setItem: () => {} }, setTimeout: () => {} },
+    navigator: {},
+    URL,
+  });
+}
+
+test('landing.js drives PWYW presets, free CTA label, and demo submit blocking', async () => {
+  const scriptSrc = await readFile(path.join(MODULE_DIR, 'src', 'landing.js'), 'utf8');
+
+  const demo = createPwywHarness({
+    demo: true,
+    allowZero: true,
+    minAmount: 0,
+    presets: [0, 15, 29, 79],
+    amount: 29,
+    email: 'valid@example.com',
+  });
+  runLandingScript(scriptSrc, demo);
+
+  assert.equal(demo.form.noValidate, true, 'PWYW form must enable custom validation');
+  assert.equal(demo.submitBtn.disabled, false, 'demo submit must be enabled by JS');
+  assert.equal(demo.submitBtn.textContent, 'Continue to checkout');
+  assert.equal(demo.presetEls[0].getAttribute('aria-pressed'), 'false');
+  assert.equal(demo.presetEls[2].getAttribute('aria-pressed'), 'true', 'suggested amount must be preselected');
+
+  // Free preset swaps the CTA label and syncs aria-pressed.
+  demo.presetEls[0].dispatch('click');
+  assert.equal(demo.amountInput.value, '0');
+  assert.equal(demo.presetEls[0].getAttribute('aria-pressed'), 'true');
+  assert.equal(demo.presetEls[2].getAttribute('aria-pressed'), 'false');
+  assert.equal(demo.submitBtn.textContent, 'Get it free ($0)');
+
+  // Typing a custom amount restores the paid CTA label.
+  demo.amountInput.value = '15';
+  demo.amountInput.dispatch('input');
+  assert.equal(demo.presetEls[1].getAttribute('aria-pressed'), 'true');
+  assert.equal(demo.submitBtn.textContent, 'Continue to checkout');
+
+  // Demo submit must be blocked and must never claim data was sent.
+  const demoEvt = demo.form.dispatch('submit');
+  assert.equal(demoEvt.defaultPrevented, true, 'demo PWYW submit must call preventDefault');
+  assert.match(demo.statusEl.textContent, /NOTHING was sent or saved/);
+
+  const live = createPwywHarness({
+    demo: false,
+    allowZero: false,
+    minAmount: 10,
+    presets: [10, 30],
+    amount: 0,
+    email: 'valid@example.com',
+    endpoint: '/checkout/public',
+  });
+  runLandingScript(scriptSrc, live);
+
+  live.amountInput.value = '0';
+  const zeroEvt = live.form.dispatch('submit');
+  assert.equal(zeroEvt.defaultPrevented, true, 'allowZero=false must reject 0');
+  assert.equal(live.amountInput.getAttribute('aria-invalid'), 'true');
+  assert.match(live.amountError.textContent, /no free option/i);
+  assert.equal(live.amountInput.focused, true);
+
+  live.amountInput.value = '5';
+  live.form.dispatch('submit');
+  assert.match(live.amountError.textContent, /at least 10/);
+
+  live.amountInput.value = '-5';
+  live.form.dispatch('submit');
+  assert.match(live.amountError.textContent, /0 or more/);
+
+  live.amountInput.value = 'abc';
+  live.form.dispatch('submit');
+  assert.match(live.amountError.textContent, /numeric amount/);
+
+  live.amountInput.value = '10';
+  const liveEvt = live.form.dispatch('submit');
+  assert.equal(liveEvt.defaultPrevented, false, 'valid live PWYW submit must allow native POST');
+  assert.equal(live.amountInput.getAttribute('aria-invalid'), null);
+  assert.equal(live.amountError.textContent, '');
+});
+
+test('landing.js billing toggle updates prices, ARIA state, and live checkout href', async () => {
+  const scriptSrc = await readFile(path.join(MODULE_DIR, 'src', 'landing.js'), 'utf8');
+  const IDs = ['one_time', 'monthly', 'annual'];
+
+  const statusEl = createVmElement('p', { 'data-billing-status': '' });
+  const intervalInput = createVmElement('input', { 'data-pwyw-interval-input': '' }, { value: 'one_time' });
+  const presetGroupOneTime = createVmElement('span', { 'data-pwyw-preset-group': 'one_time' });
+  const presetGroupMonthly = createVmElement('span', { 'data-pwyw-preset-group': 'monthly' }, { hidden: true });
+
+  const cta = createVmElement('a', { href: '#demo-checkout-status', 'data-plan-cta': '' });
+  const priceNodes = {};
+  const cycleNodes = {};
+  for (const id of IDs) {
+    priceNodes[id] = createVmElement('span', { [`data-price-${id}`]: '' }, { hidden: id !== 'one_time' });
+    cycleNodes[id] = createVmElement('span', { [`data-cycle-${id}`]: '' }, { hidden: id !== 'one_time' });
+  }
+  const noteMonthly = createVmElement('p', { 'data-note-monthly': '' }, { hidden: true });
+
+  const card = createVmElement(
+    'article',
+    {
+      'data-plan-card': '',
+      'data-plan-id': 'team',
+      'data-checkout-one_time': 'http://insecure.example/one-time',
+      'data-checkout-monthly': 'https://pay.example.com/monthly',
+      'data-checkout-annual': 'javascript:alert(1)',
+    },
+    {
+      querySelector: (sel) => {
+        if (sel === '[data-plan-cta]') return cta;
+        if (sel === '[data-note-monthly]') return noteMonthly;
+        for (const id of IDs) {
+          if (sel === `[data-price-${id}]`) return priceNodes[id];
+          if (sel === `[data-cycle-${id}]`) return cycleNodes[id];
+        }
+        return null;
+      },
+    },
+  );
+
+  const buttons = IDs.map((id, index) =>
+    createVmElement(
+      'button',
+      {
+        type: 'button',
+        role: 'radio',
+        'data-billing-interval': id,
+        'aria-checked': index === 0 ? 'true' : 'false',
+        tabindex: index === 0 ? '0' : '-1',
+      },
+      { textContent: id },
+    ),
+  );
+
+  const group = createVmElement(
+    'div',
+    { 'data-billing-toggle': '', role: 'radiogroup' },
+    {
+      querySelectorAll: (sel) => (sel === '[data-billing-interval]' ? buttons : []),
+    },
+  );
+
+  const scope = createVmElement(
+    'div',
+    { class: 'conversion-shell' },
+    {
+      querySelector: (sel) => {
+        if (sel === '[data-billing-status]') return statusEl;
+        if (sel === '[data-pwyw-interval-input]') return intervalInput;
+        return null;
+      },
+      querySelectorAll: (sel) => {
+        if (sel === '[data-plan-card]') return [card];
+        if (sel === '[data-pwyw-preset-group]') return [presetGroupOneTime, presetGroupMonthly];
+        return [];
+      },
+    },
+  );
+  group.closest = (sel) => (sel === '.conversion-shell' ? scope : null);
+  group.parentNode = scope;
+
+  const doc = {
+    documentElement: createVmElement('html', { 'data-scheme-preference': 'light' }),
+    getElementById: () => null,
+    querySelector: () => null,
+    querySelectorAll: (sel) => (sel === '[data-billing-toggle]' ? [group] : []),
+  };
+
+  vm.runInNewContext(scriptSrc, {
+    document: doc,
+    window: { localStorage: { setItem: () => {} }, setTimeout: () => {} },
+    navigator: {},
+    URL,
+  });
+
+  buttons[1].dispatch('click');
+  assert.equal(buttons[1].getAttribute('aria-checked'), 'true');
+  assert.equal(buttons[0].getAttribute('aria-checked'), 'false');
+  assert.equal(buttons[1].getAttribute('tabindex'), '0');
+  assert.equal(buttons[0].getAttribute('tabindex'), '-1');
+  assert.equal(priceNodes.monthly.hidden, false, 'monthly price must become visible');
+  assert.equal(priceNodes.one_time.hidden, true);
+  assert.equal(cycleNodes.monthly.hidden, false);
+  assert.equal(noteMonthly.hidden, false);
+  assert.equal(cta.getAttribute('href'), 'https://pay.example.com/monthly');
+  assert.equal(statusEl.textContent, 'Billing interval: monthly');
+  assert.equal(intervalInput.value, 'monthly');
+  assert.equal(presetGroupMonthly.hidden, false);
+  assert.equal(presetGroupOneTime.hidden, true);
+
+  // Roving keyboard: ArrowRight moves to annual and must not adopt a javascript: URL.
+  const rightEvt = buttons[1].dispatch('keydown', { key: 'ArrowRight' });
+  assert.equal(rightEvt.defaultPrevented, true);
+  assert.equal(buttons[2].getAttribute('aria-checked'), 'true');
+  assert.equal(buttons[2].focused, true);
+  assert.equal(priceNodes.annual.hidden, false);
+  assert.equal(priceNodes.monthly.hidden, true);
+  assert.equal(cta.getAttribute('href'), 'https://pay.example.com/monthly', 'unsafe scheme must be ignored');
+
+  // Home jumps to the first radio.
+  const homeEvt = buttons[2].dispatch('keydown', { key: 'Home' });
+  assert.equal(homeEvt.defaultPrevented, true);
+  assert.equal(buttons[0].getAttribute('aria-checked'), 'true');
+  assert.equal(buttons[0].focused, true);
+
+  // Plain http:// must never be adopted as a live checkout href.
+  buttons[0].dispatch('click');
+  assert.equal(cta.getAttribute('href'), 'https://pay.example.com/monthly');
+  assert.equal(statusEl.textContent, 'Billing interval: one_time');
+
+  // End jumps to the last radio without rewriting the href.
+  buttons[0].dispatch('keydown', { key: 'End' });
+  assert.equal(buttons[2].getAttribute('aria-checked'), 'true');
+  assert.equal(cta.getAttribute('href'), 'https://pay.example.com/monthly');
+});
+
+test('review regressions: PWYW min=0 with allowZero, human aria-labels, partial sale intervals, and preset error clear', async () => {
+  // 1. allowZero: true + minAmount: 5 must emit HTML5 min="0" and data-min-amount="5",
+  // and preset group aria-label must use the human label instead of raw id.
+  const pwywCfg = structuredClone(DEFAULT_CONFIG);
+  pwywCfg.mode = 'pwyw';
+  pwywCfg.conversion.pwyw.allowZero = true;
+  pwywCfg.conversion.pwyw.minAmount = 5;
+  pwywCfg.conversion.pwyw.suggestedAmount = 0;
+  pwywCfg.conversion.pwyw.presets = [0, 5, 15];
+  pwywCfg.conversion.pwyw.presetsByInterval = {
+    one_time: [0, 5, 15],
+    monthly: [0, 5, 10],
+    annual: [0, 50, 100],
+  };
+  const pwywHtml = renderPage(pwywCfg);
+  assert.match(pwywHtml, /id="pwyw-amount"[^>]*\bmin="0"/);
+  assert.match(pwywHtml, /id="pwyw-amount"[^>]*data-min-amount="5"/);
+  assert.match(pwywHtml, /aria-label="Suggested amounts \(One-time\)"/);
+  assert.doesNotMatch(pwywHtml, /aria-label="Suggested amounts \(one_time\)"/);
+
+  // 2. Partial pricesByInterval must keep all sale.pricingIntervals in sync and fall back cleanly.
+  const partialSaleLive = structuredClone(DEFAULT_CONFIG);
+  partialSaleLive.mode = 'sale';
+  partialSaleLive.conversion.sale.demo = false;
+  partialSaleLive.conversion.sale.pricingIntervals = [
+    { id: 'one_time', label: 'One-time' },
+    { id: 'monthly', label: 'Monthly' },
+  ];
+  partialSaleLive.conversion.sale.defaultInterval = 'one_time';
+  partialSaleLive.conversion.sale.plans = [
+    {
+      id: 'starter',
+      name: 'Starter',
+      priceDisplay: '$99',
+      billingCycle: 'one-time',
+      summary: 'Base offer',
+      features: ['Source code'],
+      ctaLabel: 'Buy',
+      checkoutUrl: 'https://pay.example.com/one-time',
+      pricesByInterval: {
+        monthly: {
+          priceDisplay: '$19',
+          billingCycle: 'per month',
+          checkoutUrl: 'https://pay.example.com/monthly',
+        },
+      },
+    },
+  ];
+  const liveSaleHtml = renderPage(partialSaleLive);
+  assert.match(liveSaleHtml, /data-price-one_time>\$99<\/span>/);
+  assert.match(liveSaleHtml, /data-price-monthly hidden>\$19<\/span>/);
+  assert.match(liveSaleHtml, /data-checkout-one_time="https:\/\/pay\.example\.com\/one-time"/);
+  assert.match(liveSaleHtml, /data-checkout-monthly="https:\/\/pay\.example\.com\/monthly"/);
+  assert.match(liveSaleHtml, /href="https:\/\/pay\.example\.com\/one-time"[^>]*data-plan-cta/);
+
+  const partialSaleDemo = structuredClone(partialSaleLive);
+  partialSaleDemo.conversion.sale.demo = true;
+  const demoSaleHtml = renderPage(partialSaleDemo);
+  assert.doesNotMatch(demoSaleHtml, /data-checkout-/);
+  assert.doesNotMatch(demoSaleHtml, /pay\.example\.com/);
+
+  // 3. Clicking a PWYW preset clears prior aria-invalid and error message.
+  const scriptSrc = await readFile(path.join(MODULE_DIR, 'src', 'landing.js'), 'utf8');
+  const amountErr = createVmElement('p', { id: 'pwyw-amount-error' });
+  amountErr.textContent = 'Enter a valid amount.';
+  const amountInput = createVmElement(
+    'input',
+    {
+      type: 'number',
+      'data-pwyw-amount': '',
+      'data-min-amount': '5',
+      'data-allow-zero': 'true',
+      'data-error-id': 'pwyw-amount-error',
+      'aria-invalid': 'true',
+    },
+    { value: '2' },
+  );
+  const presetBtn = createVmElement('button', {
+    type: 'button',
+    'data-pwyw-preset': '',
+    'data-amount': '15',
+    'aria-pressed': 'false',
+  });
+  const submitBtn = createVmElement('button', {
+    type: 'submit',
+    'data-pwyw-submit': '',
+    'data-cta-label': 'Continue',
+    'data-free-cta-label': 'Get free',
+  });
+  const pwywForm = createVmElement(
+    'form',
+    { 'data-lp-form': '', 'data-lp-pwyw': '', 'data-demo': 'true' },
+    {
+      querySelector: (sel) => {
+        if (sel === '[data-pwyw-amount]') return amountInput;
+        if (sel === '[data-pwyw-submit]') return submitBtn;
+        return null;
+      },
+      querySelectorAll: (sel) => (sel === '[data-pwyw-preset]' ? [presetBtn] : []),
+    },
+  );
+  const doc = {
+    documentElement: createVmElement('html', { 'data-scheme-preference': 'light' }),
+    getElementById: (id) => (id === 'pwyw-amount-error' ? amountErr : null),
+    querySelector: () => null,
+    querySelectorAll: (sel) => (sel === 'form[data-lp-pwyw]' ? [pwywForm] : []),
+  };
+  vm.runInNewContext(scriptSrc, {
+    document: doc,
+    window: { localStorage: { setItem: () => {} }, setTimeout: () => {} },
+    navigator: {},
+    URL,
+  });
+
+  presetBtn.dispatch('click');
+  assert.equal(amountInput.value, '15');
+  assert.equal(amountInput.getAttribute('aria-invalid'), null, 'preset click must clear aria-invalid');
+  assert.equal(amountErr.textContent, '', 'preset click must clear prior error message');
 });

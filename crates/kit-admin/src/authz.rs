@@ -9,6 +9,7 @@
 use kit_core::tenancy::{ActorContext, UserId};
 
 use crate::error::AdminError;
+pub use crate::mail_templates::{PERM_MAIL_MANAGE, PERM_MAIL_READ};
 
 /// Canonical module identifier.
 pub const MODULE_ID: &str = "admin";
@@ -36,9 +37,21 @@ pub const PERM_FLAGS_MANAGE: &str = "admin.flags.manage";
 pub const PERM_AUDIT_READ: &str = "admin.audit.read";
 /// Permission required to read queue and failed job state.
 pub const PERM_JOBS_READ: &str = "admin.jobs.read";
+/// Permission required to retry a failed job.
+///
+/// Separate from [`PERM_JOBS_READ`] so an operator watching the queue can
+/// never requeue a job, which re-runs its side effects.
+pub const PERM_JOBS_MANAGE: &str = "admin.jobs.manage";
+/// Permission required to read public PWYW checkout leads.
+pub const PERM_LEADS_READ: &str = "admin.leads.read";
+/// Permission required to export public PWYW checkout leads as CSV.
+///
+/// Separate from [`PERM_LEADS_READ`] so a read-only auditor cannot pull the
+/// whole email list off the platform.
+pub const PERM_LEADS_EXPORT: &str = "admin.leads.export";
 
 /// Every `kit-admin` permission, in canonical order.
-pub const ALL_ADMIN_PERMISSIONS: [&str; 10] = [
+pub const ALL_ADMIN_PERMISSIONS: [&str; 15] = [
     PERM_ADMIN_ACCESS,
     PERM_USERS_READ,
     PERM_USERS_MANAGE,
@@ -49,6 +62,11 @@ pub const ALL_ADMIN_PERMISSIONS: [&str; 10] = [
     PERM_FLAGS_MANAGE,
     PERM_AUDIT_READ,
     PERM_JOBS_READ,
+    PERM_JOBS_MANAGE,
+    PERM_LEADS_READ,
+    PERM_LEADS_EXPORT,
+    PERM_MAIL_READ,
+    PERM_MAIL_MANAGE,
 ];
 
 /// Require an authenticated platform administrator holding `permission`.
@@ -141,7 +159,7 @@ mod tests {
         for permission in ALL_ADMIN_PERMISSIONS {
             assert!(permission.starts_with("admin."), "{permission}");
         }
-        assert_eq!(ALL_ADMIN_PERMISSIONS.len(), 10);
+        assert_eq!(ALL_ADMIN_PERMISSIONS.len(), 15);
         let mut unique: Vec<&str> = ALL_ADMIN_PERMISSIONS.to_vec();
         unique.sort_unstable();
         unique.dedup();
@@ -157,5 +175,38 @@ mod tests {
         assert!(matches!(error, AdminError::Forbidden(_)));
         assert_eq!(error.status_code(), http::StatusCode::FORBIDDEN);
         assert_ne!(PERM_BILLING_READ, PERM_BILLING_MANAGE);
+    }
+
+    #[test]
+    fn leads_read_never_grants_leads_export() {
+        let reader = actor(true, &[PERM_ADMIN_ACCESS, PERM_LEADS_READ]);
+        require_platform_admin(&reader, PERM_LEADS_READ).expect("read allowed");
+        let error = require_platform_admin(&reader, PERM_LEADS_EXPORT)
+            .expect_err("leads.read must not export");
+        assert!(matches!(error, AdminError::Forbidden(_)));
+        assert_eq!(error.status_code(), http::StatusCode::FORBIDDEN);
+        assert_ne!(PERM_LEADS_READ, PERM_LEADS_EXPORT);
+    }
+
+    #[test]
+    fn jobs_read_never_grants_jobs_manage() {
+        let reader = actor(true, &[PERM_ADMIN_ACCESS, PERM_JOBS_READ]);
+        require_platform_admin(&reader, PERM_JOBS_READ).expect("read allowed");
+        let error = require_platform_admin(&reader, PERM_JOBS_MANAGE)
+            .expect_err("jobs.read must not retry");
+        assert!(matches!(error, AdminError::Forbidden(_)));
+        assert_eq!(error.status_code(), http::StatusCode::FORBIDDEN);
+        assert_ne!(PERM_JOBS_READ, PERM_JOBS_MANAGE);
+    }
+
+    #[test]
+    fn mail_read_never_grants_mail_manage() {
+        let reader = actor(true, &[PERM_ADMIN_ACCESS, PERM_MAIL_READ]);
+        require_platform_admin(&reader, PERM_MAIL_READ).expect("read allowed");
+        let error = require_platform_admin(&reader, PERM_MAIL_MANAGE)
+            .expect_err("mail.read must not manage");
+        assert!(matches!(error, AdminError::Forbidden(_)));
+        assert_eq!(error.status_code(), http::StatusCode::FORBIDDEN);
+        assert_ne!(PERM_MAIL_READ, PERM_MAIL_MANAGE);
     }
 }

@@ -22,6 +22,33 @@ pub const BUILD_LANDING_SHOWCASE_SCRIPT: &str =
     "node landing/build.mjs public/landing --asset-base /landing/ --showcase";
 pub const BUILD_WITH_LANDING_SCRIPT: &str = "npm run build:landing && vite build";
 
+/// Conversion modes accepted by `landing/build.mjs` and `content.default.mjs`.
+pub const VALID_LANDING_MODES: &[&str] = &["waitlist", "lead", "sale", "pwyw"];
+
+/// Normalize and validate a landing page conversion mode.
+///
+/// Matching is case-insensitive and ignores surrounding whitespace so CLI input
+/// such as `" PWYW "` resolves to the canonical lowercase mode the compiler
+/// expects.
+///
+/// # Errors
+///
+/// Returns [`KitError::InvalidOption`] when `mode` is not one of
+/// [`VALID_LANDING_MODES`].
+pub fn validate_landing_mode(mode: &str) -> Result<&'static str, KitError> {
+    let normalized = mode.trim().to_ascii_lowercase();
+    VALID_LANDING_MODES
+        .iter()
+        .copied()
+        .find(|candidate| *candidate == normalized)
+        .ok_or_else(|| KitError::InvalidOption {
+            message: format!(
+                "unsupported landing mode `{mode}` (expected one of: {})",
+                VALID_LANDING_MODES.join(", ")
+            ),
+        })
+}
+
 const LANDING_CONFIG_RS: &str = r##"//! Compiled landing page reader and theme attribute propagation.
 //!
 //! The landing page build configuration (`landing/content.default.mjs` or a
@@ -292,6 +319,23 @@ mod tests {
     }
 
     #[test]
+    fn parses_pwyw_mode_attrs() {
+        let html = r#"<!doctype html><html lang="en" data-lp-theme="playful" data-lp-mode="pwyw" data-default-scheme="system"><head></head></html>"#;
+        let attrs = parse_theme_attrs(html);
+        assert_eq!(
+            attrs,
+            LpThemeAttrs {
+                theme: "playful",
+                default_scheme: "system",
+            }
+        );
+        assert_eq!(
+            root_attrs_html(attrs),
+            r#" data-lp-theme="playful" data-default-scheme="system""#
+        );
+    }
+
+    #[test]
     fn falls_back_on_unknown_or_injected_values() {
         let html = r#"<html data-lp-theme="evil\"><script>" data-default-scheme="neon">"#;
         let attrs = parse_theme_attrs(html);
@@ -397,6 +441,10 @@ impl inertia::Middleware for HandleInertiaRequests {
             crate::modules::registered::unread_notifications_count(&actor).await;
         let (active_flags, active_experiments) =
             crate::modules::registered::evaluated_flags_and_experiments(&actor).await;
+        let registration_enabled = crate::modules::registered::registration_enabled();
+        let telemetry = crate::config::telemetry::TelemetryConfig::from_env().to_public_dto(
+            crate::config::telemetry::has_telemetry_consent_cookie(request.header("cookie")),
+        );
 
         let mut props = ShellProps {
             app_name: laravel::config().app.name.clone(),
@@ -421,6 +469,8 @@ impl inertia::Middleware for HandleInertiaRequests {
         props.insert("activeFlags", active_flags);
         props.insert("activeExperiments", active_experiments);
         props.insert("canSimulateNotifications", can_simulate_notifications);
+        props.insert("registrationEnabled", registration_enabled);
+        props.insert("telemetry", telemetry);
         Ok(props)
     }
 
@@ -444,12 +494,12 @@ This application was generated with `kit-cli new --landing`. Only the standalone
 ## Build commands
 
 - `npm run build:landing` — runs `node landing/build.mjs public/landing --asset-base /landing/` (production build, showcase excluded).
-- `npm run build:landing:showcase` — runs the same compiler with `--showcase` to emit the opt-in `noindex, nofollow` 3×3 preview under `public/landing/showcase/`.
+- `npm run build:landing:showcase` — runs the same compiler with `--showcase` to emit the opt-in `noindex, nofollow` 3×4 preview under `public/landing/showcase/`.
 - `npm run build` — compiles the landing page first, then runs `vite build`.
 
 ## Single-source theme propagation
 
-Configure `theme` (`precision`, `editorial`, or `playful`), `mode` (`waitlist`, `lead`, or `sale`), and `defaultScheme` (`system`, `light`, or `dark`) in `landing/content.default.mjs` (or via a `--config` file passed to `build:landing`). There is no duplicate theme setting in `src/config/kit.rs` or `resources/views/app.html`.
+Configure `theme` (`precision`, `editorial`, or `playful`), `mode` (`waitlist`, `lead`, `sale`, or `pwyw`), and `defaultScheme` (`system`, `light`, or `dark`) in `landing/content.default.mjs` (or via a `--config` file passed to `build:landing`). There is no duplicate theme setting in `src/config/kit.rs` or `resources/views/app.html`.
 
 1. `npm run build` emits `public/landing/index.html` (with `data-lp-theme` and `data-default-scheme` on `<html>`) and `public/landing/assets/theme.css`.
 2. `resources/views/app.html` loads `/landing/assets/theme.css` and `/landing/assets/theme-init.js` before Vite's stylesheet so semantic tokens (`--background`, `--foreground`, `--primary`, `--sidebar`, `--border`, `--radius`, etc.) and any manual scheme preference apply pre-paint under strict `script-src 'self'`.
@@ -488,6 +538,23 @@ Default conversion forms run in safe `demo: true` mode. When switching `demo: fa
 /// [`KitError::InvalidOption`] if expected template files are missing or
 /// malformed.
 pub fn stage_landing_integration(staged: &mut BTreeMap<String, Vec<u8>>) -> Result<(), KitError> {
+    stage_landing_integration_with_mode(staged, None)
+}
+
+/// Stage the embedded standalone `templates/landing` module with an optional
+/// conversion mode (`waitlist`, `lead`, `sale`, or `pwyw`) passed to
+/// `landing/build.mjs` via `--mode`.
+///
+/// # Errors
+///
+/// Returns [`KitError::InvalidOption`] if `landing_mode` is unsupported or
+/// expected template files are missing/malformed, or
+/// [`KitError::MissingTemplate`] if `LANDING_FILES` is empty.
+pub fn stage_landing_integration_with_mode(
+    staged: &mut BTreeMap<String, Vec<u8>>,
+    landing_mode: Option<&str>,
+) -> Result<(), KitError> {
+    let validated_mode = landing_mode.map(validate_landing_mode).transpose()?;
     if LANDING_FILES.is_empty() {
         return Err(KitError::MissingTemplate {
             module: "landing".to_owned(),
@@ -502,7 +569,7 @@ pub fn stage_landing_integration(staged: &mut BTreeMap<String, Vec<u8>>) -> Resu
         staged.insert(format!("landing/{rel}"), bytes.to_vec());
     }
 
-    patch_package_json(staged)?;
+    patch_package_json(staged, validated_mode)?;
     patch_dockerfile(staged)?;
     patch_ignore_file(staged, ".gitignore", "/public/build/", "/public/landing/")?;
     patch_ignore_file(staged, ".dockerignore", "public/build/", "public/landing/")?;
@@ -539,7 +606,10 @@ fn read_staged_utf8(staged: &BTreeMap<String, Vec<u8>>, path: &str) -> Result<St
         })
 }
 
-fn patch_package_json(staged: &mut BTreeMap<String, Vec<u8>>) -> Result<(), KitError> {
+fn patch_package_json(
+    staged: &mut BTreeMap<String, Vec<u8>>,
+    landing_mode: Option<&str>,
+) -> Result<(), KitError> {
     let raw = read_staged_utf8(staged, "package.json")?;
     let mut pkg: Value = serde_json::from_str(&raw).map_err(|err| KitError::InvalidOption {
         message: format!("cannot parse template `package.json`: {err}"),
@@ -550,9 +620,13 @@ fn patch_package_json(staged: &mut BTreeMap<String, Vec<u8>>) -> Result<(), KitE
         .ok_or_else(|| KitError::InvalidOption {
             message: "template `package.json` is missing a `scripts` object".to_owned(),
         })?;
+    let build_landing_script = match landing_mode {
+        Some(mode) => format!("{BUILD_LANDING_SCRIPT} --mode {mode}"),
+        None => BUILD_LANDING_SCRIPT.to_owned(),
+    };
     scripts.insert(
         "build:landing".to_owned(),
-        Value::String(BUILD_LANDING_SCRIPT.to_owned()),
+        Value::String(build_landing_script),
     );
     scripts.insert(
         "build:landing:showcase".to_owned(),
@@ -753,7 +827,12 @@ fn patch_welcome_handler(staged: &mut BTreeMap<String, Vec<u8>>) -> Result<(), K
 mod tests {
     use std::collections::BTreeMap;
 
-    use super::patch_welcome_handler;
+    use super::{
+        BUILD_LANDING_SCRIPT, GENERATED_LANDING_DOC, HANDLE_INERTIA_REQUESTS_RS,
+        LANDING_CONFIG_RS, VALID_LANDING_MODES, patch_welcome_handler,
+        stage_landing_integration_with_mode, validate_landing_mode,
+    };
+    use crate::errors::KitError;
 
     const VUE_WELCOME_RS: &str =
         include_str!("../../../templates/vue-shell/src/http/handlers/welcome.rs");
@@ -807,5 +886,129 @@ mod tests {
                 .to_vec(),
         );
         assert!(patch_welcome_handler(&mut staged).is_err());
+    }
+
+    #[test]
+    fn validate_landing_mode_accepts_every_supported_mode() {
+        assert_eq!(VALID_LANDING_MODES, &["waitlist", "lead", "sale", "pwyw"]);
+        for mode in VALID_LANDING_MODES {
+            assert_eq!(
+                validate_landing_mode(mode).expect("supported mode"),
+                *mode,
+                "mode `{mode}` must be accepted"
+            );
+        }
+        assert_eq!(
+            validate_landing_mode(" PWYW ").expect("trimmed mode"),
+            "pwyw"
+        );
+        assert_eq!(
+            validate_landing_mode("Waitlist").expect("cased mode"),
+            "waitlist"
+        );
+    }
+
+    #[test]
+    fn validate_landing_mode_rejects_unknown_values() {
+        for bad in [
+            "",
+            "   ",
+            "pricing",
+            "waitlists",
+            "sale mode",
+            "trial",
+            "checkout",
+        ] {
+            let err = validate_landing_mode(bad).expect_err("unknown mode must be rejected");
+            assert!(matches!(err, KitError::InvalidOption { .. }));
+        }
+        let err = validate_landing_mode("pricing").expect_err("unknown mode");
+        let message = err.to_string();
+        assert!(message.contains("unsupported landing mode"), "{message}");
+        assert!(message.contains("pwyw"), "{message}");
+    }
+
+    #[test]
+    fn generated_landing_doc_documents_pwyw_and_the_3x4_matrix() {
+        assert!(GENERATED_LANDING_DOC.contains("3×4"));
+        assert!(!GENERATED_LANDING_DOC.contains("3×3"));
+        assert!(GENERATED_LANDING_DOC.contains("`pwyw`"));
+        assert!(GENERATED_LANDING_DOC.contains("`mode` (`waitlist`, `lead`, `sale`, or `pwyw`)"));
+    }
+
+    #[test]
+    fn embedded_landing_reader_template_covers_pwyw_mode_markup() {
+        // The generated `src/config/landing.rs` owns `parse_theme_attrs`; its own
+        // unit test must keep parsing documents emitted with `mode: pwyw`.
+        assert!(LANDING_CONFIG_RS.contains("data-lp-mode=\"pwyw\""));
+        assert!(LANDING_CONFIG_RS.contains("fn parses_pwyw_mode_attrs()"));
+    }
+
+    fn minimal_landing_staged() -> BTreeMap<String, Vec<u8>> {
+        let mut staged = BTreeMap::new();
+        staged.insert(
+            "package.json".to_owned(),
+            br#"{"name":"demo","scripts":{"build":"vite build"}}"#.to_vec(),
+        );
+        staged.insert(
+            "Dockerfile".to_owned(),
+            b"RUN npm run build\nCOPY --from=frontend /app/public/build /app/public/build\n"
+                .to_vec(),
+        );
+        staged.insert(".gitignore".to_owned(), b"/public/build/\n".to_vec());
+        staged.insert(".dockerignore".to_owned(), b"public/build/\n".to_vec());
+        staged.insert(
+            "resources/views/app.html".to_owned(),
+            b"<html lang=\"en\"><head>\n        {{ vite }}\n</head></html>".to_vec(),
+        );
+        staged.insert(
+            "src/config/mod.rs".to_owned(),
+            b"pub mod kit;\n".to_vec(),
+        );
+        staged.insert(
+            "src/http/handlers/welcome.rs".to_owned(),
+            VUE_WELCOME_RS.as_bytes().to_vec(),
+        );
+        staged
+    }
+
+    #[test]
+    fn stage_landing_integration_with_mode_sets_mode_flag_and_normalizes() {
+        for (input, expected_suffix) in [
+            (None, ""),
+            (Some("pwyw"), " --mode pwyw"),
+            (Some(" PWYW "), " --mode pwyw"),
+        ] {
+            let mut staged = minimal_landing_staged();
+            stage_landing_integration_with_mode(&mut staged, input).expect("stage landing");
+            let pkg: serde_json::Value =
+                serde_json::from_slice(&staged["package.json"]).expect("parse package.json");
+            let expected = format!("{BUILD_LANDING_SCRIPT}{expected_suffix}");
+            assert_eq!(pkg["scripts"]["build:landing"], expected);
+        }
+    }
+
+    #[test]
+    fn stage_landing_integration_with_mode_rejects_invalid_mode() {
+        let mut staged = minimal_landing_staged();
+        let err = stage_landing_integration_with_mode(&mut staged, Some("pricing"))
+            .expect_err("invalid mode must fail");
+        assert!(matches!(err, KitError::InvalidOption { .. }));
+    }
+
+    #[test]
+    fn handle_inertia_requests_template_shares_registration_and_telemetry() {
+        assert!(HANDLE_INERTIA_REQUESTS_RS.contains(
+            "let registration_enabled = crate::modules::registered::registration_enabled();"
+        ));
+        assert!(HANDLE_INERTIA_REQUESTS_RS.contains(
+            "crate::config::telemetry::TelemetryConfig::from_env().to_public_dto("
+        ));
+        assert!(HANDLE_INERTIA_REQUESTS_RS.contains(
+            "props.insert(\"registrationEnabled\", registration_enabled);"
+        ));
+        assert!(HANDLE_INERTIA_REQUESTS_RS.contains("props.insert(\"telemetry\", telemetry);"));
+        assert!(HANDLE_INERTIA_REQUESTS_RS.contains("fn root_view("));
+        assert!(HANDLE_INERTIA_REQUESTS_RS.contains("use crate::config::{kit, landing};"));
     }
 }

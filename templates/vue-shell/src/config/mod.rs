@@ -6,3 +6,4 @@
 
 mod database;
 pub mod kit;
+pub mod telemetry;

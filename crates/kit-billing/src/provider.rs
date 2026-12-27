@@ -15,7 +15,7 @@ use laravel::container::Registrar;
 use laravel::foundation::{Providers, ServiceProvider};
 use serde::{Deserialize, Serialize};
 
-use crate::dto::BillingOverviewPageProps;
+use crate::dto::{BillingOverviewPageProps, PublicCheckoutPageProps};
 use crate::hooks::{BillingAuditHook, BillingPrivacyHook};
 use crate::registry::BillingProviderRegistry;
 
@@ -114,6 +114,11 @@ impl ServiceProvider for BillingServiceProvider {
             "BillingOverviewPageProps",
             MODULE_ID,
         ));
+        app.page_contracts().register(PageContractDef::new(
+            PublicCheckoutPageProps::COMPONENT,
+            "PublicCheckoutPageProps",
+            MODULE_ID,
+        ));
 
         app.audit().register(Arc::new(BillingAuditHook::new()));
         app.privacy().register(Arc::new(BillingPrivacyHook::new()));
@@ -180,6 +185,11 @@ mod tests {
             .expect("billing overview contract");
         assert_eq!(contract.rust_type, "BillingOverviewPageProps");
         assert_eq!(contract.module_id, MODULE_ID);
+        let public_contract = pages
+            .component("Public/Checkout")
+            .expect("public checkout contract");
+        assert_eq!(public_contract.rust_type, "PublicCheckoutPageProps");
+        assert_eq!(public_contract.module_id, MODULE_ID);
 
         let audit = app.resolve::<AuditRegistry>().await;
         assert_eq!(audit.hooks().len(), 1);

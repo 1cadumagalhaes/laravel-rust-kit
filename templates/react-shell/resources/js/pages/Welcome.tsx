@@ -20,10 +20,11 @@ const outlineLinkClass =
   'inline-flex min-h-10 items-center justify-center gap-2 whitespace-nowrap rounded-md border border-input bg-background px-4 py-2 text-sm font-medium text-foreground transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background';
 
 export default function Welcome({ canLogin, canRegister }: WelcomePageProps) {
-  const { shell, user } = useShell();
+  const { shell, user, registrationEnabled } = useShell();
   const { t, formatNumber } = useI18n();
 
   const signedIn = user !== null;
+  const showRegister = canRegister && registrationEnabled;
   const accountModeLabel = t(`welcome.accountMode.${shell.accountMode}`);
   const moduleCount = formatNumber(shell.installedModules.length);
   const brandLetter = shell.appName.trim().charAt(0);
@@ -105,12 +106,12 @@ export default function Welcome({ canLogin, canRegister }: WelcomePageProps) {
                   {t('auth.signIn')}
                 </Link>
               ) : null}
-              {canRegister ? (
+              {showRegister ? (
                 <Link href="/register" className={outlineLinkClass}>
                   {t('auth.register')}
                 </Link>
               ) : null}
-              {!canLogin && !canRegister ? (
+              {!canLogin && !showRegister ? (
                 <p className="text-center text-sm text-muted-foreground">
                   {t('welcome.authUnavailable')}
                 </p>

@@ -12,6 +12,7 @@ import {
   Globe,
   HardDrive,
   Home,
+  Inbox,
   KeyRound,
   LayoutDashboard,
   LayoutGrid,
@@ -63,6 +64,7 @@ const ICONS: Record<string, Component> = {
   palette: Palette,
   building: Building2,
   'building-2': Building2,
+  inbox: Inbox,
   mail: Mail,
   'credit-card': CreditCard,
   receipt: Receipt,
@@ -115,6 +117,8 @@ const KNOWN_LABELS_BY_PATH: Readonly<Record<string, string>> = {
   '/admin/flags': 'nav.admin.flags',
   '/admin/audit': 'nav.admin.audit',
   '/admin/jobs': 'nav.admin.jobs',
+  '/admin/leads': 'nav.admin.leads',
+  '/admin/mail': 'nav.admin.mail',
 };
 
 const PERSONAL_SETTINGS_PATHS: readonly string[] = [

@@ -34,4 +34,8 @@ failedJobsPagination: PaginationMeta,
 /**
  * The applied queue filter.
  */
-queueFilter: string | null, };
+queueFilter: string | null, 
+/**
+ * Whether the actor may retry a failed job.
+ */
+canRetry: boolean, };

@@ -15,6 +15,7 @@
 //! - [`billing`] — provider-neutral billing capability matrix, money, DTOs,
 //!   webhook verification, and dedup keys;
 //! - [`mail`] — transactional auth mail contracts over `laravel::mail`;
+//! - [`mail_postmark`] — the `postmark` mail transport and its driver;
 //! - [`storage`] — tenant-scoped storage driver abstraction and key safety;
 //! - [`inertia`] — shared Inertia shell DTOs;
 //! - [`exports`] — deterministic TypeScript type export.
@@ -28,6 +29,7 @@ pub mod extensions;
 pub mod i18n;
 pub mod inertia;
 pub mod mail;
+pub mod mail_postmark;
 pub mod provider;
 pub mod registries;
 pub mod storage;
@@ -40,6 +42,7 @@ pub use extensions::*;
 pub use i18n::*;
 pub use inertia::*;
 pub use mail::*;
+pub use mail_postmark::*;
 pub use provider::*;
 pub use registries::*;
 pub use storage::*;

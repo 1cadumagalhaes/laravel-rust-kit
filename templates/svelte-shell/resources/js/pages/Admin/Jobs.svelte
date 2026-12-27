@@ -4,9 +4,13 @@
   import {
     ChevronLeft,
     ChevronRight,
+    CircleAlert,
+    CircleCheck,
     Eye,
     Inbox,
     ListChecks,
+    LoaderCircle,
+    RotateCw,
     Search,
     ServerCrash,
     TriangleAlert,
@@ -28,6 +32,7 @@
   import Tabs from '@/components/ui/Tabs.svelte';
   import type { TabItem } from '@/components/ui/types';
   import { useI18n } from '@/lib/i18n.svelte';
+  import { csrfHeaders, extractErrorMessage } from '@/lib/webauthn';
   import type {
     AdminFailedJobDto,
     AdminJobsPageProps,
@@ -42,6 +47,7 @@
     jobsPagination,
     failedJobsPagination,
     queueFilter: appliedQueueFilter,
+    canRetry,
   }: AdminJobsPageProps = $props();
   const i18n = useI18n();
   const t = i18n.t;
@@ -52,6 +58,10 @@
   let queueInput = $state<string>(untrack(() => appliedQueueFilter ?? ''));
   let errorOpen = $state(false);
   let errorJob = $state<AdminFailedJobDto | null>(null);
+  let retryDialogOpen = $state(false);
+  let retryTarget = $state<AdminFailedJobDto | null>(null);
+  let retryingJobId = $state<string | null>(null);
+  let retryFeedback = $state<{ variant: 'success' | 'destructive'; message: string } | null>(null);
 
   const tabs = $derived<TabItem[]>([
     {
@@ -112,6 +122,54 @@
   function openError(job: AdminFailedJobDto): void {
     errorJob = job;
     errorOpen = true;
+  }
+
+  function requestRetry(job: AdminFailedJobDto): void {
+    retryTarget = job;
+    retryDialogOpen = true;
+  }
+
+  async function confirmRetry(): Promise<void> {
+    if (!retryTarget || retryingJobId !== null) {
+      return;
+    }
+    const target = retryTarget;
+    retryingJobId = target.jobId;
+    retryFeedback = null;
+    try {
+      const response = await fetch(`/admin/jobs/${encodeURIComponent(target.jobId)}/retry`, {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: csrfHeaders(),
+        body: JSON.stringify({}),
+      });
+      const payload: unknown = await response.json().catch(() => null);
+      if (!response.ok) {
+        retryFeedback = {
+          variant: 'destructive',
+          message: extractErrorMessage(payload, t('admin.jobs.retryError')),
+        };
+        retryDialogOpen = false;
+        return;
+      }
+      retryFeedback = {
+        variant: 'success',
+        message: t('admin.jobs.retrySuccess', { jobId: target.jobId }),
+      };
+      retryDialogOpen = false;
+      retryTarget = null;
+      router.reload({
+        only: ['jobs', 'failedJobs', 'jobsPagination', 'failedJobsPagination'],
+      });
+    } catch {
+      retryFeedback = {
+        variant: 'destructive',
+        message: t('admin.jobs.retryError'),
+      };
+      retryDialogOpen = false;
+    } finally {
+      retryingJobId = null;
+    }
   }
 </script>
 
@@ -303,6 +361,27 @@
               </CardHeader>
 
               <CardContent class="grid gap-4">
+                {#if retryFeedback}
+                  <Alert
+                    variant={retryFeedback.variant}
+                    role={retryFeedback.variant === 'destructive' ? 'alert' : 'status'}
+                  >
+                    {#if retryFeedback.variant === 'success'}
+                      <CircleCheck
+                        class="mt-0.5 size-5 shrink-0 text-success"
+                        aria-hidden="true"
+                      />
+                    {:else}
+                      <CircleAlert
+                        class="mt-0.5 size-5 shrink-0 text-destructive"
+                        aria-hidden="true"
+                      />
+                    {/if}
+                    <AlertDescription class="text-foreground/90">
+                      {retryFeedback.message}
+                    </AlertDescription>
+                  </Alert>
+                {/if}
                 {#if failedJobs.length === 0}
                   <div
                     class="flex flex-col items-center gap-2 rounded-lg border border-dashed border-border px-6 py-10 text-center"
@@ -320,6 +399,11 @@
                         <th scope="col">{t('admin.jobs.queue')}</th>
                         <th scope="col">{t('admin.jobs.errorSummary')}</th>
                         <th scope="col">{t('admin.jobs.failedAt')}</th>
+                        {#if canRetry}
+                          <th scope="col">
+                            <span class="sr-only">{t('admin.jobs.actions')}</span>
+                          </th>
+                        {/if}
                       </tr>
                     </thead>
                     <tbody>
@@ -354,6 +438,25 @@
                           <td class="whitespace-nowrap tabular-nums">
                             {formatDate(job.failedAt) || t('admin.dash')}
                           </td>
+                          {#if canRetry}
+                            <td class="whitespace-nowrap">
+                              <Button
+                                variant="outline"
+                                size="sm"
+                                disabled={retryingJobId !== null}
+                                onclick={() => requestRetry(job)}
+                              >
+                                {#if retryingJobId === job.jobId}
+                                  <LoaderCircle class="size-4 animate-spin" aria-hidden="true" />
+                                  {t('admin.jobs.retrying')}
+                                {:else}
+                                  <RotateCw class="size-4" aria-hidden="true" />
+                                  {t('admin.jobs.retry')}
+                                {/if}
+                                <span class="sr-only">{job.jobId}</span>
+                              </Button>
+                            </td>
+                          {/if}
                         </tr>
                       {/each}
                     </tbody>
@@ -438,6 +541,38 @@
       </div>
       {#snippet footer()}
         <Button variant="outline" onclick={() => (errorOpen = false)}>{t('admin.close')}</Button>
+      {/snippet}
+    </Dialog>
+
+    <Dialog bind:open={retryDialogOpen} title={t('admin.jobs.retryConfirmTitle')}>
+      <p class="text-sm text-muted-foreground">
+        {retryTarget
+          ? t('admin.jobs.retryConfirmDescription', {
+              jobId: retryTarget.jobId,
+              queue: retryTarget.queue,
+            })
+          : ''}
+      </p>
+      {#snippet footer()}
+        <Button
+          variant="outline"
+          disabled={retryingJobId !== null}
+          onclick={() => (retryDialogOpen = false)}
+        >
+          {t('admin.actions.cancel')}
+        </Button>
+        <Button
+          disabled={retryingJobId !== null || retryTarget === null}
+          onclick={() => void confirmRetry()}
+        >
+          {#if retryingJobId !== null}
+            <LoaderCircle class="size-4 animate-spin" aria-hidden="true" />
+            {t('admin.jobs.retrying')}
+          {:else}
+            <RotateCw class="size-4" aria-hidden="true" />
+            {t('admin.jobs.retryConfirmAction')}
+          {/if}
+        </Button>
       {/snippet}
     </Dialog>
   </div>

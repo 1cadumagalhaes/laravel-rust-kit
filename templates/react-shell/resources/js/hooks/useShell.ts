@@ -2,10 +2,10 @@ import { useCallback, useEffect, useMemo, useSyncExternalStore } from 'react';
 import { usePage } from '@inertiajs/react';
 import { csrfHeaders } from '@/lib/webauthn';
 import type { NavItemDto, ShellProps } from '@/types/generated';
-import type { LiveNotificationToastDto } from '@/types/pages';
+import type { LiveNotificationToastDto, TelemetryPublicDto } from '@/types/pages';
 
 /**
- * Shell props plus the optional v1.1 telemetry fields.
+ * Shell props plus the optional v1.1/v1.3 telemetry and runtime fields.
  *
  * Kept local on purpose: `types/generated/ShellProps.ts` is generated from
  * `kit-core` and must never be edited by hand.
@@ -15,6 +15,8 @@ export type ExtendedShellProps = ShellProps & {
   activeFlags?: Record<string, boolean>;
   activeExperiments?: Record<string, string>;
   canSimulateNotifications?: boolean;
+  registrationEnabled?: boolean;
+  telemetry?: TelemetryPublicDto | null;
 };
 
 /** Window event emitted whenever the unread badge or toast baseline changes. */
@@ -552,6 +554,12 @@ export function useShell() {
     /** Whether the actor may trigger the notification simulator. */
     const canSimulateNotifications = Boolean(shell.canSimulateNotifications);
 
+    /** Whether self-service account registration is enabled on this deployment. */
+    const registrationEnabled = shell.registrationEnabled !== false;
+
+    /** Consent-gated public telemetry configuration shared by the server. */
+    const telemetry: TelemetryPublicDto | null = shell.telemetry ?? null;
+
     function hasPermission(key: string): boolean {
       const permissions = shell.auth?.permissions ?? [];
       return permissions.some((held) => held === key || held === '*');
@@ -575,6 +583,8 @@ export function useShell() {
       activeFlags,
       activeExperiments,
       canSimulateNotifications,
+      registrationEnabled,
+      telemetry,
       activeToast: snapshot.activeToast,
       dismissToast,
       refreshUnreadNotifications,

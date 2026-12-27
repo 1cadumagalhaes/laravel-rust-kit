@@ -1,14 +1,15 @@
 # laravel-rust-kit
 
-A source-owned, modular-monolith SaaS starter kit for **Laravel Rust** (`laravel-rust = "=0.4.0"`), built for Rust edition `2024` (`rust-version = "1.99"`) and PostgreSQL `17+` with Row-Level Security.
+A source-owned, modular-monolith SaaS starter kit for **Laravel Rust** (`laravel-rust = "=0.7.0"`), built for Rust edition `2024` (`rust-version = "1.99"`), `mimalloc 3`, and PostgreSQL `17+` with Row-Level Security.
 
-Generate a complete, editable application with the account model, modules, billing providers and frontend you choose, then own the source from day one. The starter is self-hostable and Docker-first: there is no vendor lock-in and no Laravel Cloud or Vercel requirement.
+Generate a complete, editable application with the account model, modules, billing providers, optional landing page, and frontend you choose, then own the source from day one. The starter is self-hostable and Docker-first: there is no vendor lock-in and no Laravel Cloud or Vercel requirement.
 
 | | |
 |---|---|
-| **Backend** | Laravel Rust `=0.4.0`, PostgreSQL `17+` with Row-Level Security, pure-Rust TLS (`rustls` + `aws-lc-rs`) |
-| **Frontend** | Inertia v3 (`@inertiajs/* ^3.12.0`) with Vue 3.5 (default), React 19, or Svelte 5 |
-| **Contracts** | Deterministic Rust → TypeScript DTO generation with `ts-rs 12.0.1` |
+| **Backend** | Laravel Rust `=0.7.0`, `mimalloc 3`, PostgreSQL `17+` with `ENABLE + FORCE` Row-Level Security (`26` tables in full SaaS), pure-Rust TLS (`rustls` + `aws-lc-rs`) |
+| **Frontend** | Inertia v3 (`@inertiajs/* ^3.12.0`) with Vue 3.5 (default, TS `~6.0.3`), React 19 (TS `~7.1.2`), or Svelte 5 (TS `~7.1.2`); ECharts `^6.1.0`; Theme Studio (6 style packs, 8 token axes) |
+| **Contracts** | Deterministic Rust → TypeScript DTO generation with `ts-rs 12.0.1` (`136` `.ts` files, `0` `bigint`) |
+| **Product Launch** | Standalone `--landing` (`precision`/`editorial`/`playful` × `waitlist`/`lead`/`sale`/`pwyw`), Guest PWYW (`/checkout/public`), 5 mail drivers (incl. `postmark`), `/admin/mail` templates, `/admin/leads` CSV, `/admin/jobs` retry, `/terms`, `/privacy`, `/contact`, `/status`, `/sitemap.xml`, `/robots.txt`, LGPD telemetry consent gate |
 | **License** | MIT — see [LICENSE](LICENSE) |
 
 ## Quickstart
@@ -51,8 +52,10 @@ cargo run -p kit-cli -- new my-saas \
 | `--account-mode <MODE>` | `personal`, `organizations`, `both` (default `both`); also accepts `personal_only`, `organizations_only` | Normalized to `personal_only` / `organizations_only` / `both` in `.kit/manifest.json`. |
 | `--modules <LIST>` | comma-separated; default none | Ids: `admin,api,auth,billing,flags,mcp,notifications,oauth,privacy,storage,tenancy`. Dependencies must be listed too (e.g. `mcp` requires `api`, which requires `tenancy`). |
 | `--billing-providers <LIST>` | comma-separated `stripe,abacate_pay,polar,woovi` (also accepts `abacatepay`) | Requires the `billing` module. |
-| `--mail-driver <DRIVER>` | `log` (default), `smtp`, `resend`, `ses` | Transactional auth mail driver. |
+| `--mail-driver <DRIVER>` | `log` (default), `smtp`, `resend`, `ses`, `postmark` | Transactional auth mail driver. |
 | `--frontend <FRONTEND>` | `vue` (default), `react`, `svelte` | Selects the embedded shell overlay. |
+| `--landing` | flag | Embeds `templates/landing` and serves compiled SEO HTML at `/`. |
+| `--landing-mode <MODE>` | `waitlist`, `lead`, `sale`, `pwyw` | Optional conversion mode passed to `landing/build.mjs --mode` when `--landing` is enabled. |
 | `--kit-path <PATH>` | optional path | Emits path dependencies into a local checkout of this repository. |
 | `--dry-run` | flag | Print the plan without writing files. |
 | `--json` | flag | Emit machine-readable JSON. |
@@ -98,8 +101,8 @@ The kit separates **versioned reusable crates** from **source-owned scaffold fil
 - **Workspace members (19):** `18` crates under `crates/` (`kit-core`, the 11 module crates, 4 billing adapter crates, `kit-mail-smtp`, `kit-integration-tests`) plus `tools/kit-cli`.
 - **Source-owned scaffold files:** `src/modules/{mod,product,projects}.rs`, `src/policies/{mod,<module>}.rs`, `src/routes/{web,api}.rs`, `resources/js/pages/**`, `resources/css/app.css` and `database/migrations/**`. The generated application owns these files and can edit them freely.
 - **`.kit/manifest.json` (`schemaVersion: 1`):** records app configuration, installed modules, billing providers and per-module scaffold files, plus SHA-256 digests of every kit-managed file in `managedFiles`: `src/modules/registered.rs`, `src/policies/registered.rs`, and every generated `resources/js/types/generated/*.ts` DTO (including `index.ts` and the module barrels emitted for the installed modules). `kit-cli status` and `kit-cli doctor` report drift, and `kit-cli add`/`kit-cli upgrade` stay additive without patching customized files.
-- **Rust → TypeScript contracts:** `kit-cli export-types` generates DTOs with `ts-rs 12.0.1`: `124` `.ts` files, `0` `bigint`, byte-for-byte identical across Vue, React and Svelte (combined SHA-256 `854b61283056d282f32b234d48016ef4d3ea2d376be486421dc308e5d380c5bc`).
-- **Unified `Account` schema:** UUIDv7 identifiers across `personal_only`, `organizations_only` and `both` modes. Migrations run as `migrator_admin` (`BYPASSRLS`); the runtime pool connects as `app_user` (`NOSUPERUSER NOBYPASSRLS NOINHERIT`). Every tenant-owned SQL statement runs through `with_tenant_tx` with transaction-local `set_config(..., true)` and `ENABLE + FORCE ROW LEVEL SECURITY`.
+- **Rust → TypeScript contracts:** `kit-cli export-types` generates DTOs with `ts-rs 12.0.1`: `136` `.ts` files, `0` `bigint`, byte-for-byte identical across Vue, React and Svelte (combined SHA-256 `15f595a52fbfe2f9788a46c63424cb1947eb6ca494c7ee49e732b1dc6680213e`).
+- **Unified `Account` schema & RLS:** UUIDv7 identifiers across `personal_only`, `organizations_only` and `both` modes. Migrations run as `migrator_admin` (`BYPASSRLS`); the runtime pool connects as `app_user` (`NOSUPERUSER NOBYPASSRLS NOINHERIT`). Full SaaS enforces `ENABLE + FORCE ROW LEVEL SECURITY` on **`26`** tables (`23` tenant-scoped via `with_tenant_tx` + `3` platform/public: `billing_public_leads`, `contact_submissions`, `kit_email_templates`). See [docs/PATTERNS.md](docs/PATTERNS.md).
 - **Four independent controls** ([PRODUCT.md](PRODUCT.md) §4): entitlements (what an account may use), authorization (what an actor may do), release gates (what is released to a scope), and experiment assignment (which variant a subject receives, with separate exposure and outcome tracking).
 
 ## 11-Module Matrix
@@ -108,7 +111,7 @@ Modules are selected with `--modules` and resolved in deterministic dependency-f
 
 | Module id | Crate | Depends on | Role |
 |---|---|---|---|
-| `admin` | `kit-admin` | `auth`, `flags` | Native Inertia Platform Admin area (users, accounts, billing, flags, audit, jobs) and append-only `kit_audit_events`. |
+| `admin` | `kit-admin` | `auth`, `flags` | Native Inertia Platform Admin area (`15` permissions, `9` nav entries: dashboard, users, accounts, billing, flags, audit, jobs retry, leads + formula-safe CSV, mail templates editor/preview) and append-only `kit_audit_events`. |
 | `api` | `kit-api` | `tenancy` | Scoped API keys, rate limiting, and an OpenAPI 3.1 document at `/api/openapi.json`. |
 | `auth` | `kit-auth` | — | Email/password, social login, magic links, passkeys, TOTP MFA, verification, password reset, sessions, and transactional mail drivers. |
 | `billing` | `kit-billing` | `tenancy` | Provider-independent plans, subscriptions, payments, entitlements, webhook deduplication/reconciliation, and adapter registry. |
@@ -139,15 +142,15 @@ Incoming provider webhooks share one idempotency schema: `billing_webhook_events
 
 | Frontend | Framework | Inertia client | UI primitives | Styling | Typecheck (`npm run typecheck`) | Hardened Docker image |
 |---|---|---|---|---|---|---|
-| `vue` (default) | Vue `^3.5.48` | `@inertiajs/vue3 ^3.12.0` | `shadcn-vue` + `reka-ui 2.12.0` | Tailwind v4 (`tailwindcss ^4.3.5`) | `vue-tsc --noEmit` | `209.78 MiB` |
-| `react` | React `^19.3.1` | `@inertiajs/react ^3.12.0` | Radix UI primitives + shadcn patterns | Tailwind v4 (`tailwindcss ^4.3.5`) | `tsc --noEmit` | `209.82 MiB` |
-| `svelte` | Svelte `^5.62.0` | `@inertiajs/svelte ^3.12.0` | `bits-ui ^2.24.3` / shadcn-svelte | Tailwind v4 (`tailwindcss ^4.3.5`) | `svelte-check --tsconfig ./tsconfig.json` | `209.89 MiB` |
+| `vue` (default) | Vue `^3.5.48` | `@inertiajs/vue3 ^3.12.0` | `shadcn-vue` + `reka-ui 2.12.0` | Tailwind v4 (`tailwindcss ^4.3.5`) | `vue-tsc --noEmit` (TS `~6.0.3`) | `209.78 MiB` (`v1.0` benchmark) |
+| `react` | React `^19.3.1` | `@inertiajs/react ^3.12.0` | Radix UI primitives + shadcn patterns | Tailwind v4 (`tailwindcss ^4.3.5`) | `tsc --noEmit` (TS `~7.1.2`) | `209.82 MiB` (`v1.0` benchmark) |
+| `svelte` | Svelte `^5.62.0` | `@inertiajs/svelte ^3.12.0` | `bits-ui ^2.24.3` / shadcn-svelte | Tailwind v4 (`tailwindcss ^4.3.5`) | `svelte-check --tsconfig ./tsconfig.json` (TS `~7.1.2`) | `209.89 MiB` (`v1.0` benchmark) |
 
-Parity verified across all three shells:
+Parity across all three shells (`v1.3` on `feat/v1.3-integrate`):
 
-- `36/36` Inertia pages in the full SaaS configuration, including `8` native Inertia Platform Admin pages (`Admin/{Dashboard,Users,UserDetail,Accounts,Billing,Flags,Audit,Jobs}`).
-- `124/124` generated TypeScript DTOs (`0` `bigint`; combined SHA-256 `854b61283056d282f32b234d48016ef4d3ea2d376be486421dc308e5d380c5bc`).
-- `937/937` `en` / `pt-BR` i18n keys.
+- `46/46` Inertia pages in each shell template (including `Analytics/Index`, `Onboarding/Index`, `Chat/Index`, `10` `Admin/*` pages including `Admin/Leads` and `Admin/Mail`, and `5` `Public/*` pages: `Checkout`, `Terms`, `Privacy`, `Contact`, and `Status`).
+- `136/136` generated TypeScript DTOs (`0` `bigint`; combined SHA-256 `15f595a52fbfe2f9788a46c63424cb1947eb6ca494c7ee49e732b1dc6680213e`).
+- ECharts `^6.1.0` chart suite, Dual-Mode SSE Chat + opt-in `LaravelAiChatResponder` (`--features ai`, `AI_CHAT_ENABLED=false` default), `ConsentBanner` LGPD opt-in UI across Vue, React, and Svelte, and Theme Studio (`6` style packs, `8` CSS token axes, LP `lrk-landing:scheme` bridge).
 
 ## Verified Quality Baseline (`v1.0`, Phase 4 integrated)
 
@@ -163,10 +166,13 @@ Parity verified across all three shells:
 
 ## Documentation
 
-**Guides**
+**Guides & Playbooks**
 
+- [Engineering patterns (`docs/PATTERNS.md`)](docs/PATTERNS.md)
 - [Customization and upgrades](docs/guides/customization-and-upgrades.md)
 - [Self-hosting and deployment](docs/guides/self-hosting-and-deployment.md)
+- [Deploy on a VPS with Docker Compose](docs/guides/deploy-docker-vps.md)
+- [Deploy on Fly.io & GCP Cloud Run](docs/guides/deploy-fly-and-cloud-run.md)
 - [Supported vs deferred capabilities](docs/guides/supported-vs-deferred.md)
 
 **Examples**

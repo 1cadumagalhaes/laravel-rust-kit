@@ -1,5 +1,5 @@
 /**
- * Renders the noindex 3x3 showcase switcher (3 themes x 3 conversion modes).
+ * Renders the noindex 3x4 showcase switcher (3 themes x 4 conversion modes).
  * Only emitted when build.mjs is invoked with explicit --showcase.
  * Includes desktop / mobile-375 viewport toggle and scheme preview toggle.
  * Strict CSP (`script-src 'self'`): uses external showcase.js and showcase.css.
@@ -18,8 +18,8 @@ export function renderShowcaseIndex({ defaultTheme = 'precision', defaultMode = 
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="robots" content="noindex, nofollow">
-  <title>Landing Page Showcase (3×3 Matrix · noindex)</title>
-  <meta name="description" content="Internal preview switcher for 3 landing page themes and 3 conversion modes. Excluded from default production builds.">
+  <title>Landing Page Showcase (3×4 Matrix · noindex)</title>
+  <meta name="description" content="Internal preview switcher for 3 landing page themes and 4 conversion modes. Excluded from default production builds.">
   <link rel="icon" type="image/svg+xml" href="${escapeAttr(`${base}assets/favicon.svg`)}">
   <script src="${escapeAttr(`${base}assets/theme-init.js`)}"></script>
   <link rel="stylesheet" href="${escapeAttr(`${base}assets/theme.css`)}">
@@ -30,7 +30,7 @@ export function renderShowcaseIndex({ defaultTheme = 'precision', defaultMode = 
     <div class="showcase-bar-inner">
       <div class="showcase-title-group">
         <h1>Landing Showcase</h1>
-        <p class="showcase-meta">noindex, nofollow · 3 themes × 3 modes</p>
+        <p class="showcase-meta">noindex, nofollow · 3 themes × 4 modes</p>
       </div>
 
       <div class="showcase-controls" role="group" aria-label="Variant controls">
@@ -62,7 +62,7 @@ export function renderShowcaseIndex({ defaultTheme = 'precision', defaultMode = 
       </div>
     </div>
 
-    <div class="showcase-matrix-links" aria-label="All 9 variants direct links">
+    <div class="showcase-matrix-links" aria-label="All 12 variants direct links">
       ${VALID_THEMES.flatMap((theme) =>
         VALID_MODES.map(
           (mode) =>

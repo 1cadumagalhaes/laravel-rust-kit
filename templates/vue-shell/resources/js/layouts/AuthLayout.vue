@@ -2,6 +2,7 @@
 import { computed } from 'vue';
 import { Link } from '@inertiajs/vue3';
 import { Moon, Sun } from 'lucide-vue-next';
+import ConsentBanner from '@/components/privacy/ConsentBanner.vue';
 import FlashBanner from '@/components/shell/FlashBanner.vue';
 import Button from '@/components/ui/Button.vue';
 import { useI18n } from '@/composables/useI18n';
@@ -63,5 +64,45 @@ const themeToggleLabel = computed(() =>
         <slot />
       </div>
     </main>
+
+    <footer class="border-t border-border/70 px-4 py-4 sm:px-6">
+      <nav
+        :aria-label="t('public.layout.footerLabel')"
+        class="mx-auto flex max-w-4xl flex-wrap items-center justify-center gap-x-4 gap-y-1 text-xs text-muted-foreground"
+      >
+        <Link
+          href="/terms"
+          class="inline-flex min-h-8 items-center rounded-sm transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        >
+          {{ t('public.layout.terms') }}
+        </Link>
+        <Link
+          href="/privacy"
+          class="inline-flex min-h-8 items-center rounded-sm transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        >
+          {{ t('public.layout.privacy') }}
+        </Link>
+        <Link
+          href="/contact"
+          class="inline-flex min-h-8 items-center rounded-sm transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        >
+          {{ t('public.layout.contact') }}
+        </Link>
+        <Link
+          href="/status"
+          class="inline-flex min-h-8 items-center rounded-sm transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        >
+          {{ t('public.layout.status') }}
+        </Link>
+        <Link
+          href="/checkout/public"
+          class="inline-flex min-h-8 items-center rounded-sm transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        >
+          {{ t('public.layout.checkout') }}
+        </Link>
+      </nav>
+    </footer>
+
+    <ConsentBanner />
   </div>
 </template>

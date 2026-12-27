@@ -1,11 +1,11 @@
 import { computed, effectScope, getCurrentInstance, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue';
 import { usePage } from '@inertiajs/vue3';
 import type { NavItemDto, ShellProps } from '@/types/generated';
-import type { LiveNotificationToastDto } from '@/types/pages';
+import type { LiveNotificationToastDto, TelemetryPublicDto } from '@/types/pages';
 import { csrfHeaders } from '@/lib/webauthn';
 
 /**
- * Shell props plus the optional v1.1 telemetry fields.
+ * Shell props plus the optional v1.1/v1.3 runtime fields.
  *
  * Kept local on purpose: `types/generated/ShellProps.ts` is generated from
  * `kit-core` and must never be edited by hand.
@@ -15,6 +15,8 @@ export type ExtendedShellProps = ShellProps & {
   activeFlags?: Record<string, boolean>;
   activeExperiments?: Record<string, string>;
   canSimulateNotifications?: boolean;
+  registrationEnabled?: boolean;
+  telemetry?: TelemetryPublicDto | null;
 };
 
 /** Window event emitted whenever the unread badge or toast baseline changes. */
@@ -488,6 +490,12 @@ export function useShell() {
   /** Whether the actor may trigger the notification simulator. */
   const canSimulateNotifications = computed<boolean>(() => Boolean(shell.value.canSimulateNotifications));
 
+  /** Whether self-service registration is currently enabled. */
+  const registrationEnabled = computed<boolean>(() => shell.value.registrationEnabled ?? true);
+
+  /** Public telemetry configuration (consent-gated before loading anything). */
+  const telemetry = computed<TelemetryPublicDto | null>(() => shell.value.telemetry ?? null);
+
   function dismissToast(): void {
     activeToast.value = null;
   }
@@ -515,6 +523,8 @@ export function useShell() {
     activeFlags,
     activeExperiments,
     canSimulateNotifications,
+    registrationEnabled,
+    telemetry,
     activeToast,
     dismissToast,
     refreshUnreadNotifications,

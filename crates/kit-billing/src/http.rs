@@ -35,7 +35,8 @@ use kit_core::inertia::render_page;
 use kit_core::tenancy::{ActorContext, TenantContext};
 use laravel::config::Env;
 use laravel::container::Inject;
-use laravel::http::{IntoResponse, Json, Request, Response, StatusCode};
+use laravel::http::{IntoResponse, Json, Redirect, Request, Response, StatusCode};
+use laravel::rate_limit::{self, Limit};
 use laravel::routing::Router;
 use serde::de::DeserializeOwned;
 use serde_json::{Map, Value, json};
@@ -43,7 +44,7 @@ use serde_json::{Map, Value, json};
 use crate::crypto::{BillingPiiCipher, CryptoError};
 use crate::entitlements::PostgresEntitlementChecker;
 use crate::provider::{BillingConfig, PERMISSION_MANAGE, PERMISSION_READ};
-use crate::service::{BillingService, BillingServiceError, MAX_SAFE_MINOR_UNITS};
+use crate::service::{BillingService, BillingServiceError, MAX_SAFE_MINOR_UNITS, PublicCheckoutInput};
 
 /// Build a [`BillingPiiCipher`] from environment variables.
 ///
@@ -127,6 +128,90 @@ pub fn register_webhook_routes(route: &mut Router) {
     route.post("/webhooks/billing/abacate-pay", webhook_abacate_pay);
     route.post("/webhooks/billing/polar", webhook_polar);
     route.post("/webhooks/billing/woovi", webhook_woovi);
+}
+
+/// Register unauthenticated guest PWYW / one-time checkout routes.
+pub fn register_public_billing_routes(route: &mut Router) {
+    route.get("/checkout/public", show_public_checkout);
+    route.post("/checkout/public", submit_public_checkout);
+    route.get("/checkout/public/thanks/{token}", show_public_checkout_thanks);
+}
+
+// ---------------------------------------------------------------------------
+// Public guest checkout handlers
+// ---------------------------------------------------------------------------
+
+async fn show_public_checkout(service: Inject<BillingService>) -> Response {
+    match service.get_public_checkout_page(None).await {
+        Ok(props) => render_page(props).into_response(),
+        Err(err) => billing_error_response(&err),
+    }
+}
+
+async fn submit_public_checkout(service: Inject<BillingService>, request: Request) -> Response {
+    let rate_key = format!("public_checkout:{}", request.ip());
+    match rate_limit::attempt(&rate_key, Limit::per_minute(10)).await {
+        Ok(Ok(_)) => {}
+        Ok(Err(_)) => {
+            return error_json(StatusCode::TOO_MANY_REQUESTS, "too many checkout attempts");
+        }
+        Err(_) => {
+            return error_json(StatusCode::INTERNAL_SERVER_ERROR, "rate limiter unavailable");
+        }
+    }
+
+    let body = match parse_body_map(&request) {
+        Ok(map) => map,
+        Err(response) => return response,
+    };
+
+    let app_origin = resolve_public_app_origin(&request);
+    let ip_address = Some(request.ip().to_string());
+    let input = match parse_public_checkout_input(&body, ip_address, app_origin) {
+        Ok(parsed) => parsed,
+        Err(message) => return error_json(StatusCode::BAD_REQUEST, message),
+    };
+
+    let outcome = match service.create_public_checkout(input).await {
+        Ok(outcome) => outcome,
+        Err(err) => return billing_error_response(&err),
+    };
+
+    let is_inertia = request.header("x-inertia").is_some();
+    let wants_pure_json = request.wants_json() && !is_inertia;
+    if wants_pure_json {
+        return Json(outcome).into_response();
+    }
+
+    match outcome.checkout_url.as_deref() {
+        None => Redirect::to(outcome.thanks_url)
+            .status(StatusCode::SEE_OTHER)
+            .into_response(),
+        Some(checkout_url) if is_inertia => Json(&outcome)
+            .into_response()
+            .with_status(StatusCode::CONFLICT)
+            .with_header("X-Inertia-Location", checkout_url.to_owned()),
+        Some(checkout_url) => Redirect::to(checkout_url.to_owned())
+            .status(StatusCode::SEE_OTHER)
+            .into_response(),
+    }
+}
+
+async fn show_public_checkout_thanks(
+    service: Inject<BillingService>,
+    request: Request,
+) -> Response {
+    let token = request.route("token").unwrap_or_default().to_owned();
+    let grant = match service.get_public_lead_by_token(&token).await {
+        Ok(Some(grant)) => grant,
+        Ok(None) => return error_json(StatusCode::NOT_FOUND, "not found"),
+        Err(err) => return billing_error_response(&err),
+    };
+
+    match service.get_public_checkout_page(Some(grant)).await {
+        Ok(props) => render_page(props).into_response(),
+        Err(err) => billing_error_response(&err),
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -625,6 +710,140 @@ fn parse_portal_request(
     Ok((provider, environment, provider_customer_id, return_url))
 }
 
+fn parse_public_checkout_input(
+    input: &Map<String, Value>,
+    ip_address: Option<String>,
+    app_origin: String,
+) -> Result<PublicCheckoutInput, &'static str> {
+    let email = required_non_empty(input, &["email"], "invalid email")?;
+    let name = optional_non_empty(input, &["name"]);
+    let price_id = match optional_non_empty(input, &["priceId", "price_id"]) {
+        Some(raw) => Some(uuid::Uuid::parse_str(&raw).map_err(|_| "invalid price_id")?),
+        None => None,
+    };
+    let plan_code = optional_non_empty(input, &["planCode", "plan_code"]);
+    if price_id.is_none() && plan_code.is_none() {
+        return Err("price_id or plan_code is required");
+    }
+    let amount_minor = required_i64(input, &["amountMinor", "amount_minor"], "invalid amount")?;
+    if !(0..=MAX_SAFE_MINOR_UNITS).contains(&amount_minor) {
+        return Err("invalid amount");
+    }
+    let provider = optional_enum::<BillingProviderId>(input, &["provider"], "invalid provider")?;
+    let environment =
+        optional_enum::<BillingEnvironment>(input, &["environment"], "invalid environment")?;
+    let payment_method = optional_enum::<PaymentMethodKind>(
+        input,
+        &["paymentMethod", "payment_method"],
+        "invalid payment_method",
+    )?;
+    let marketing_consent = optional_bool(
+        input,
+        &["marketingConsent", "marketing_consent"],
+        "invalid marketing_consent",
+    )?
+    .unwrap_or(false);
+    let payer = parse_optional_payer(input, true)?;
+
+    Ok(PublicCheckoutInput {
+        email,
+        name,
+        price_id,
+        plan_code,
+        amount_minor,
+        provider,
+        environment,
+        payment_method,
+        marketing_consent,
+        ip_address,
+        payer,
+        app_origin,
+    })
+}
+
+fn resolve_public_app_origin(request: &Request) -> String {
+    let app_config = laravel::config();
+    resolve_public_app_origin_from(
+        &app_config.app.url,
+        request.uri().scheme_str(),
+        request.header("host"),
+    )
+}
+
+fn resolve_public_app_origin_from(
+    configured_url: &str,
+    scheme: Option<&str>,
+    host: Option<&str>,
+) -> String {
+    let configured = configured_url.trim().trim_end_matches('/');
+    if is_valid_http_origin(configured) {
+        return configured.to_owned();
+    }
+    if let Some(host) = host.map(str::trim)
+        && is_valid_host_header(host)
+        && is_loopback_host(host)
+    {
+        let scheme = match scheme {
+            Some("http") => "http",
+            Some("https") => "https",
+            _ => "http",
+        };
+        return format!("{scheme}://{host}");
+    }
+    "http://localhost".to_owned()
+}
+
+fn is_valid_http_origin(origin: &str) -> bool {
+    let Some(rest) = origin
+        .strip_prefix("https://")
+        .or_else(|| origin.strip_prefix("http://"))
+    else {
+        return false;
+    };
+    !rest.is_empty()
+        && !rest
+            .chars()
+            .any(|ch| ch.is_whitespace() || ch.is_control() || matches!(ch, '@' | '\\' | '?' | '#'))
+}
+
+fn is_valid_host_header(host: &str) -> bool {
+    if host.is_empty() || host.len() > 255 {
+        return false;
+    }
+    if !host
+        .chars()
+        .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '.' | '-' | ':' | '[' | ']'))
+    {
+        return false;
+    }
+    if let Some(rest) = host.strip_prefix('[') {
+        let Some((_addr, after)) = rest.split_once(']') else {
+            return false;
+        };
+        return after.is_empty()
+            || after
+                .strip_prefix(':')
+                .is_some_and(|port| port.parse::<u16>().is_ok_and(|p| p > 0));
+    }
+    match host.split_once(':') {
+        Some((hostname, port)) => {
+            !hostname.is_empty()
+                && !port.contains(':')
+                && port.parse::<u16>().is_ok_and(|p| p > 0)
+        }
+        None => true,
+    }
+}
+
+fn is_loopback_host(host: &str) -> bool {
+    let hostname = if let Some(rest) = host.strip_prefix('[') {
+        rest.split_once(']').map_or(host, |(addr, _)| addr)
+    } else {
+        host.split_once(':').map_or(host, |(addr, _)| addr)
+    };
+    matches!(hostname, "localhost" | "127.0.0.1" | "::1")
+}
+
 fn parse_amount(input: &Map<String, Value>) -> Result<Money, &'static str> {
     let (minor_units, currency) = match input.get("amount").and_then(Value::as_object) {
         Some(obj) => {
@@ -686,7 +905,10 @@ fn parse_optional_metadata(input: &Map<String, Value>) -> BTreeMap<String, Strin
     let mut out = BTreeMap::new();
     if let Some(obj) = input.get("metadata").and_then(Value::as_object) {
         for (key, value) in obj {
-            if matches!(key.as_str(), "pricing_mode" | "suggested_amount_minor") {
+            if key.eq_ignore_ascii_case("pricing_mode")
+                || key.eq_ignore_ascii_case("suggested_amount_minor")
+                || key.eq_ignore_ascii_case("public_lead_id")
+            {
                 continue;
             }
             if let Some(s) = value.as_str() {
@@ -1366,7 +1588,7 @@ mod tests {
             "invalid payer email"
         );
 
-        // Reserved PWYW metadata keys cannot be spoofed via client HTTP payload.
+        // Reserved PWYW and public-lead metadata keys cannot be spoofed via client HTTP payload.
         let spoofed_meta: Map<String, Value> = serde_json::from_value(json!({
             "provider": "stripe",
             "planKey": "pro",
@@ -1380,6 +1602,8 @@ mod tests {
             "metadata": {
                 "pricing_mode": "pay_what_you_want",
                 "suggested_amount_minor": "1",
+                "public_lead_id": "01950000-0000-7000-8000-000000000001",
+                "Public_Lead_Id": "01950000-0000-7000-8000-000000000002",
                 "utm_source": "landing"
             }
         }))
@@ -1388,9 +1612,125 @@ mod tests {
             parse_checkout_request(&spoofed_meta, account_id, BillingEnvironment::Sandbox).unwrap();
         assert!(!spoofed_req.metadata.contains_key("pricing_mode"));
         assert!(!spoofed_req.metadata.contains_key("suggested_amount_minor"));
+        assert!(!spoofed_req.metadata.contains_key("public_lead_id"));
+        assert!(!spoofed_req.metadata.contains_key("Public_Lead_Id"));
         assert_eq!(
             spoofed_req.metadata.get("utm_source").map(String::as_str),
             Some("landing")
+        );
+    }
+
+    #[tokio::test]
+    async fn public_billing_routes_register_and_validate_origin_hosts() {
+        let cipher =
+            Arc::new(BillingPiiCipher::new("k1", [0x11; 32], [0x22; 32]).expect("probe cipher"));
+        let service = BillingService::new(
+            BillingProviderRegistry::new(),
+            cipher,
+            BillingConfig::default(),
+        );
+        let public_app = Application::configure()
+            .replace_env(Env::default())
+            .with_providers(|providers| {
+                providers.add(BillingServiceProvider);
+            })
+            .with_services(move |services| {
+                services.instance(service);
+            })
+            .with_routing(|routing, _| {
+                routing.routes(register_public_billing_routes);
+            })
+            .create();
+        let oversized_token = "a".repeat(260);
+        let res = public_app
+            .get(format!("/checkout/public/thanks/{oversized_token}"))
+            .await;
+        assert_eq!(res.status().as_u16(), 404);
+
+        // When app.url is unset/invalid, non-loopback Host headers must be rejected.
+        assert_eq!(
+            resolve_public_app_origin_from("", None, Some("attacker.example.test")),
+            "http://localhost"
+        );
+        assert_eq!(
+            resolve_public_app_origin_from("", Some("https"), Some("attacker.example.test:443")),
+            "http://localhost"
+        );
+        assert_eq!(
+            resolve_public_app_origin_from("invalid", None, Some("evil.test/path")),
+            "http://localhost"
+        );
+        assert_eq!(
+            resolve_public_app_origin_from("", None, Some("127.0.0.1:8080")),
+            "http://127.0.0.1:8080"
+        );
+        assert_eq!(
+            resolve_public_app_origin_from("", None, Some("localhost:3000")),
+            "http://localhost:3000"
+        );
+        assert_eq!(
+            resolve_public_app_origin_from("", Some("https"), Some("[::1]:8443")),
+            "https://[::1]:8443"
+        );
+        assert_eq!(
+            resolve_public_app_origin_from(
+                "https://app.example.test/",
+                Some("http"),
+                Some("attacker.example.test"),
+            ),
+            "https://app.example.test"
+        );
+
+        assert!(is_valid_http_origin("https://app.example.test"));
+        assert!(is_valid_http_origin("http://127.0.0.1:8080"));
+        assert!(!is_valid_http_origin("javascript:alert(1)"));
+        assert!(!is_valid_http_origin("https://evil.test@good.test"));
+        assert!(!is_valid_http_origin("https://app.example.test\r\nInjected"));
+
+        assert!(is_valid_host_header("localhost:3000"));
+        assert!(is_valid_host_header("[::1]:8080"));
+        assert!(!is_valid_host_header("evil.test/path"));
+        assert!(!is_valid_host_header("user@evil.test"));
+        assert!(!is_valid_host_header("localhost:0"));
+        assert!(is_loopback_host("127.0.0.1:55455"));
+        assert!(is_loopback_host("[::1]:3000"));
+        assert!(!is_loopback_host("app.example.test"));
+    }
+
+    #[test]
+    fn parse_public_checkout_input_accepts_camel_and_snake_case() {
+        let price_id = uuid::Uuid::nil();
+        let body: Map<String, Value> = serde_json::from_value(json!({
+            "email": "guest@example.test",
+            "name": "Guest",
+            "priceId": price_id.to_string(),
+            "planCode": "supporter",
+            "amountMinor": 0,
+            "marketingConsent": true
+        }))
+        .unwrap();
+        let parsed = parse_public_checkout_input(
+            &body,
+            Some("127.0.0.1".to_owned()),
+            "http://localhost".to_owned(),
+        )
+        .unwrap();
+        assert_eq!(parsed.email, "guest@example.test");
+        assert_eq!(parsed.name.as_deref(), Some("Guest"));
+        assert_eq!(parsed.price_id, Some(price_id));
+        assert_eq!(parsed.plan_code.as_deref(), Some("supporter"));
+        assert_eq!(parsed.amount_minor, 0);
+        assert!(parsed.marketing_consent);
+
+        let missing_target: Map<String, Value> = serde_json::from_value(json!({
+            "email": "guest@example.test",
+            "amountMinor": 0
+        }))
+        .unwrap();
+        assert_eq!(
+            parse_public_checkout_input(&missing_target, None, "http://localhost".to_owned())
+                .unwrap_err(),
+            "price_id or plan_code is required"
         );
     }
 }

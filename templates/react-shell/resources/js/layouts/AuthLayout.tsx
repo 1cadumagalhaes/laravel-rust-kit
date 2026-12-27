@@ -1,7 +1,9 @@
 import type { ReactNode } from 'react';
 import { Link } from '@inertiajs/react';
 import { Moon, Sun } from 'lucide-react';
+import { ConsentBanner } from '@/components/privacy/ConsentBanner';
 import FlashBanner from '@/components/shell/FlashBanner';
+import { PublicFooter } from '@/components/shell/PublicFooter';
 import { Button } from '@/components/ui';
 import { useI18n } from '@/hooks/useI18n';
 import { useShell } from '@/hooks/useShell';
@@ -65,6 +67,9 @@ export function AuthLayout({ children }: AuthLayoutProps) {
       >
         <div className="w-full max-w-md">{children}</div>
       </main>
+
+      <PublicFooter />
+      <ConsentBanner />
     </div>
   );
 }

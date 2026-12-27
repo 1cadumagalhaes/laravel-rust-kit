@@ -3,6 +3,7 @@ import { computed, onUnmounted, watch } from 'vue';
 import { Link } from '@inertiajs/vue3';
 import { Bell, ChevronRight, ExternalLink, X } from 'lucide-vue-next';
 import AppSidebar from '@/components/shell/AppSidebar.vue';
+import ConsentBanner from '@/components/privacy/ConsentBanner.vue';
 import FlashBanner from '@/components/shell/FlashBanner.vue';
 import ChatWidget from '@/components/chat/ChatWidget.vue';
 import { useI18n } from '@/composables/useI18n';
@@ -183,5 +184,6 @@ const isExternalToastHref = computed(
     </Transition>
 
     <ChatWidget v-if="showChatWidget" />
+    <ConsentBanner />
   </div>
 </template>

@@ -15,18 +15,23 @@ use std::pin::Pin;
 use std::sync::Arc;
 
 use kit_admin::audit::PostgresAuditHook;
+use kit_admin::authz::{PERM_JOBS_MANAGE, PERM_LEADS_EXPORT, PERM_LEADS_READ};
 use kit_admin::db::{platform_admin_guc_is_set, with_platform_admin_tx};
 use kit_admin::dto::{
     AccountsFilter, AdminAccountsPageProps, AdminAuditPageProps, AdminBillingPageProps,
-    AdminDashboardPageProps, AdminFlagsPageProps, AdminJobsPageProps, AdminUserDetailPageProps,
-    AdminUsersPageProps, AuditFilter, BillingFilter, JobsFilter, UsersFilter,
+    AdminDashboardPageProps, AdminFlagsPageProps, AdminJobsPageProps, AdminLeadsPageProps,
+    AdminUserDetailPageProps, AdminUsersPageProps, AuditFilter, BillingFilter, JobsFilter,
+    LeadsFilter, UsersFilter,
+};
+use kit_admin::mail_templates::{
+    AUDIT_ACTION_MAIL_TEMPLATE_TEST_SENT, AUDIT_ACTION_MAIL_TEMPLATE_UPDATED, AdminMailPageProps,
 };
 use kit_admin::{
     ADMIN_OWNED_TYPE_FILES, ADMIN_TYPE_FILES, ALL_ADMIN_PERMISSIONS, AdminError, AdminService,
     AdminServiceProvider, PERM_ACCOUNTS_READ, PERM_ADMIN_ACCESS, PERM_AUDIT_READ,
     PERM_BILLING_MANAGE, PERM_BILLING_READ, PERM_FLAGS_MANAGE, PERM_FLAGS_READ, PERM_JOBS_READ,
-    PERM_USERS_MANAGE, PERM_USERS_READ, admin_navigation_for, export_admin_types,
-    normalize_prefix, register_admin_routes, register_admin_routes_with_prefix,
+    PERM_MAIL_MANAGE, PERM_MAIL_READ, PERM_USERS_MANAGE, PERM_USERS_READ, admin_navigation_for,
+    export_admin_types, normalize_prefix, register_admin_routes, register_admin_routes_with_prefix,
 };
 use kit_core::extensions::{AuditEvent, AuditRegistry};
 use kit_core::inertia::InertiaPage;
@@ -201,12 +206,27 @@ impl ServiceProvider for PhaseOneMigrations {
     }
 }
 
+fn full_builder() -> ApplicationBuilder {
+    base_builder(FULL_DB, "").with_providers(|providers| {
+        providers.add(AdminServiceProvider::new());
+        providers.add(PhaseOneMigrations);
+        providers.add(KitCoreServiceProvider);
+    })
+}
+
 fn full_app() -> Application {
-    base_builder(FULL_DB, "")
-        .with_providers(|providers| {
-            providers.add(AdminServiceProvider::new());
-            providers.add(PhaseOneMigrations);
-            providers.add(KitCoreServiceProvider);
+    full_builder().create()
+}
+
+/// The full database with the database queue driver, so `queue::retry` can
+/// requeue a failed job. The shared app keeps the `sync` driver, which cannot.
+fn full_app_with_database_queue() -> Application {
+    full_builder()
+        .with_config(|config, _| {
+            config.queue.default = "database".into();
+            config.queue.failed = laravel::config::queue::DatabaseFailedJobs::new()
+                .connection("app")
+                .into();
         })
         .create()
 }
@@ -621,6 +641,7 @@ async fn test_01_standalone_database_serves_graceful_empty_states() {
             ("/admin/jobs", "Admin/Jobs"),
             ("/admin/flags", "Admin/Flags"),
             ("/admin/audit", "Admin/Audit"),
+            ("/admin/leads", "Admin/Leads"),
         ] {
             let page = app
                 .get(path)
@@ -632,6 +653,62 @@ async fn test_01_standalone_database_serves_graceful_empty_states() {
             page.assert_ok();
             assert_eq!(page.json()["component"], component, "{path}");
         }
+
+        // Without the billing leads table the page reports a graceful empty
+        // state instead of failing the whole admin area.
+        let leads = app
+            .get("/admin/leads")
+            .header("x-test-user-id", admin_header())
+            .header("x-test-platform-admin", "true")
+            .header("x-test-permissions", all_permissions_header())
+            .header("x-inertia", "true")
+            .await;
+        leads.assert_ok();
+        let props = leads.json();
+        assert_eq!(props["component"], "Admin/Leads");
+        assert_eq!(props["props"]["available"], json!(false));
+        assert_eq!(props["props"]["leads"], json!([]));
+        assert_eq!(props["props"]["search"], json!(null));
+        assert_eq!(props["props"]["statusFilter"], json!(null));
+        for key in ["totalLeads", "grantedCount", "paidCount", "totalRevenueMinor"] {
+            assert_eq!(props["props"][key], json!(0), "{key}");
+        }
+        assert_eq!(props["props"]["canExport"], json!(true));
+
+        // The export is header-only, never cached, and still audited.
+        let audit_before = admin
+            .query("SELECT count(*) FROM kit_audit_events WHERE action = 'admin.leads.exported'")
+            .scalar::<i64>()
+            .await
+            .expect("audit count")
+            .unwrap_or(0);
+        let csv = app
+            .get("/admin/leads/export.csv")
+            .header("x-test-user-id", admin_header())
+            .header("x-test-platform-admin", "true")
+            .header("x-test-permissions", all_permissions_header())
+            .await;
+        csv.assert_ok();
+        csv.assert_header("content-type", "text/csv; charset=utf-8");
+        csv.assert_header("content-disposition", "attachment; filename=\"leads.csv\"");
+        csv.assert_header("x-content-type-options", "nosniff");
+        csv.assert_header("cache-control", "no-store");
+        assert_eq!(
+            csv.text(),
+            "id,email,name,plan_code,currency,amount_minor,pricing_mode,provider,status,\
+marketing_consent,created_at\r\n"
+        );
+        let audit_after = admin
+            .query("SELECT count(*) FROM kit_audit_events WHERE action = 'admin.leads.exported'")
+            .scalar::<i64>()
+            .await
+            .expect("audit count")
+            .unwrap_or(0);
+        assert_eq!(
+            audit_after,
+            audit_before + 1,
+            "an export must be recorded even when it matches no lead"
+        );
     })
     .await;
 }
@@ -640,7 +717,7 @@ async fn test_01_standalone_database_serves_graceful_empty_states() {
 // Test 2: anonymous requests are unauthenticated
 // ---------------------------------------------------------------------------
 
-const ALL_ROUTES: [(&str, &str); 20] = [
+const ALL_ROUTES: [(&str, &str); 23] = [
     ("GET", "/admin"),
     ("GET", "/admin/users"),
     ("GET", "/admin/users/{user}"),
@@ -661,10 +738,14 @@ const ALL_ROUTES: [(&str, &str); 20] = [
     ("GET", "/admin/experiments/{experiment}/results"),
     ("GET", "/admin/audit"),
     ("GET", "/admin/jobs"),
+    ("POST", "/admin/jobs/{id}/retry"),
+    ("GET", "/admin/leads"),
+    ("GET", "/admin/leads/export.csv"),
 ];
 
 fn resolve(path: &str) -> String {
     path.replace("{user}", &user_id(REGULAR_SEED).to_string())
+        .replace("{id}", &Uuid::now_v7().to_string())
         .replace("{flag}", "kit.admin.probe")
         .replace("{experiment}", "kit.admin.probe")
         .replace("{rule}", &Uuid::now_v7().to_string())
@@ -1907,7 +1988,7 @@ async fn test_15_provider_boots_once_and_registers_everything() {
         let pages = app
             .resolve::<kit_core::registries::PageContractRegistry>()
             .await;
-        assert_eq!(pages.all().len(), 8);
+        assert_eq!(pages.all().len(), 10);
         assert_eq!(AdminDashboardPageProps::COMPONENT, "Admin/Dashboard");
 
         let contracts = [
@@ -1917,11 +1998,30 @@ async fn test_15_provider_boots_once_and_registers_everything() {
             AdminFlagsPageProps::COMPONENT,
             AdminAuditPageProps::COMPONENT,
             AdminJobsPageProps::COMPONENT,
+            AdminLeadsPageProps::COMPONENT,
+            AdminMailPageProps::COMPONENT,
             AdminUserDetailPageProps::COMPONENT,
         ];
         for component in contracts {
             assert!(pages.component(component).is_some(), "{component}");
         }
+
+        let permissions = app
+            .resolve::<kit_core::registries::PermissionRegistry>()
+            .await;
+        assert_eq!(ALL_ADMIN_PERMISSIONS.len(), 15);
+        let mut registered: Vec<String> = permissions
+            .for_module("admin")
+            .into_iter()
+            .map(|permission| permission.key)
+            .collect();
+        registered.sort();
+        let mut expected: Vec<String> = ALL_ADMIN_PERMISSIONS
+            .iter()
+            .map(|permission| (*permission).to_owned())
+            .collect();
+        expected.sort();
+        assert_eq!(registered, expected);
 
         let _ = (
             PERM_USERS_READ,
@@ -1932,6 +2032,11 @@ async fn test_15_provider_boots_once_and_registers_everything() {
             PERM_AUDIT_READ,
             PERM_BILLING_READ,
             PERM_JOBS_READ,
+            PERM_JOBS_MANAGE,
+            PERM_LEADS_READ,
+            PERM_LEADS_EXPORT,
+            PERM_MAIL_READ,
+            PERM_MAIL_MANAGE,
             PERM_ADMIN_ACCESS,
         );
     })
@@ -2105,6 +2210,15 @@ async fn test_18_unauthorized_callers_never_see_validation_errors() {
             .await;
         assert_eq!(response.status(), StatusCode::FORBIDDEN);
 
+        // Bad failed-job UUID in the path.
+        let response = app
+            .post("/admin/jobs/not-a-uuid/retry")
+            .header(regular[0].0, regular[0].1.clone())
+            .header(regular[1].0, regular[1].1.clone())
+            .json(json!({}))
+            .await;
+        assert_eq!(response.status(), StatusCode::FORBIDDEN);
+
         // Anonymous callers never get past authentication for a valid body.
         let response = app
             .post("/admin/flags")
@@ -2242,8 +2356,8 @@ async fn test_20_navigation_registry_never_exposes_admin_items() {
         );
         assert_eq!(
             admin_navigation_for(&platform_admin, "/admin").len(),
-            7,
-            "the platform admin still gets all seven entries"
+            9,
+            "the platform admin still gets all nine entries"
         );
     })
     .await;
@@ -2968,6 +3082,977 @@ async fn test_26_flag_evaluation_absent_subject_ignores_scoped_rules() {
             .expect("flag count")
             .unwrap_or(0);
         assert_eq!(leftover, 0, "the probe flag must be deleted");
+    })
+    .await;
+}
+
+// ---------------------------------------------------------------------------
+// Test 27: public PWYW leads page, filters, and CSV export
+// ---------------------------------------------------------------------------
+
+/// One seeded `billing_public_leads` row.
+struct LeadSeed {
+    id: u128,
+    email: &'static str,
+    name: Option<&'static str>,
+    plan_code: &'static str,
+    currency: &'static str,
+    amount_minor: i64,
+    pricing_mode: &'static str,
+    provider: Option<&'static str>,
+    provider_checkout_id: Option<&'static str>,
+    status: &'static str,
+    marketing_consent: bool,
+    created_at: &'static str,
+}
+
+const LEAD_SEEDS: [LeadSeed; 9] = [
+    LeadSeed {
+        id: 0x00ce_0000_0000_0000_0000_0000_0000_0001,
+        email: "ada.paid@example.test",
+        name: Some("Ada Paid"),
+        plan_code: "pro",
+        currency: "USD",
+        amount_minor: 4_900,
+        pricing_mode: "pay_what_you_want",
+        provider: Some("stripe"),
+        provider_checkout_id: Some("cs_paid_1"),
+        status: "paid",
+        marketing_consent: true,
+        created_at: "2026-03-01T00:00:00Z",
+    },
+    LeadSeed {
+        id: 0x00ce_0000_0000_0000_0000_0000_0000_0002,
+        email: "bob.granted@example.test",
+        name: Some("Bob Granted"),
+        plan_code: "pro",
+        currency: "USD",
+        amount_minor: 2_900,
+        pricing_mode: "fixed",
+        provider: Some("stripe"),
+        provider_checkout_id: Some("cs_granted_1"),
+        status: "granted",
+        marketing_consent: false,
+        created_at: "2026-03-02T00:00:00Z",
+    },
+    LeadSeed {
+        id: 0x00ce_0000_0000_0000_0000_0000_0000_0003,
+        email: "carol.pending@example.test",
+        name: Some("Carol Pending"),
+        plan_code: "starter",
+        currency: "USD",
+        amount_minor: 0,
+        pricing_mode: "pay_what_you_want",
+        provider: None,
+        provider_checkout_id: None,
+        status: "pending",
+        marketing_consent: false,
+        created_at: "2026-03-03T00:00:00Z",
+    },
+    LeadSeed {
+        id: 0x00ce_0000_0000_0000_0000_0000_0000_0004,
+        email: "dave.failed@example.test",
+        name: None,
+        plan_code: "starter",
+        currency: "BRL",
+        amount_minor: 0,
+        pricing_mode: "fixed",
+        provider: Some("abacatepay"),
+        provider_checkout_id: Some("chr_failed_1"),
+        status: "failed",
+        marketing_consent: false,
+        created_at: "2026-03-04T00:00:00Z",
+    },
+    LeadSeed {
+        id: 0x00ce_0000_0000_0000_0000_0000_0000_0005,
+        email: "erin.paid@example.test",
+        name: Some("=CMD|'/C calc'!A0"),
+        plan_code: "pro",
+        currency: "USD",
+        amount_minor: 1_000,
+        pricing_mode: "fixed",
+        provider: Some("stripe"),
+        provider_checkout_id: Some("cs_paid_2"),
+        status: "paid",
+        marketing_consent: false,
+        created_at: "2026-03-05T00:00:00Z",
+    },
+    LeadSeed {
+        id: 0x00ce_0000_0000_0000_0000_0000_0000_0006,
+        email: "frank.pending@example.test",
+        name: Some("+1+1"),
+        plan_code: "starter",
+        currency: "USD",
+        amount_minor: 0,
+        pricing_mode: "fixed",
+        provider: None,
+        provider_checkout_id: None,
+        status: "pending",
+        marketing_consent: false,
+        created_at: "2026-03-06T00:00:00Z",
+    },
+    LeadSeed {
+        id: 0x00ce_0000_0000_0000_0000_0000_0000_0007,
+        email: "gina.pending@example.test",
+        name: Some("-2"),
+        plan_code: "starter",
+        currency: "USD",
+        amount_minor: 0,
+        pricing_mode: "fixed",
+        provider: None,
+        provider_checkout_id: None,
+        status: "pending",
+        marketing_consent: false,
+        created_at: "2026-03-07T00:00:00Z",
+    },
+    LeadSeed {
+        id: 0x00ce_0000_0000_0000_0000_0000_0000_0008,
+        email: "hugo.pending@example.test",
+        name: Some("@SUM"),
+        plan_code: "starter",
+        currency: "USD",
+        amount_minor: 0,
+        pricing_mode: "fixed",
+        provider: None,
+        provider_checkout_id: None,
+        status: "pending",
+        marketing_consent: false,
+        created_at: "2026-03-08T00:00:00Z",
+    },
+    LeadSeed {
+        id: 0x00ce_0000_0000_0000_0000_0000_0000_0009,
+        email: "percent.pending@example.test",
+        name: Some("\t=1"),
+        plan_code: "starter",
+        currency: "USD",
+        amount_minor: 0,
+        pricing_mode: "fixed",
+        provider: None,
+        provider_checkout_id: None,
+        status: "pending",
+        marketing_consent: false,
+        created_at: "2026-03-09T00:00:00Z",
+    },
+];
+
+async fn seed_public_leads() -> laravel::Result<()> {
+    let admin = admin_connection();
+    admin
+        .query("DELETE FROM billing_public_leads")
+        .statement()
+        .await?;
+    for seed in LEAD_SEEDS {
+        admin
+            .query(
+                "INSERT INTO billing_public_leads
+                    (id, email, name, plan_code, currency, amount_minor, pricing_mode,
+                     provider, provider_checkout_id, status, marketing_consent, created_at,
+                     updated_at)
+                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12::timestamptz,
+                         $12::timestamptz)",
+            )
+            .bind(Uuid::from_u128(seed.id))
+            .bind(seed.email)
+            .bind(seed.name)
+            .bind(seed.plan_code)
+            .bind(seed.currency)
+            .bind(seed.amount_minor)
+            .bind(seed.pricing_mode)
+            .bind(seed.provider)
+            .bind(seed.provider_checkout_id)
+            .bind(seed.status)
+            .bind(seed.marketing_consent)
+            .bind(seed.created_at)
+            .statement()
+            .await?;
+    }
+    Ok(())
+}
+
+async fn leads_export_audit_count() -> i64 {
+    admin_connection()
+        .query("SELECT count(*) FROM kit_audit_events WHERE action = 'admin.leads.exported'")
+        .scalar::<i64>()
+        .await
+        .expect("audit count")
+        .unwrap_or(0)
+}
+
+#[tokio::test]
+async fn test_27_public_leads_page_filters_and_csv_export() {
+    let app = full_app();
+    ensure_full_ready(&app).await;
+
+    app.scope(async || {
+        seed_public_leads().await.expect("seed public leads");
+        let service = app.resolve::<AdminService>().await;
+        let actor = platform_actor();
+        let admin = admin_connection();
+
+        // a. Unfiltered page: counters, newest first, no PII hashes.
+        let page: AdminLeadsPageProps = service
+            .leads_page(&actor, &LeadsFilter::default())
+            .await
+            .expect("leads page");
+        assert!(page.available, "the leads table exists in the full database");
+        assert_eq!(page.pagination.total, 9);
+        assert_eq!(page.total_leads, 9);
+        assert_eq!(page.granted_count, 1);
+        assert_eq!(page.paid_count, 2);
+        assert_eq!(page.total_revenue_minor, 5_900);
+        assert!(page.can_export);
+        assert_eq!(page.leads.len(), 9);
+        assert_eq!(page.leads[0].email, "percent.pending@example.test");
+        assert_eq!(page.leads[0].name.as_deref(), Some("\t=1"));
+        assert_eq!(page.leads[8].email, "ada.paid@example.test");
+        assert!(page.leads.iter().all(|lead| lead.price_id.is_none()));
+
+        // b. Search matches e-mail, name, and plan code.
+        let by_email = service
+            .leads_page(
+                &actor,
+                &LeadsFilter {
+                    search: Some("  ada.paid  ".to_owned()),
+                    ..LeadsFilter::default()
+                },
+            )
+            .await
+            .expect("search by email");
+        assert_eq!(by_email.pagination.total, 1, "{by_email:?}");
+        assert_eq!(by_email.leads[0].email, "ada.paid@example.test");
+        assert_eq!(by_email.search.as_deref(), Some("ada.paid"));
+
+        let by_name = service
+            .leads_page(
+                &actor,
+                &LeadsFilter {
+                    search: Some("Bob Granted".to_owned()),
+                    ..LeadsFilter::default()
+                },
+            )
+            .await
+            .expect("search by name");
+        assert_eq!(by_name.pagination.total, 1);
+
+        let by_plan = service
+            .leads_page(
+                &actor,
+                &LeadsFilter {
+                    search: Some("pro".to_owned()),
+                    ..LeadsFilter::default()
+                },
+            )
+            .await
+            .expect("search by plan code");
+        assert_eq!(by_plan.pagination.total, 3, "{by_plan:?}");
+
+        // A wildcard is a literal in a search term, not a match-anything.
+        let wildcard = service
+            .leads_page(
+                &actor,
+                &LeadsFilter {
+                    search: Some("%".to_owned()),
+                    ..LeadsFilter::default()
+                },
+            )
+            .await
+            .expect("search for a literal percent");
+        assert_eq!(wildcard.pagination.total, 0, "{wildcard:?}");
+
+        // c. Status filter is case-insensitive and validated.
+        let paid = service
+            .leads_page(
+                &actor,
+                &LeadsFilter {
+                    status: Some("PAID".to_owned()),
+                    ..LeadsFilter::default()
+                },
+            )
+            .await
+            .expect("status filter");
+        assert_eq!(paid.pagination.total, 2);
+        assert!(paid.leads.iter().all(|lead| lead.status == "paid"));
+        assert_eq!(paid.status_filter.as_deref(), Some("paid"));
+
+        let invalid = service
+            .leads_page(
+                &actor,
+                &LeadsFilter {
+                    status: Some("refunded".to_owned()),
+                    ..LeadsFilter::default()
+                },
+            )
+            .await
+            .expect_err("an unknown status must be refused");
+        assert_eq!(invalid.status_code(), StatusCode::BAD_REQUEST);
+
+        // d. Paging, including an out-of-range trailing page.
+        let second = service
+            .leads_page(
+                &actor,
+                &LeadsFilter {
+                    page: Some(2),
+                    per_page: Some(4),
+                    ..LeadsFilter::default()
+                },
+            )
+            .await
+            .expect("second page");
+        assert_eq!(second.leads.len(), 4);
+        assert_eq!(second.pagination.total, 9);
+        assert_eq!(second.pagination.total_pages, 3);
+        assert_eq!(second.leads[0].email, "erin.paid@example.test");
+
+        let beyond = service
+            .leads_page(
+                &actor,
+                &LeadsFilter {
+                    page: Some(99),
+                    per_page: Some(4),
+                    ..LeadsFilter::default()
+                },
+            )
+            .await
+            .expect("out-of-range page");
+        assert!(beyond.leads.is_empty());
+        assert_eq!(beyond.pagination.total, 9, "the true total is still reported");
+
+        // e. HTTP: authorization comes before any filter handling.
+        let anonymous = app.get("/admin/leads").header("x-inertia", "true").await;
+        assert_eq!(anonymous.status(), StatusCode::UNAUTHORIZED);
+
+        let tenant_owner = app
+            .get("/admin/leads")
+            .header("x-test-user-id", user_id(OWNER_SEED).to_string())
+            .header("x-test-permissions", PERMISSIONS_ALL)
+            .header("x-test-account-id", account_id(ACCOUNT_ONE).to_string())
+            .header("x-test-role", "owner")
+            .header("x-inertia", "true")
+            .await;
+        assert_eq!(tenant_owner.status(), StatusCode::FORBIDDEN);
+
+        let without_leads_read = app
+            .get("/admin/leads")
+            .header("x-test-user-id", admin_header())
+            .header("x-test-platform-admin", "true")
+            .header("x-test-permissions", PERM_AUDIT_READ)
+            .header("x-inertia", "true")
+            .await;
+        assert_eq!(without_leads_read.status(), StatusCode::FORBIDDEN);
+
+        let without_leads_read_invalid_query = app
+            .get("/admin/leads?page=0")
+            .header("x-test-user-id", admin_header())
+            .header("x-test-platform-admin", "true")
+            .header("x-test-permissions", PERM_AUDIT_READ)
+            .header("x-inertia", "true")
+            .await;
+        assert_eq!(
+            without_leads_read_invalid_query.status(),
+            StatusCode::FORBIDDEN,
+            "authorization must run before query validation on /admin/leads"
+        );
+
+        let tenant_owner_invalid_query = app
+            .get("/admin/leads?page=0")
+            .header("x-test-user-id", user_id(OWNER_SEED).to_string())
+            .header("x-test-permissions", PERMISSIONS_ALL)
+            .header("x-test-account-id", account_id(ACCOUNT_ONE).to_string())
+            .header("x-test-role", "owner")
+            .header("x-inertia", "true")
+            .await;
+        assert_eq!(
+            tenant_owner_invalid_query.status(),
+            StatusCode::FORBIDDEN,
+            "non-admin callers sending invalid query params must get 403, not 400"
+        );
+
+        let reader_only = app
+            .get("/admin/leads")
+            .header("x-test-user-id", admin_header())
+            .header("x-test-platform-admin", "true")
+            .header("x-test-permissions", PERM_LEADS_READ)
+            .header("x-inertia", "true")
+            .await;
+        reader_only.assert_ok();
+        assert_eq!(reader_only.json()["props"]["canExport"], json!(false));
+
+        let reader_export = app
+            .get("/admin/leads/export.csv")
+            .header("x-test-user-id", admin_header())
+            .header("x-test-platform-admin", "true")
+            .header("x-test-permissions", PERM_LEADS_READ)
+            .await;
+        assert_eq!(
+            reader_export.status(),
+            StatusCode::FORBIDDEN,
+            "admin.leads.read must never export"
+        );
+
+        // The permissions are independent in the other direction too: an
+        // exporter without `admin.leads.read` may still download the CSV.
+        let exporter = app
+            .get("/admin/leads/export.csv")
+            .header("x-test-user-id", admin_header())
+            .header("x-test-platform-admin", "true")
+            .header("x-test-permissions", PERM_LEADS_EXPORT)
+            .await;
+        exporter.assert_ok();
+        let exporter_page = app
+            .get("/admin/leads")
+            .header("x-test-user-id", admin_header())
+            .header("x-test-platform-admin", "true")
+            .header("x-test-permissions", PERM_LEADS_EXPORT)
+            .header("x-inertia", "true")
+            .await;
+        assert_eq!(
+            exporter_page.status(),
+            StatusCode::FORBIDDEN,
+            "admin.leads.export must not open the leads page"
+        );
+
+        // f. HTTP page: filters are echoed and PII hashes never serialized.
+        let filtered = app
+            .get("/admin/leads?q=ada.paid&status=paid")
+            .header("x-test-user-id", admin_header())
+            .header("x-test-platform-admin", "true")
+            .header("x-test-permissions", all_permissions_header())
+            .header("x-inertia", "true")
+            .await;
+        filtered.assert_ok();
+        let props = filtered.json();
+        assert_eq!(props["component"], "Admin/Leads");
+        assert_eq!(props["props"]["pagination"]["total"], json!(1));
+        assert_eq!(props["props"]["search"], json!("ada.paid"));
+        assert_eq!(props["props"]["statusFilter"], json!("paid"));
+        let lead = &props["props"]["leads"][0];
+        assert_eq!(lead["email"], json!("ada.paid@example.test"));
+        assert_eq!(lead["amountMinor"], json!(4_900));
+        assert_eq!(lead["marketingConsent"], json!(true));
+        for absent in ["downloadTokenHash", "ipHash"] {
+            assert!(lead.get(absent).is_none(), "{absent} must not be exposed");
+        }
+        assert_eq!(lead["priceId"], json!(null));
+
+        // g. CSV export: headers, RFC 4180 body, neutralized formulas, audit.
+        let audit_before = leads_export_audit_count().await;
+        let csv = app
+            .get("/admin/leads/export.csv")
+            .header("x-test-user-id", admin_header())
+            .header("x-test-platform-admin", "true")
+            .header("x-test-permissions", all_permissions_header())
+            .await;
+        csv.assert_ok();
+        csv.assert_header("content-type", "text/csv; charset=utf-8");
+        csv.assert_header("content-disposition", "attachment; filename=\"leads.csv\"");
+        csv.assert_header("x-content-type-options", "nosniff");
+        csv.assert_header("cache-control", "no-store");
+        let body = csv.text();
+        assert!(
+            body.starts_with(
+                "id,email,name,plan_code,currency,amount_minor,pricing_mode,provider,status,\
+marketing_consent,created_at\r\n"
+            ),
+            "{body}"
+        );
+        assert_eq!(body.matches('\n').count(), 10, "header plus nine leads");
+        for neutralized in ["'=CMD|'/C calc'!A0", "'+1+1", "'-2", "'@SUM", "'\t=1"] {
+            assert!(body.contains(neutralized), "{neutralized:?} not neutralized: {body}");
+        }
+        assert!(!body.contains("\"=CMD"), "an injection cell must not stay live");
+        assert_eq!(
+            leads_export_audit_count().await,
+            audit_before + 1,
+            "every export is audited"
+        );
+        let row_count = admin
+            .query(
+                "SELECT metadata->>'rowCount' FROM kit_audit_events
+                 WHERE action = 'admin.leads.exported'
+                 ORDER BY occurred_at DESC, id DESC
+                 LIMIT 1",
+            )
+            .scalar::<String>()
+            .await
+            .expect("audit rowCount");
+        assert_eq!(row_count.as_deref(), Some("9"));
+        let target_type = admin
+            .query(
+                "SELECT target_type FROM kit_audit_events
+                 WHERE action = 'admin.leads.exported'
+                 ORDER BY occurred_at DESC, id DESC
+                 LIMIT 1",
+            )
+            .scalar::<String>()
+            .await
+            .expect("audit target type");
+        assert_eq!(target_type.as_deref(), Some("leads"));
+
+        // A filtered export writes only the matching leads and its own count.
+        let paid_csv = app
+            .get("/admin/leads/export.csv?status=paid")
+            .header("x-test-user-id", admin_header())
+            .header("x-test-platform-admin", "true")
+            .header("x-test-permissions", all_permissions_header())
+            .await;
+        paid_csv.assert_ok();
+        assert_eq!(paid_csv.text().matches('\n').count(), 3);
+
+        let invalid_export = app
+            .get("/admin/leads/export.csv?status=refunded")
+            .header("x-test-user-id", admin_header())
+            .header("x-test-platform-admin", "true")
+            .header("x-test-permissions", all_permissions_header())
+            .await;
+        assert_eq!(invalid_export.status(), StatusCode::BAD_REQUEST);
+    })
+    .await;
+}
+
+// ---------------------------------------------------------------------------
+// Test 28: failed job retry requires jobs.manage and is audited
+// ---------------------------------------------------------------------------
+
+/// The `target_type`/`target_id` pair of one audit row.
+#[derive(Debug, db::FromRow)]
+struct RetriedAuditRow {
+    target_type: Option<String>,
+    target_id: Option<String>,
+}
+
+/// Seed one retained failed job and return its id.
+async fn seed_failed_job(job_id: Uuid) -> laravel::Result<()> {
+    admin_connection()
+        .query(
+            "INSERT INTO failed_jobs (job_id, connection, queue, payload, error, failed_at)
+             VALUES ($1, 'database', 'default', $2, 'boom', now()::timestamp)",
+        )
+        .bind(job_id.to_string())
+        .bind(
+            json!({
+                "version": 1,
+                "id": job_id.to_string(),
+                "job": "Kit\\Jobs\\Broken",
+                "data": { "probe": true },
+                "dispatched_at": 1_767_225_600_i64,
+            })
+            .to_string(),
+        )
+        .statement()
+        .await?;
+    Ok(())
+}
+
+async fn failed_job_retry_audit_count() -> i64 {
+    admin_connection()
+        .query("SELECT count(*) FROM kit_audit_events WHERE action = 'admin.job.retried'")
+        .scalar::<i64>()
+        .await
+        .expect("audit count")
+        .unwrap_or(0)
+}
+
+#[tokio::test]
+async fn test_28_failed_job_retry_requires_manage_and_is_audited() {
+    let app = full_app_with_database_queue();
+    ensure_full_ready(&app).await;
+
+    app.scope(async || {
+        let admin = admin_connection();
+        let job_id = Uuid::now_v7();
+        seed_failed_job(job_id).await.expect("seed failed job");
+
+        // a. `canRetry` follows admin.jobs.manage, not admin.jobs.read.
+        let reader = app
+            .get("/admin/jobs")
+            .header("x-test-user-id", admin_header())
+            .header("x-test-platform-admin", "true")
+            .header("x-test-permissions", PERM_JOBS_READ)
+            .header("x-inertia", "true")
+            .await;
+        reader.assert_ok();
+        assert_eq!(reader.json()["props"]["canRetry"], json!(false));
+
+        let manager = app
+            .get("/admin/jobs")
+            .header("x-test-user-id", admin_header())
+            .header("x-test-platform-admin", "true")
+            .header(
+                "x-test-permissions",
+                format!("{PERM_JOBS_READ},{PERM_JOBS_MANAGE}"),
+            )
+            .header("x-inertia", "true")
+            .await;
+        manager.assert_ok();
+        assert_eq!(manager.json()["props"]["canRetry"], json!(true));
+
+        // b. Authorization is decided before the id is parsed.
+        let read_only = app
+            .post(format!("/admin/jobs/{job_id}/retry"))
+            .header("x-test-user-id", admin_header())
+            .header("x-test-platform-admin", "true")
+            .header("x-test-permissions", PERM_JOBS_READ)
+            .json(json!({}))
+            .await;
+        assert_eq!(read_only.status(), StatusCode::FORBIDDEN);
+
+        let anonymous = app
+            .post(format!("/admin/jobs/{job_id}/retry"))
+            .json(json!({}))
+            .await;
+        assert_eq!(anonymous.status(), StatusCode::UNAUTHORIZED);
+
+        let malformed = app
+            .post("/admin/jobs/not-a-uuid/retry")
+            .header("x-test-user-id", admin_header())
+            .header("x-test-platform-admin", "true")
+            .header("x-test-permissions", all_permissions_header())
+            .json(json!({}))
+            .await;
+        assert_eq!(malformed.status(), StatusCode::BAD_REQUEST);
+
+        // c. An unknown id is a 404 and adds no audit row.
+        let audit_before = failed_job_retry_audit_count().await;
+        let unknown = Uuid::now_v7();
+        let missing = app
+            .post(format!("/admin/jobs/{unknown}/retry"))
+            .header("x-test-user-id", admin_header())
+            .header("x-test-platform-admin", "true")
+            .header("x-test-permissions", all_permissions_header())
+            .json(json!({}))
+            .await;
+        assert_eq!(missing.status(), StatusCode::NOT_FOUND);
+        assert_eq!(
+            failed_job_retry_audit_count().await,
+            audit_before,
+            "a missing failed job must not be audited as retried"
+        );
+
+        // d. A valid id is requeued, removed from `failed_jobs`, and audited.
+        let retried = app
+            .post(format!("/admin/jobs/{job_id}/retry"))
+            .header("x-test-user-id", admin_header())
+            .header("x-test-platform-admin", "true")
+            .header("x-test-permissions", all_permissions_header())
+            .json(json!({}))
+            .await;
+        retried.assert_ok();
+        assert_eq!(retried.json()["ok"], json!(true));
+        assert_eq!(retried.json()["jobId"], json!(job_id.to_string()));
+
+        let remaining = admin
+            .query("SELECT count(*) FROM failed_jobs WHERE job_id = $1")
+            .bind(job_id.to_string())
+            .scalar::<i64>()
+            .await
+            .expect("failed job count")
+            .unwrap_or(0);
+        assert_eq!(remaining, 0, "a retried job leaves the failed job table");
+
+        let requeued = admin
+            .query("SELECT payload FROM jobs WHERE payload LIKE '%' || $1 || '%'")
+            .bind(job_id.to_string())
+            .scalar::<String>()
+            .await
+            .expect("requeued payload");
+        assert!(
+            requeued.is_some_and(|payload| payload.contains(&job_id.to_string())),
+            "the retried job must be pushed back onto the queue"
+        );
+
+        assert_eq!(
+            failed_job_retry_audit_count().await,
+            audit_before + 1,
+            "a retry is audited"
+        );
+        let retried_target = admin
+            .query(
+                "SELECT target_type, target_id FROM kit_audit_events
+                 WHERE action = 'admin.job.retried'
+                 ORDER BY occurred_at DESC, id DESC
+                 LIMIT 1",
+            )
+            .select_one_as::<RetriedAuditRow>()
+            .await
+            .expect("audit row")
+            .expect("one audit row");
+        assert_eq!(retried_target.target_type.as_deref(), Some("failed_job"));
+        let expected_target = job_id.to_string();
+        assert_eq!(
+            retried_target.target_id.as_deref(),
+            Some(expected_target.as_str())
+        );
+
+        // e. An Inertia retry redirects back to the jobs page.
+        let second_job = Uuid::now_v7();
+        seed_failed_job(second_job).await.expect("seed second job");
+        let inertia = app
+            .post(format!("/admin/jobs/{second_job}/retry"))
+            .header("x-test-user-id", admin_header())
+            .header("x-test-platform-admin", "true")
+            .header("x-test-permissions", all_permissions_header())
+            .header("x-inertia", "true")
+            .json(json!({}))
+            .await;
+        assert_eq!(inertia.status(), StatusCode::SEE_OTHER);
+        inertia.assert_redirect_to("/admin/jobs");
+    })
+    .await;
+}
+
+// ---------------------------------------------------------------------------
+// Test 26: email templates FORCE RLS and HTTP CRUD + test send
+// ---------------------------------------------------------------------------
+
+#[tokio::test]
+async fn test_26_email_templates_rls_and_http_crud() {
+    let app = full_app();
+    ensure_full_ready(&app).await;
+
+    app.scope(async || {
+        let admin = admin_connection();
+        let app_conn = db::default_connection().expect("app connection");
+
+        // 1. FORCE RLS is enabled on `kit_email_templates`.
+        let rls_flags = admin
+            .query(
+                "SELECT relrowsecurity, relforcerowsecurity
+                 FROM pg_class
+                 WHERE relname = 'kit_email_templates'",
+            )
+            .select_one_as::<(bool, bool)>()
+            .await
+            .expect("pg_class query")
+            .expect("kit_email_templates table exists");
+        assert_eq!(
+            rls_flags,
+            (true, true),
+            "kit_email_templates must have ENABLE and FORCE ROW LEVEL SECURITY"
+        );
+
+        // 2. GET /admin/mail enforces PERM_MAIL_READ and renders built-in defaults.
+        let forbidden_get = app
+            .get("/admin/mail")
+            .header("x-test-user-id", admin_header())
+            .header("x-test-platform-admin", "true")
+            .header("x-test-permissions", PERM_ADMIN_ACCESS)
+            .header("x-inertia", "true")
+            .await;
+        assert_eq!(forbidden_get.status(), StatusCode::FORBIDDEN);
+
+        let mail_page = app
+            .get("/admin/mail")
+            .header("x-test-user-id", admin_header())
+            .header("x-test-platform-admin", "true")
+            .header("x-test-permissions", PERM_MAIL_READ)
+            .header("x-inertia", "true")
+            .await;
+        mail_page.assert_ok();
+        let page_json = mail_page.json();
+        assert_eq!(page_json["component"], json!("Admin/Mail"));
+        assert!(
+            page_json["props"]["templates"]
+                .as_array()
+                .is_some_and(|templates| !templates.is_empty()),
+            "GET /admin/mail must include built-in defaults: {page_json}"
+        );
+
+        // 3. POST /admin/mail/preview escapes XSS and reports unknown variables.
+        let preview = app
+            .post("/admin/mail/preview")
+            .header("x-test-user-id", admin_header())
+            .header("x-test-platform-admin", "true")
+            .header("x-test-permissions", PERM_MAIL_READ)
+            .json(json!({
+                "templateKey": "welcome",
+                "locale": "en",
+                "subject": "Hi {{user_name}} {{mystery_var}}",
+                "bodyMarkdown": "<script>alert(1)</script>\n\nHello {{user_name}}!",
+                "variables": {
+                    "user_name": "<img src=x onerror=\"boom()\">"
+                }
+            }))
+            .await;
+        preview.assert_ok();
+        let preview_json = preview.json();
+        let html = preview_json["html"].as_str().expect("preview html");
+        assert!(!html.contains("<script>"), "{html}");
+        assert!(!html.contains("<img"), "{html}");
+        assert!(html.contains("&lt;script&gt;alert(1)&lt;/script&gt;"), "{html}");
+        assert_eq!(preview_json["unknownVariables"], json!(["mystery_var"]));
+
+        // 4. PUT /admin/mail/templates enforces PERM_MAIL_MANAGE and audits upserts.
+        let read_only_put = app
+            .put("/admin/mail/templates")
+            .header("x-test-user-id", admin_header())
+            .header("x-test-platform-admin", "true")
+            .header("x-test-permissions", PERM_MAIL_READ)
+            .json(json!({
+                "templateKey": "welcome",
+                "locale": "en",
+                "subject": "Blocked",
+                "bodyMarkdown": "Blocked",
+                "enabled": true
+            }))
+            .await;
+        assert_eq!(read_only_put.status(), StatusCode::FORBIDDEN);
+
+        let updated_before = admin
+            .query("SELECT count(*) FROM kit_audit_events WHERE action = $1")
+            .bind(AUDIT_ACTION_MAIL_TEMPLATE_UPDATED)
+            .scalar::<i64>()
+            .await
+            .expect("audit updated before")
+            .unwrap_or(0);
+
+        let enabled_upsert = app
+            .put("/admin/mail/templates")
+            .header("x-test-user-id", admin_header())
+            .header("x-test-platform-admin", "true")
+            .header("x-test-permissions", PERM_MAIL_MANAGE)
+            .json(json!({
+                "templateKey": "welcome",
+                "locale": "en",
+                "subject": "Custom Welcome {{app_name}}",
+                "bodyMarkdown": "Hello {{user_name}}!",
+                "enabled": true
+            }))
+            .await;
+        enabled_upsert.assert_ok();
+        let enabled_id = Uuid::parse_str(
+            enabled_upsert.json()["template"]["id"]
+                .as_str()
+                .expect("enabled template id"),
+        )
+        .expect("enabled template uuid");
+
+        let disabled_upsert = app
+            .put("/admin/mail/templates")
+            .header("x-test-user-id", admin_header())
+            .header("x-test-platform-admin", "true")
+            .header("x-test-permissions", PERM_MAIL_MANAGE)
+            .json(json!({
+                "templateKey": "welcome",
+                "locale": "pt-BR",
+                "subject": "Bem-vindo desativado {{app_name}}",
+                "bodyMarkdown": "Oi {{user_name}}!",
+                "enabled": false
+            }))
+            .await;
+        disabled_upsert.assert_ok();
+        let disabled_id = Uuid::parse_str(
+            disabled_upsert.json()["template"]["id"]
+                .as_str()
+                .expect("disabled template id"),
+        )
+        .expect("disabled template uuid");
+
+        let updated_after = admin
+            .query("SELECT count(*) FROM kit_audit_events WHERE action = $1")
+            .bind(AUDIT_ACTION_MAIL_TEMPLATE_UPDATED)
+            .scalar::<i64>()
+            .await
+            .expect("audit updated after")
+            .unwrap_or(0);
+        assert_eq!(updated_after, updated_before + 2);
+
+        // 5. Unscoped app_user sees only enabled=TRUE rows; writes are denied by RLS.
+        let visible_ids = app_conn
+            .query("SELECT id FROM kit_email_templates WHERE id IN ($1, $2)")
+            .bind(enabled_id)
+            .bind(disabled_id)
+            .select_as::<Uuid>()
+            .await
+            .expect("app_user select");
+        assert_eq!(visible_ids, vec![enabled_id]);
+
+        let blocked_insert = format!(
+            "INSERT INTO kit_email_templates (id, template_key, locale, subject, body_markdown, enabled) \
+             VALUES ('{}', 'magic_link', 'en', 'Hijack', 'Body', true)",
+            Uuid::now_v7()
+        );
+        assert_statement_fails_with_42501(&app_conn, &blocked_insert).await;
+
+        let updated_enabled_rows = app_conn
+            .query("UPDATE kit_email_templates SET subject = 'Hijack' WHERE id = $1")
+            .bind(enabled_id)
+            .update()
+            .await
+            .expect("app_user update enabled");
+        assert_eq!(updated_enabled_rows, 0);
+
+        let updated_disabled_rows = app_conn
+            .query("UPDATE kit_email_templates SET subject = 'Hijack' WHERE id = $1")
+            .bind(disabled_id)
+            .update()
+            .await
+            .expect("app_user update disabled");
+        assert_eq!(updated_disabled_rows, 0);
+
+        let deleted_enabled_rows = app_conn
+            .query("DELETE FROM kit_email_templates WHERE id = $1")
+            .bind(enabled_id)
+            .update()
+            .await
+            .expect("app_user delete enabled");
+        assert_eq!(deleted_enabled_rows, 0);
+
+        let deleted_disabled_rows = app_conn
+            .query("DELETE FROM kit_email_templates WHERE id = $1")
+            .bind(disabled_id)
+            .update()
+            .await
+            .expect("app_user delete disabled");
+        assert_eq!(deleted_disabled_rows, 0);
+
+        // 6. POST /admin/mail/test with PERM_MAIL_MANAGE succeeds via log mailer and audits.
+        let test_sent_before = admin
+            .query("SELECT count(*) FROM kit_audit_events WHERE action = $1")
+            .bind(AUDIT_ACTION_MAIL_TEMPLATE_TEST_SENT)
+            .scalar::<i64>()
+            .await
+            .expect("audit test sent before")
+            .unwrap_or(0);
+
+        let sent = app
+            .post("/admin/mail/test")
+            .header("x-test-user-id", admin_header())
+            .header("x-test-platform-admin", "true")
+            .header("x-test-permissions", PERM_MAIL_MANAGE)
+            .json(json!({
+                "to": "ada@example.test",
+                "templateKey": "welcome",
+                "locale": "en"
+            }))
+            .await;
+        sent.assert_ok();
+        let sent_json = sent.json();
+        assert_eq!(sent_json["ok"], json!(true));
+        assert_eq!(sent_json["result"]["to"], json!("ada@example.test"));
+        assert_eq!(sent_json["result"]["templateKey"], json!("welcome"));
+        assert_eq!(sent_json["result"]["locale"], json!("en"));
+
+        let test_sent_after = admin
+            .query("SELECT count(*) FROM kit_audit_events WHERE action = $1")
+            .bind(AUDIT_ACTION_MAIL_TEMPLATE_TEST_SENT)
+            .scalar::<i64>()
+            .await
+            .expect("audit test sent after")
+            .unwrap_or(0);
+        assert_eq!(test_sent_after, test_sent_before + 1);
+
+        // Clean up inserted overrides so shared test DB stays tidy.
+        let actor = platform_actor();
+        with_platform_admin_tx(&actor, async |tx| {
+            tx.query("DELETE FROM kit_email_templates WHERE id IN ($1, $2)")
+                .bind(enabled_id)
+                .bind(disabled_id)
+                .statement()
+                .await
+                .map_err(|error| AdminError::from_db_error(&error))
+        })
+        .await
+        .expect("cleanup email templates");
     })
     .await;
 }

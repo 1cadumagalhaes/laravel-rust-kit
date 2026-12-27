@@ -1,25 +1,32 @@
 # Supported vs Deferred Capabilities
 
-Status: `v1.0` (Phase 4 integrated: `kit-cli upgrade` & `kit-cli doctor` shipped, `P4-F1`/`P4-F2`/`P4-F3` remediated) | 2026-12-20
+Status: `v1.3` (Phases 0–7 integrated on `feat/v1.3-integrate` with full 3-shell parity; `laravel-rust = "=0.7.0"`, `mimalloc 3`) | 2026-12-27
 
-This guide states honestly what `laravel-rust-kit` supports, how each capability was verified, what is explicitly **not** claimed as verified, and what is deliberately deferred. It complements [PRODUCT.md](../../PRODUCT.md), [ARCHITECTURE.md](../../ARCHITECTURE.md) and [ROADMAP.md](../../ROADMAP.md).
+This guide states honestly what `laravel-rust-kit` supports, how each capability was verified, what is explicitly **not** claimed as verified, and what is deliberately deferred. It complements [PRODUCT.md](../../PRODUCT.md), [ARCHITECTURE.md](../../ARCHITECTURE.md), [ROADMAP.md](../../ROADMAP.md), and [PATTERNS.md](../PATTERNS.md).
 
-## 1. Supported `v1.0` Matrix
+## 1. Supported `v1.3` Matrix
 
-| Area | Supported in `v1.0` | Notes |
+| Area | Supported in `v1.3` | Notes |
 |---|---|---|
+| Framework & allocator | `laravel-rust = "=0.7.0"`, `mimalloc 3` | Rust edition `2024`, `rust-version = "1.99"`; global `mimalloc::MiMalloc` allocator in generated apps |
 | Workspace | `19` members: `18` `crates/kit-*` crates + `tools/kit-cli` | `kit-core`, 11 module crates, 4 billing adapter crates, `kit-mail-smtp`, `kit-integration-tests`, `kit-cli` |
 | Modules | `11` individually selectable modules | `admin`, `api`, `auth`, `billing`, `flags`, `mcp`, `notifications`, `oauth`, `privacy`, `storage`, `tenancy` |
-| Billing providers | `4` adapters: `stripe`, `polar`, `abacate_pay`, `woovi` | Individually selectable and combinable; 20-field capability matrix below |
-| Frontends | `3`: `vue` (default), `react`, `svelte` | `--frontend vue|react|svelte`; single selected frontend per app, no concurrent UI runtimes |
-| Inertia pages | `36` in the full SaaS configuration | Includes `8` native Inertia Platform Admin pages (`Admin/{Dashboard,Users,UserDetail,Accounts,Billing,Flags,Audit,Jobs}`) |
-| Rust → TS DTOs | `124` `.ts` files, `0` `bigint` | SHA-256 `854b61283056d282f32b234d48016ef4d3ea2d376be486421dc308e5d380c5bc`, byte-for-byte identical across Vue/React/Svelte |
-| i18n | `937/937` `en` / `pt-BR` keys | `en` and `pt-BR` catalogs at parity across all three shells |
+| Billing providers | `4` adapters: `stripe`, `polar`, `abacate_pay`, `woovi` | Individually selectable and combinable; one-time, recurring, authenticated PWYW (`$0` instant grant), and guest PWYW (`/checkout/public`); 20-field capability matrix below |
+| Frontends | `3`: `vue` (default), `react`, `svelte` | `--frontend vue|react|svelte`; Vue uses TypeScript `~6.0.3` (`vue-tsc`), React and Svelte use TypeScript `~7.1.2`; ECharts `^6.1.0` across all three shells |
+| Inertia pages | `46` pages in each shell (`templates/{vue,react,svelte}-shell/resources/js/pages`) | Includes `Analytics/Index`, `Onboarding/Index`, `Chat/Index`, `10` `Admin/*` pages (incl. `Admin/Leads`, `Admin/Mail`), and `5` `Public/*` pages (`Checkout`, `Terms`, `Privacy`, `Contact`, `Status`) |
+| Rust → TS DTOs | `136` `.ts` files, `0` `bigint` | SHA-256 `15f595a52fbfe2f9788a46c63424cb1947eb6ca494c7ee49e732b1dc6680213e`, byte-for-byte identical across Vue/React/Svelte |
+| Charts & Theme Studio | ECharts `^6.1.0`, `6` style packs, `8` CSS token axes | Packs: `default`, `precision`, `editorial`, `forest`, `brutal`, `soft`; axes: `data-theme`, `data-radius`, `data-shadow`, `data-border`, `data-font`, `data-density`, `data-sidebar`, `data-icon-stroke`; LP bridge `localStorage['lrk-landing:scheme']` |
+| Dual-mode SSE chat | `WorkspaceChatResponder` (default, zero keys) + opt-in `LaravelAiChatResponder` | `assistant` / `support` modes over `EventStream` SSE; opt-in AI requires `--features ai` + `AI_CHAT_ENABLED=true` (`AI_PROVIDER`, `AI_MODEL`), degrades gracefully to `WorkspaceChatResponder` |
+| Landing compiler | `templates/landing` (`--landing`, `--landing-mode`) | `3` themes (`precision`, `editorial`, `playful`) × `4` modes (`waitlist`, `lead`, `sale`, `pwyw`); billing interval toggle (`pricingIntervals`, `pricesByInterval`); strict CSP (`script-src 'self'`) |
+| Auth & registration | Full auth + `AUTH_REGISTRATION_ENABLED` toggle | Email/password, social login, magic links, passkeys, TOTP MFA, verification, password reset, sessions; `AUTH_REGISTRATION_ENABLED` (`true` default, non-boolean fails closed) |
+| Mail drivers & templates | `5` drivers: `log`, `smtp`, `resend`, `ses`, `postmark` + `kit_email_templates` | `postmark` is pure-Rust HTTP (`kit_core::mail_postmark`, redirects disabled, token redacted); `/admin/mail*` editor/preview/test with `5` keys × `2` locales (`en`, `pt-BR`) and XSS-proof markdown rendering |
+| Platform Admin | `15` `admin.*` permissions, `9` nav entries | Adds `/admin/jobs` failed-job retry (`admin.jobs.manage`), `/admin/leads` + formula-safe `/admin/leads/export.csv` (`admin.leads.export`), and `/admin/mail*` (`admin.mail.{read,manage}`) |
+| Public, legal & SEO | `/terms`, `/privacy`, `/contact`, `/status`, `/sitemap.xml`, `/robots.txt` | Parameterized via `APP_NAME`, `APP_URL`, `LEGAL_*`; `/contact` honeypot (`website`), rate-limit, salted IP hash; `/status` JSON/Inertia always HTTP `200`; XML/CRLF-escaped SEO |
+| LGPD telemetry consent | `templates/vue-shell/src/config/telemetry.rs` + `ConsentBanner` UI | `SENTRY_*`, `ANALYTICS_*`, `CONSENT_POLICY_VERSION`; defaults **off** until explicit `kit_consent` cookie (`granted`, `true`, `1`); `ConsentBanner` opt-in UI shipped across Vue, React, and Svelte |
 | TLS | Pure-Rust `rustls` + `aws-lc-rs` | Zero `libssl` / `libcrypto` linkage, zero `native-tls` / `openssl-sys` / `ring` dependencies |
 | Unsafe code | **`19/19`** workspace members forbid it | `unsafe_code = "forbid"` under root `[workspace.lints.rust]`, plus `#![forbid(unsafe_code)]` in all `18` `crates/*/src/lib.rs` and `tools/kit-cli/src/{lib,main}.rs`; **`0`** real `unsafe` blocks repo-wide |
-| Mail drivers | `log`, `smtp`, `resend`, `ses` | `smtp` is `kit-mail-smtp` (`lettre` + `rustls`); SMTP has no native driver in `laravel-rust 0.4.0` so the kit provides one |
-| Storage | `local`, `s3`, `gcs`, plus `custom` via `StorageDriver` | Private access, signed URLs, upload caps, deletion policy; `custom` must be supplied in code |
-| Tenant isolation | PostgreSQL 17 RLS: `26` migrations, `21` RLS tables in full SaaS | `app_user` (`NOBYPASSRLS NOINHERIT`) vs `migrator_admin`; `with_tenant_tx` transaction-local `set_config`; `ENABLE + FORCE ROW LEVEL SECURITY` |
+| Storage | `local`, `s3` (SSE/KMS/StorageClass), `gcs` (`IamSignBlobSigner`), plus `custom` via `StorageDriver` | Private access, signed URLs, upload caps, deletion policy; `STORAGE_S3_{SSE,KMS_KEY_ID,BUCKET_KEY,STORAGE_CLASS}` signed on `PUT` only; `custom` must be supplied in code |
+| Tenant & public RLS | PostgreSQL 17 RLS: `26` `ENABLE + FORCE` RLS tables in full SaaS (`15` in core stack) | `23` tenant-scoped (`with_tenant_tx`) + `3` platform/public (`billing_public_leads`, `contact_submissions`, `kit_email_templates`); `app_user` (`NOBYPASSRLS NOINHERIT`) vs `migrator_admin` |
 | Audit | Append-only `kit_audit_events` | Row triggers reject `UPDATE` / `DELETE`; statement trigger rejects `TRUNCATE`, for every role |
 | Notifications | In-app notification center, preferences, read/unread state, real-time authorization | Reverb channel `account.{account_id}.notifications` (private wire name `private-account.{account_id}.notifications`); `ExternalNotificationChannel` extension point |
 | API and MCP | Scoped API keys, rate limiting, OpenAPI 3.1 at `/api/openapi.json`, Streamable HTTP MCP at `POST /mcp` | `McpOriginMiddleware` mounted outermost (before authentication, so a bad origin spends no quota), no loopback bypass, `PostgresRateLimiter` |
@@ -84,13 +91,13 @@ A misconfigured security surface aborts the process rather than degrading it:
 - `BILLING_PII_KEY` / `BILLING_PII_HASH_KEY` partial or malformed — boot fails with `invalid billing PII configuration`.
 - A provider webhook secret set without that provider's API credential — boot fails naming every offending provider.
 - `APP_ENV=production` with a loopback/unspecified `APP_URL` — boot fails (`non-localhost URL`).
-- `APP_KEY` missing or malformed is the documented exception: `laravel-rust 0.4.0` validates the encrypter lazily, so the process starts but every encrypted cookie/session route fails closed with HTTP `500` and **`0`** `Set-Cookie` headers, `Application::encrypter()` returns `Err(...)`. `templates/vue-shell/compose.yaml` additionally enforces `${APP_KEY:?APP_KEY must be set}` at container boot. There is no hard-coded or zero-byte fallback in either path.
+- `APP_KEY` missing or malformed is the documented exception: `laravel-rust 0.7.0` validates the encrypter lazily, so the process starts but every encrypted cookie/session route fails closed with HTTP `500` and **`0`** `Set-Cookie` headers, `Application::encrypter()` returns `Err(...)`. `templates/vue-shell/compose.yaml` additionally enforces `${APP_KEY:?APP_KEY must be set}` at container boot. There is no hard-coded or zero-byte fallback in either path.
 
 ### 1.4 Adversarial PostgreSQL 17 verification
 
 Measured against a real PostgreSQL 17 server under `app_user`, not asserted from schema:
 
-- **`21`/`21` RLS tables** are bidirectional cross-tenant clean (`ENABLE` + `FORCE ROW LEVEL SECURITY`, `0` unscoped and `0` cross-tenant rows, `SQLSTATE 42501` on cross-tenant `INSERT`, nested cross-tenant `with_tenant_tx` refused).
+- **`26`/`26` RLS tables** (`23` tenant-scoped + `3` platform/public: `billing_public_leads`, `contact_submissions`, `kit_email_templates`) enforce `ENABLE` + `FORCE ROW LEVEL SECURITY` (`0` unscoped and `0` cross-tenant rows, `SQLSTATE 42501` on cross-tenant `INSERT`, nested cross-tenant `with_tenant_tx` refused).
 - **Connection-pool interleaving:** `640` interleaved transactions (`32` tasks × `20` iterations) over `4` `app_user` connections produced **`0` GUC leaks**.
 - **Append-only audit:** `UPDATE`/`DELETE`/`TRUNCATE` on `kit_audit_events` fail with `SQLSTATE 42501` for **both** `app_user` and `migrator_admin`; secret, token and PEM values are scrubbed to `[redacted]` / `[redacted-pem]`; an org `owner` with a `*` wildcard or spoofed admin headers is denied with `403`.
 - **Storage privacy & DSAR:** cross-tenant `404`, HMAC signed-URL tamper/expiry/wrong-method `403`, traversal `400`, active MIME `image/svg+xml` served as `attachment` + `nosniff`, oversize `413`, clean `DELETE` (`204` → `404`), and cross-tenant DSAR isolation across `privacy_consents`, `privacy_export_requests` and `privacy_deletion_requests`.
@@ -101,16 +108,16 @@ Full scorecard and reproductions: [Phase 4 production readiness](../phase-4/02-p
 ## 2. Verification & Runtime Boundaries (What Is NOT Claimed as Verified)
 
 - **Billing adapters and cloud storage drivers are contract-tested, not live-tested.** Stripe, Polar, AbacatePay v2 and Woovi adapters, and the S3 and GCS storage drivers, are verified against local fake-HTTP contract servers plus real PostgreSQL 17. CI does not exercise live cloud provider sandboxes or real cloud credentials. Verify against provider sandboxes with operator credentials when available.
-- **Debug-mode React Fast Refresh CSP nonce is not browser-verified.** The debug-only per-request CSP nonce in `templates/vue-shell/src/http/middleware/security_headers.rs` (`laravel::view::use_csp_nonce`) is verified by upstream `laravel-rust 0.4.0` source audit, compilation under `-D warnings`, and source assertions. Production empty-output behavior (`@react-refresh=0`) is verified in the React Docker smoke. Live Playwright HMR execution with `APP_DEBUG=true` + `public/hot` is **not** verified.
+- **Debug-mode React Fast Refresh CSP nonce is not browser-verified.** The debug-only per-request CSP nonce in `templates/vue-shell/src/http/middleware/security_headers.rs` (`laravel::view::use_csp_nonce`) is verified by upstream source audit, compilation under `-D warnings`, and source assertions. Production empty-output behavior (`@react-refresh=0`) is verified in the React Docker smoke. Live Playwright HMR execution with `APP_DEBUG=true` + `public/hot` is **not** verified.
 - **OpenTelemetry is traces-only.** The `opentelemetry` feature (HTTP/protobuf OTLP traces, opt-in via `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT` / `OTEL_EXPORTER_OTLP_TRACES_HEADERS` and `OTEL_SERVICE_NAME`) ships traces only. There is no native metrics or logs pipeline, and Reverb is uninstrumented.
 - **Reverb server is opt-in and not live-verified.** `reverb:start` sits behind the optional `reverb` Cargo feature in `laravel-rust` (`laravel-rust/reverb`) and is absent from the default template and `compose.yaml`. Channel authorization and broadcasting integration are implemented and tested; a live Reverb server process is not part of CI verification. Enabling it requires `REVERB_APP_ID`, `REVERB_APP_KEY` and `REVERB_APP_SECRET`.
-- **`kit-cli upgrade` and `kit-cli doctor` are verified against generated apps, not against a real release upgrade.** `tools/kit-cli/tests/upgrade_flow.rs` covers customized Vue/React/Svelte apps (conflict refusal, `--overwrite-conflicts` byte-exact backups, idempotent re-runs, post-upgrade `add`, legacy-manifest adoption, contended locks, read-only `doctor`). No `kit-*` major version bump exists yet, so an upgrade across one is unverified by construction. `kit-cli new`, `add`, `status`, `upgrade`, `doctor` and `export-types` all ship in `v1.0`.
+- **`kit-cli upgrade` and `kit-cli doctor` are verified against generated apps, not against a real release upgrade.** `tools/kit-cli/tests/upgrade_flow.rs` covers customized Vue/React/Svelte apps (conflict refusal, `--overwrite-conflicts` byte-exact backups, idempotent re-runs, post-upgrade `add`, legacy-manifest adoption, contended locks, read-only `doctor`). No `kit-*` major version bump exists yet, so an upgrade across one is unverified by construction. `kit-cli new`, `add`, `status`, `upgrade`, `doctor` and `export-types` all ship.
 
 ## 3. Explicitly Deferred Capabilities
 
 Per [PRODUCT.md](../../PRODUCT.md) §5 and [ROADMAP.md](../../ROADMAP.md):
 
-- Generic multi-provider AI SDK, AI gateway, chat and agent features.
+- Generic multi-provider AI SDK, AI gateway, and autonomous agent orchestration. (Built-in dual-mode workspace chat with zero-key `WorkspaceChatResponder` and opt-in `LaravelAiChatResponder` behind `--features ai` + `AI_CHAT_ENABLED` **is** supported.)
 - Outgoing customer-facing webhook subscription and delivery system. **Incoming** provider webhooks are supported.
 - Generic usage/quota metering and prepaid credit ledgers.
 - Enterprise SSO (OIDC/SAML).
@@ -134,14 +141,14 @@ Do not add functionality solely because another starter kit includes it.
 
 ### 4.2 Upstream `laravel-rust` proposals watchlist (recheck on upgrades)
 
-The kit pins `laravel-rust = "=0.4.0"`. The following upstream proposals were open/unshipped at that version and should be rechecked on every upgrade:
+The kit pins `laravel-rust = "=0.7.0"`. The following upstream proposals were tracked from the original `0.4.0` audit and should be rechecked on future upgrades:
 
 | Proposal | Topic | Current kit position |
 |---|---|---|
 | `#1267` | API resources / OpenAPI | Unshipped upstream; the kit ships in-house `kit-api` with a generated OpenAPI 3.1 document at `/api/openapi.json` |
 | `#1142` | MCP servers | Unmerged upstream; the kit ships in-house `kit-mcp` (Streamable HTTP `POST /mcp`, strict origins, scoped keys, PostgreSQL rate limits) |
 | `#631` | Wayfinder (typed route generation) | Unshipped; keep on watchlist for typed frontend routes |
-| `#309` | JSON translations | Unshipped; frontend catalogs (`en` / `pt-BR`, 937 keys each) remain TypeScript modules |
+| `#309` | JSON translations | Native `laravel::lang::get!` + `lang/pt_BR.json` now handles server flashes; frontend catalogs remain TypeScript modules |
 
 ### 4.3 Audited crate decisions
 
@@ -168,3 +175,6 @@ Full evidence and reasoning: [Phase 0 synthesis](../phase-0/00-synthesis.md) and
 - [Phase 3 matrix integration report](../phase-3/03-matrix-integration.md)
 - [Customization and upgrades](customization-and-upgrades.md)
 - [Self-hosting and deployment](self-hosting-and-deployment.md)
+- [VPS Docker Compose playbook](deploy-docker-vps.md)
+- [Fly.io & Cloud Run playbook](deploy-fly-and-cloud-run.md)
+- [Engineering patterns](../PATTERNS.md)

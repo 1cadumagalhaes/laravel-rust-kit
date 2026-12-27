@@ -63,6 +63,12 @@ pub fn admin_navigation(
     Vec::new()
 }
 
+pub fn registration_enabled() -> bool {
+    laravel::config()
+        .get::<kit_auth::AuthConfig>()
+        .is_none_or(|config| config.registration_enabled)
+}
+
 pub fn register_web_routes(
     _route: &mut laravel::routing::Router,
 ) {
@@ -260,6 +266,12 @@ pub fn admin_navigation(
     _actor: &kit_core::ActorContext,
 ) -> Vec<kit_core::NavItemDto> {
     Vec::new()
+}
+
+pub fn registration_enabled() -> bool {
+    laravel::config()
+        .get::<kit_auth::AuthConfig>()
+        .is_none_or(|config| config.registration_enabled)
 }
 
 pub fn register_web_routes(
@@ -667,11 +679,18 @@ pub fn admin_navigation(
     Vec::new()
 }
 
+pub fn registration_enabled() -> bool {
+    laravel::config()
+        .get::<kit_auth::AuthConfig>()
+        .is_none_or(|config| config.registration_enabled)
+}
+
 pub fn register_web_routes(
     route: &mut laravel::routing::Router,
 ) {
     kit_tenancy::http::register_web_routes(route);
     kit_billing::http::register_web_routes(route);
+    kit_billing::register_public_billing_routes(route);
 }
 
 pub fn register_public_routes(
@@ -1463,6 +1482,7 @@ fn billing_dependency_chain_and_sorted_providers_and_policies() {
             "resources/js/pages/Billing/Payments.vue",
             "resources/js/pages/Billing/Plans.vue",
             "resources/js/pages/Billing/Subscription.vue",
+            "resources/js/pages/Public/Checkout.vue",
             "resources/js/types/billing.ts",
             "resources/js/types/generated/BillingIntervalDto.ts",
             "resources/js/types/generated/BillingOverviewPageProps.ts",
@@ -1477,6 +1497,9 @@ fn billing_dependency_chain_and_sorted_providers_and_policies() {
             "resources/js/types/generated/PlanPriceDto.ts",
             "resources/js/types/generated/PricingModeDto.ts",
             "resources/js/types/generated/ProviderCapabilityDto.ts",
+            "resources/js/types/generated/PublicCheckoutPageProps.ts",
+            "resources/js/types/generated/PublicCheckoutPlanDto.ts",
+            "resources/js/types/generated/PublicLeadGrantDto.ts",
             "resources/js/types/generated/SubscriptionDto.ts",
             "resources/js/types/generated/SubscriptionStatusDto.ts",
             "resources/js/types/generated/billing.ts",
@@ -1798,6 +1821,7 @@ fn new_with_templates_filtering_markers_and_validation() {
         kit_path: None,
         dry_run: false,
         landing: false,
+        landing_mode: None,
     };
     let plan = ops::new_with_templates(&target, &opts, sample_templates).expect("new personal");
     assert_eq!(plan.app_slug, "my-personal-app");
@@ -1840,6 +1864,7 @@ fn new_with_templates_filtering_markers_and_validation() {
         kit_path: Some("/repo/laravel-rust-kit".into()),
         dry_run: false,
         landing: false,
+        landing_mode: None,
     };
     let full_plan =
         ops::new_with_templates(&full_target, &full_opts, sample_templates).expect("new full");
@@ -1971,6 +1996,7 @@ fn polar_and_woovi_providers_are_accepted_and_individually_selectable() {
             kit_path: None,
             dry_run: false,
             landing: false,
+            landing_mode: None,
         };
         let plan = ops::new_with_templates(&target, &opts, templates)
             .unwrap_or_else(|err| panic!("{provider}: {err}"));
@@ -2020,6 +2046,7 @@ fn polar_and_woovi_providers_are_accepted_and_individually_selectable() {
         kit_path: None,
         dry_run: true,
         landing: false,
+        landing_mode: None,
     };
     ops::new_with_templates(&target, &opts, templates).expect("woovi dry run");
     assert!(!target.exists());
@@ -2039,7 +2066,7 @@ fn export_types_cli_writes_all_11_crates_deterministically() {
     let report1 = stdout_json(&out1);
     assert_eq!(report1["ok"], true);
     let files1 = report1["files"].as_array().unwrap();
-    assert_eq!(files1.len(), 125);
+    assert_eq!(files1.len(), 136);
     let mut sorted: Vec<&str> = files1.iter().map(|v| v.as_str().unwrap()).collect();
     let listed = sorted.clone();
     sorted.sort_unstable();
@@ -2087,7 +2114,7 @@ fn export_types_cli_writes_all_11_crates_deterministically() {
         );
         exported_contents.push((path.file_name().unwrap().to_owned(), content));
     }
-    assert_eq!(exported_contents.len(), 125);
+    assert_eq!(exported_contents.len(), 136);
 
     let out2 = run_cli(&["export-types", "--out", &app_arg(dir2.path()), "--json"]);
     assert!(out2.status.success());
@@ -2272,6 +2299,7 @@ fn new_dry_run_rejects_non_empty_target_dir() {
         kit_path: None,
         dry_run: true,
         landing: false,
+        landing_mode: None,
     };
     let sample_templates: &[(&str, &[u8])] = &[
         ("Cargo.toml.tmpl", b"[package]\nname = \"{{APP_SLUG}}\"\n"),
@@ -2376,6 +2404,7 @@ fn new_with_templates_react_and_svelte_filtering_and_markers() {
             kit_path: None,
             dry_run: false,
             landing: false,
+            landing_mode: None,
         };
         let plan = ops::new_with_templates(&personal_target, &personal_opts, &templates)
             .unwrap_or_else(|err| panic!("{frontend} personal: {err}"));
@@ -2486,6 +2515,7 @@ fn new_with_templates_react_and_svelte_filtering_and_markers() {
             kit_path: None,
             dry_run: false,
             landing: false,
+            landing_mode: None,
         };
         ops::new_with_templates(&orgs_target, &orgs_opts, &templates)
             .unwrap_or_else(|err| panic!("{frontend} orgs: {err}"));
@@ -2524,6 +2554,7 @@ fn new_with_templates_emits_frontend_constant_in_kit_config() {
             mail_driver: "log".to_owned(),
             frontend: frontend.to_owned(),
             landing: false,
+            landing_mode: None,
             kit_path: None,
             dry_run: false,
         };
@@ -2553,6 +2584,7 @@ fn new_with_templates_wires_chat_for_every_frontend() {
             mail_driver: "log".to_owned(),
             frontend: frontend.to_owned(),
             landing: false,
+            landing_mode: None,
             kit_path: None,
             dry_run: false,
         };
@@ -2670,6 +2702,7 @@ fn add_scaffolds_frontend_pages_without_vue_leaks() {
             "Billing/Payments",
             "Billing/Plans",
             "Billing/Subscription",
+            "Public/Checkout",
             "Storage/Index",
             "Settings/Privacy",
             "Settings/Connections",
@@ -2682,6 +2715,8 @@ fn add_scaffolds_frontend_pages_without_vue_leaks() {
             "Admin/Dashboard",
             "Admin/Flags",
             "Admin/Jobs",
+            "Admin/Leads",
+            "Admin/Mail",
             "Admin/UserDetail",
             "Admin/Users",
         ];
@@ -2744,7 +2779,7 @@ fn add_scaffolds_frontend_pages_without_vue_leaks() {
 fn export_types_matches_all_three_frontend_templates_byte_for_byte() {
     let tmp = tempfile::tempdir().unwrap();
     let report = ops::export_types(tmp.path()).expect("export types");
-    assert_eq!(report.files.len(), 125);
+    assert_eq!(report.files.len(), 136);
 
     let mut exported: BTreeMap<String, (Vec<u8>, String)> = BTreeMap::new();
     for entry in fs::read_dir(tmp.path()).unwrap() {
@@ -2761,7 +2796,7 @@ fn export_types_matches_all_three_frontend_templates_byte_for_byte() {
         let sha = sha256_hex(&bytes);
         exported.insert(name, (bytes, sha));
     }
-    assert_eq!(exported.len(), 125);
+    assert_eq!(exported.len(), 136);
     let mut report_files = report.files;
     report_files.sort();
     assert_eq!(
@@ -2797,8 +2832,8 @@ fn export_types_matches_all_three_frontend_templates_byte_for_byte() {
         }
         assert_eq!(
             template_files.len(),
-            125,
-            "{frontend}: expected 125 generated .ts template files"
+            136,
+            "{frontend}: expected 136 generated .ts template files"
         );
         let template_names: Vec<String> = template_files.keys().cloned().collect();
         let exported_names: Vec<String> = exported.keys().cloned().collect();
@@ -2829,4 +2864,193 @@ fn lean_registered_rs_matches_template_byte_for_byte() {
         rendered,
         include_str!("../../../templates/vue-shell/src/modules/registered.rs")
     );
+}
+
+const POSTMARK_ENV_EXAMPLE: &str = "\
+# --- Mail ------------------------------------------------------------------
+MAIL_MAILER=log
+MAIL_FROM_ADDRESS=hello@example.com
+MAIL_FROM_NAME=\"${APP_NAME}\"
+
+SMTP_HOST=127.0.0.1
+SMTP_PORT=1025
+SMTP_TLS=none
+SMTP_USERNAME=
+SMTP_PASSWORD=
+SMTP_EHLO_NAME=
+";
+
+#[test]
+fn parse_mail_driver_accepts_postmark() {
+    assert_eq!(ops::parse_mail_driver("postmark").unwrap(), "postmark");
+    assert_eq!(ops::parse_mail_driver(" POSTMARK ").unwrap(), "postmark");
+
+    let error = ops::parse_mail_driver("mailgun").unwrap_err();
+    assert_eq!(error.code(), "InvalidOption");
+    assert!(
+        error.to_string().contains("log, smtp, resend, ses, or postmark"),
+        "{error}"
+    );
+    assert!(error.to_string().contains("mailgun"), "{error}");
+}
+
+#[test]
+fn render_modules_registered_wires_the_postmark_driver() {
+    let rendered = render_modules_registered(&[], &[], "postmark").expect("render postmark");
+    assert!(
+        rendered.contains("providers.add(kit_core::mail_postmark::KitMailPostmarkServiceProvider);"),
+        "{rendered}"
+    );
+    assert!(
+        rendered.contains("kit_core::mail_postmark::PostmarkConfig::new(server_token)"),
+        "{rendered}"
+    );
+    assert!(
+        rendered.contains("kit_core::mail_postmark::postmark_mailer_config(postmark)"),
+        "{rendered}"
+    );
+    assert!(
+        rendered.contains("kit_core::mail_postmark::POSTMARK_DRIVER_NAME"),
+        "{rendered}"
+    );
+    assert!(rendered.contains("POSTMARK_TOKEN"), "{rendered}");
+    assert!(rendered.contains("POSTMARK_MESSAGE_STREAM"), "{rendered}");
+    assert!(rendered.contains("POSTMARK_BASE_URL"), "{rendered}");
+    assert!(rendered.contains("with_message_stream"), "{rendered}");
+    assert!(rendered.contains("with_base_url"), "{rendered}");
+    // A missing token is logged, never a panic.
+    assert!(rendered.contains("tracing::error!"), "{rendered}");
+    assert!(!rendered.contains(".unwrap()"), "{rendered}");
+    assert!(!rendered.contains(".expect("), "{rendered}");
+    // `configure_app` takes the real parameters, so `env_string` is emitted.
+    assert!(
+        rendered.contains("fn configure_app(\n    config: &mut laravel::config::Config,\n    env: &laravel::config::Env,\n)"),
+        "{rendered}"
+    );
+    assert!(rendered.contains("fn env_string("), "{rendered}");
+
+    let log = render_modules_registered(&[], &[], "log").expect("render log");
+    assert!(!log.contains("mail_postmark"), "{log}");
+    assert!(!log.contains("POSTMARK_TOKEN"), "{log}");
+    assert!(!log.contains("env_string"), "{log}");
+
+    let smtp = render_modules_registered(&[], &[], "smtp").expect("render smtp");
+    assert!(!smtp.contains("mail_postmark"), "{smtp}");
+    assert!(smtp.contains("kit_mail_smtp::KitMailSmtpServiceProvider"), "{smtp}");
+}
+
+#[test]
+fn new_with_postmark_mail_driver_stages_config_provider_and_env() {
+    let sample_templates: &[(&str, &[u8])] = &[
+        (
+            "Cargo.toml.tmpl",
+            b"[package]\nname = \"{{APP_SLUG}}\"\nversion = \"0.1.0\"\n",
+        ),
+        ("src/config/kit.rs", b""),
+        ("src/modules/registered.rs", b""),
+        ("src/policies/registered.rs", b""),
+        (".env.example", POSTMARK_ENV_EXAMPLE.as_bytes()),
+    ];
+
+    let dir = tempfile::tempdir().unwrap();
+    let target = dir.path().join("postmark-app");
+    let opts = NewOptions {
+        name: Some("Postmark App".to_owned()),
+        account_mode: "personal".to_owned(),
+        modules: vec!["auth".to_owned()],
+        billing_providers: vec![],
+        mail_driver: "postmark".to_owned(),
+        frontend: "vue".to_owned(),
+        kit_path: None,
+        dry_run: false,
+        landing: false,
+        landing_mode: None,
+    };
+
+    let plan = ops::new_with_templates(&target, &opts, sample_templates).expect("new postmark");
+    assert_eq!(plan.mail_driver, "postmark");
+    assert!(plan.files_to_create.contains(&".env.example".to_owned()));
+
+    let kit_config = fs::read_to_string(target.join("src/config/kit.rs")).unwrap();
+    assert!(
+        kit_config.contains("pub const MAIL_DRIVER: AuthMailDriver = AuthMailDriver::Postmark;"),
+        "{kit_config}"
+    );
+
+    let modules_registered = fs::read_to_string(target.join(MODULES_REGISTERED_RS)).unwrap();
+    assert!(
+        modules_registered
+            .contains("providers.add(kit_core::mail_postmark::KitMailPostmarkServiceProvider);"),
+        "{modules_registered}"
+    );
+    assert!(
+        modules_registered.contains("POSTMARK_TOKEN"),
+        "{modules_registered}"
+    );
+
+    let env_example = fs::read_to_string(target.join(".env.example")).unwrap();
+    assert!(env_example.contains("MAIL_MAILER=postmark"), "{env_example}");
+    assert!(!env_example.contains("MAIL_MAILER=log"), "{env_example}");
+    assert!(env_example.contains("POSTMARK_TOKEN="), "{env_example}");
+    assert!(
+        env_example.contains("POSTMARK_MESSAGE_STREAM=outbound"),
+        "{env_example}"
+    );
+    assert!(
+        env_example.contains("# POSTMARK_BASE_URL=https://api.postmarkapp.com"),
+        "{env_example}"
+    );
+    let sender = env_example.find("MAIL_FROM_NAME=").expect("sender line");
+    let token = env_example.find("POSTMARK_TOKEN=").expect("token line");
+    let smtp_ehlo = env_example.find("SMTP_EHLO_NAME=").expect("ehlo line");
+    assert!(
+        sender < token && token < smtp_ehlo,
+        "the Postmark block follows the sender line:\n{env_example}"
+    );
+
+    // The generated `Cargo.toml` needs no new crate: the driver lives in `kit-core`.
+    let cargo = fs::read_to_string(target.join("Cargo.toml")).unwrap();
+    assert!(!cargo.contains("kit-mail-postmark"), "{cargo}");
+
+    let manifest: Value =
+        serde_json::from_str(&fs::read_to_string(target.join(".kit/manifest.json")).unwrap())
+            .unwrap();
+    assert_eq!(manifest["mailDriver"], "postmark");
+
+    let status = ops::status(&target).expect("status clean");
+    assert!(status.managed_files_clean);
+    assert_eq!(status.mail_driver, "postmark");
+}
+
+#[test]
+fn new_with_a_log_mail_driver_leaves_env_example_untouched() {
+    let sample_templates: &[(&str, &[u8])] = &[
+        (
+            "Cargo.toml.tmpl",
+            b"[package]\nname = \"{{APP_SLUG}}\"\nversion = \"0.1.0\"\n",
+        ),
+        ("src/config/kit.rs", b""),
+        ("src/modules/registered.rs", b""),
+        ("src/policies/registered.rs", b""),
+        (".env.example", POSTMARK_ENV_EXAMPLE.as_bytes()),
+    ];
+
+    let dir = tempfile::tempdir().unwrap();
+    let target = dir.path().join("log-app");
+    let opts = NewOptions {
+        name: Some("Log App".to_owned()),
+        account_mode: "personal".to_owned(),
+        modules: vec![],
+        billing_providers: vec![],
+        mail_driver: "log".to_owned(),
+        frontend: "vue".to_owned(),
+        kit_path: None,
+        dry_run: false,
+        landing: false,
+        landing_mode: None,
+    };
+
+    ops::new_with_templates(&target, &opts, sample_templates).expect("new log");
+    let env_example = fs::read_to_string(target.join(".env.example")).unwrap();
+    assert_eq!(env_example, POSTMARK_ENV_EXAMPLE);
 }

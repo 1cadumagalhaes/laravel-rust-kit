@@ -4,12 +4,17 @@
 //! feature-specific policy. Validation fails closed: an enabled feature must
 //! carry a valid configuration before the application accepts auth traffic.
 
+use laravel::config::Env;
 use serde::{Deserialize, Serialize};
 
+use crate::dto::AuthPublicConfigDto;
 use crate::error::AuthError;
 
 /// Default sender/issuer label used by TOTP and passkey settings.
 const DEFAULT_APP_NAME: &str = "Laravel Rust Kit";
+
+/// Environment variable turning public self-service registration on or off.
+const REGISTRATION_ENABLED_ENV: &str = "AUTH_REGISTRATION_ENABLED";
 
 /// Top-level authentication configuration.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -17,6 +22,8 @@ const DEFAULT_APP_NAME: &str = "Laravel Rust Kit";
 pub struct AuthConfig {
     /// Enable email + password registration and login.
     pub email_password: bool,
+    /// Allow new accounts to be created through the registration endpoint.
+    pub registration_enabled: bool,
     /// Enable social login providers.
     pub social_login: bool,
     /// Enable passwordless magic-link sign-in.
@@ -51,6 +58,7 @@ impl Default for AuthConfig {
     fn default() -> Self {
         Self {
             email_password: true,
+            registration_enabled: true,
             social_login: true,
             magic_links: true,
             passkeys: true,
@@ -121,6 +129,63 @@ impl AuthConfig {
     pub fn with_email_password(mut self, enabled: bool) -> Self {
         self.email_password = enabled;
         self
+    }
+
+    /// Set whether public self-service registration is enabled.
+    #[must_use]
+    pub fn registration_enabled(mut self, enabled: bool) -> Self {
+        self.registration_enabled = enabled;
+        self
+    }
+
+    /// Set whether public self-service registration is enabled.
+    #[must_use]
+    pub fn with_registration_enabled(self, enabled: bool) -> Self {
+        self.registration_enabled(enabled)
+    }
+
+    /// Whether a visitor may create an account: email + password auth must be
+    /// on and registration must not be closed.
+    #[must_use]
+    pub const fn can_register(&self) -> bool {
+        self.email_password && self.registration_enabled
+    }
+
+    /// The public, brand-agnostic capability surface a frontend may render.
+    #[must_use]
+    pub fn public_config(&self) -> AuthPublicConfigDto {
+        AuthPublicConfigDto {
+            registration_enabled: self.registration_enabled,
+            can_register: self.can_register(),
+            can_login: self.email_password,
+            can_reset_password: self.password_reset,
+            can_magic_link: self.magic_links,
+            can_passkey: self.passkeys,
+        }
+    }
+
+    /// Resolve [`AuthConfig::registration_enabled`] from `AUTH_REGISTRATION_ENABLED`.
+    ///
+    /// An absent or blank value keeps registration open; a non-boolean value is
+    /// a configuration error rather than a silent default, so a typo cannot
+    /// quietly close or open the endpoint.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`AuthError::InvalidConfig`] when the variable is set to a value
+    /// that is not a boolean.
+    pub fn registration_enabled_from_env(env: &Env) -> Result<bool, AuthError> {
+        let Some(value) = env.get::<String>(REGISTRATION_ENABLED_ENV) else {
+            return Ok(true);
+        };
+        if value.trim().is_empty() {
+            return Ok(true);
+        }
+        env.get::<bool>(REGISTRATION_ENABLED_ENV).ok_or_else(|| {
+            AuthError::InvalidConfig(format!(
+                "invalid boolean value for {REGISTRATION_ENABLED_ENV}"
+            ))
+        })
     }
 
     /// Set whether social login is enabled.

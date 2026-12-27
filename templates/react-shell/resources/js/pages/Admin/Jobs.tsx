@@ -1,11 +1,14 @@
 import { useEffect, useState } from 'react';
 import { Head, router } from '@inertiajs/react';
 import {
+  CheckCircle2,
   ChevronLeft,
   ChevronRight,
   Eye,
   Inbox,
   ListChecks,
+  RefreshCw,
+  RotateCcw,
   Search,
   ServerCrash,
   TriangleAlert,
@@ -29,6 +32,7 @@ import {
 } from '@/components/ui';
 import AppLayout from '@/layouts/AppLayout';
 import { useI18n } from '@/hooks/useI18n';
+import { csrfHeaders, extractErrorMessage } from '@/lib/webauthn';
 import type {
   AdminFailedJobDto,
   AdminJobsPageProps,
@@ -55,6 +59,10 @@ export default function Jobs(props: AdminJobsPageProps) {
 
   const [errorOpen, setErrorOpen] = useState(false);
   const [errorJob, setErrorJob] = useState<AdminFailedJobDto | null>(null);
+  const [confirmRetryJob, setConfirmRetryJob] = useState<AdminFailedJobDto | null>(null);
+  const [retryingJobId, setRetryingJobId] = useState<string | null>(null);
+  const [retrySuccess, setRetrySuccess] = useState<string>('');
+  const [retryError, setRetryError] = useState<string>('');
 
   const tabs: TabItem[] = [
     {
@@ -107,6 +115,35 @@ export default function Jobs(props: AdminJobsPageProps) {
   function openError(job: AdminFailedJobDto): void {
     setErrorJob(job);
     setErrorOpen(true);
+  }
+
+  async function confirmRetry(): Promise<void> {
+    if (!confirmRetryJob) {
+      return;
+    }
+    const job = confirmRetryJob;
+    setConfirmRetryJob(null);
+    setRetryingJobId(job.jobId);
+    setRetrySuccess('');
+    setRetryError('');
+    try {
+      const response = await fetch(`/admin/jobs/${encodeURIComponent(job.jobId)}/retry`, {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: csrfHeaders(),
+      });
+      const payload: unknown = await response.json().catch(() => null);
+      if (!response.ok) {
+        setRetryError(extractErrorMessage(payload, t('admin.jobs.retryError')));
+        return;
+      }
+      setRetrySuccess(t('admin.jobs.retrySuccess'));
+      router.reload();
+    } catch {
+      setRetryError(t('admin.jobs.retryError'));
+    } finally {
+      setRetryingJobId(null);
+    }
   }
 
   const queuedPanel = (
@@ -266,42 +303,66 @@ export default function Jobs(props: AdminJobsPageProps) {
                     <th scope="col">{t('admin.jobs.queue')}</th>
                     <th scope="col">{t('admin.jobs.errorSummary')}</th>
                     <th scope="col">{t('admin.jobs.failedAt')}</th>
+                    {props.canRetry ? (
+                      <th scope="col">{t('admin.jobs.actions')}</th>
+                    ) : null}
                   </tr>
                 </thead>
                 <tbody>
-                  {props.failedJobs.map((job) => (
-                    <tr key={job.id}>
-                      <td className="whitespace-nowrap font-mono text-xs tabular-nums">
-                        #{job.id}
-                      </td>
-                      <td>
-                        <code className="break-all font-mono text-xs">{job.jobId}</code>
-                      </td>
-                      <td>{job.connection}</td>
-                      <td>
-                        <Badge variant="outline">{job.queue}</Badge>
-                      </td>
-                      <td>
-                        {job.errorSummary ? (
-                          <div className="flex flex-col items-start gap-1">
-                            <p className="line-clamp-2 max-w-md whitespace-pre-wrap break-words text-xs text-muted-foreground">
-                              {job.errorSummary}
-                            </p>
-                            <Button variant="outline" size="sm" onClick={() => openError(job)}>
-                              <Eye className="size-4" aria-hidden="true" />
-                              {t('admin.jobs.viewError')}
+                  {props.failedJobs.map((job) => {
+                    const isRetrying = retryingJobId === job.jobId;
+                    return (
+                      <tr key={job.id}>
+                        <td className="whitespace-nowrap font-mono text-xs tabular-nums">
+                          #{job.id}
+                        </td>
+                        <td>
+                          <code className="break-all font-mono text-xs">{job.jobId}</code>
+                        </td>
+                        <td>{job.connection}</td>
+                        <td>
+                          <Badge variant="outline">{job.queue}</Badge>
+                        </td>
+                        <td>
+                          {job.errorSummary ? (
+                            <div className="flex flex-col items-start gap-1">
+                              <p className="line-clamp-2 max-w-md whitespace-pre-wrap break-words text-xs text-muted-foreground">
+                                {job.errorSummary}
+                              </p>
+                              <Button variant="outline" size="sm" onClick={() => openError(job)}>
+                                <Eye className="size-4" aria-hidden="true" />
+                                {t('admin.jobs.viewError')}
+                                <span className="sr-only">{job.jobId}</span>
+                              </Button>
+                            </div>
+                          ) : (
+                            <span className="text-muted-foreground">{t('admin.dash')}</span>
+                          )}
+                        </td>
+                        <td className="whitespace-nowrap tabular-nums">
+                          {formatDate(job.failedAt) || t('admin.dash')}
+                        </td>
+                        {props.canRetry ? (
+                          <td className="whitespace-nowrap">
+                            <Button
+                              variant="outline"
+                              size="sm"
+                              disabled={isRetrying || retryingJobId !== null}
+                              onClick={() => setConfirmRetryJob(job)}
+                            >
+                              {isRetrying ? (
+                                <RefreshCw className="size-4 animate-spin" aria-hidden="true" />
+                              ) : (
+                                <RotateCcw className="size-4" aria-hidden="true" />
+                              )}
+                              {isRetrying ? t('admin.jobs.retrying') : t('admin.jobs.retry')}
                               <span className="sr-only">{job.jobId}</span>
                             </Button>
-                          </div>
-                        ) : (
-                          <span className="text-muted-foreground">{t('admin.dash')}</span>
-                        )}
-                      </td>
-                      <td className="whitespace-nowrap tabular-nums">
-                        {formatDate(job.failedAt) || t('admin.dash')}
-                      </td>
-                    </tr>
-                  ))}
+                          </td>
+                        ) : null}
+                      </tr>
+                    );
+                  })}
                 </tbody>
               </Table>
             )}
@@ -376,6 +437,23 @@ export default function Jobs(props: AdminJobsPageProps) {
           <p className="text-sm text-muted-foreground">{t('admin.jobs.description')}</p>
         </header>
 
+        {retrySuccess ? (
+          <Alert variant="success" role="status">
+            <CheckCircle2 className="mt-0.5 size-5 shrink-0 text-success" aria-hidden="true" />
+            <AlertDescription className="text-foreground/90">{retrySuccess}</AlertDescription>
+          </Alert>
+        ) : null}
+
+        {retryError ? (
+          <Alert variant="destructive" role="alert">
+            <TriangleAlert
+              className="mt-0.5 size-5 shrink-0 text-destructive"
+              aria-hidden="true"
+            />
+            <AlertDescription className="text-foreground/90">{retryError}</AlertDescription>
+          </Alert>
+        ) : null}
+
         <Card>
           <CardHeader>
             <CardTitle as="h2">{t('admin.filter.heading')}</CardTitle>
@@ -447,6 +525,35 @@ export default function Jobs(props: AdminJobsPageProps) {
               <p className="text-sm text-muted-foreground">{t('admin.jobs.errorEmpty')}</p>
             )}
           </div>
+        </Dialog>
+
+        <Dialog
+          open={confirmRetryJob !== null}
+          onOpenChange={(open) => {
+            if (!open) {
+              setConfirmRetryJob(null);
+            }
+          }}
+          title={t('admin.jobs.retryConfirmTitle')}
+          footer={
+            <>
+              <Button variant="outline" onClick={() => setConfirmRetryJob(null)}>
+                {t('admin.actions.cancel')}
+              </Button>
+              <Button disabled={retryingJobId !== null} onClick={() => void confirmRetry()}>
+                {t('admin.jobs.retryConfirmAction')}
+              </Button>
+            </>
+          }
+        >
+          <p className="text-sm text-muted-foreground">
+            {confirmRetryJob
+              ? t('admin.jobs.retryConfirmBody', {
+                  jobId: confirmRetryJob.jobId,
+                  queue: confirmRetryJob.queue,
+                })
+              : ''}
+          </p>
         </Dialog>
       </div>
     </AppLayout>

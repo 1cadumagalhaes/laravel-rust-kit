@@ -65,6 +65,10 @@ impl inertia::Middleware for HandleInertiaRequests {
             crate::modules::registered::unread_notifications_count(&actor).await;
         let (active_flags, active_experiments) =
             crate::modules::registered::evaluated_flags_and_experiments(&actor).await;
+        let registration_enabled = crate::modules::registered::registration_enabled();
+        let telemetry = crate::config::telemetry::TelemetryConfig::from_env().to_public_dto(
+            crate::config::telemetry::has_telemetry_consent_cookie(request.header("cookie")),
+        );
 
         let mut props = ShellProps {
             app_name: laravel::config().app.name.clone(),
@@ -89,6 +93,8 @@ impl inertia::Middleware for HandleInertiaRequests {
         props.insert("activeFlags", active_flags);
         props.insert("activeExperiments", active_experiments);
         props.insert("canSimulateNotifications", can_simulate_notifications);
+        props.insert("registrationEnabled", registration_enabled);
+        props.insert("telemetry", telemetry);
         Ok(props)
     }
 

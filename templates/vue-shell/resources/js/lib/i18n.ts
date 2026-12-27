@@ -1,5 +1,6 @@
 import type { LocaleDto, Money } from '@/types/generated';
 import { adminEnMessages, adminPtBrMessages } from './i18n-admin';
+import { v13EnMessages, v13PtBrMessages } from './i18n-v13';
 
 /*
  * Tiny message catalog and Intl helpers. The Rust server owns locale
@@ -1148,6 +1149,7 @@ export const defaultMessages: Readonly<Record<string, string>> = {
     'Create an organization to invite teammates.',
 
   ...adminEnMessages,
+  ...v13EnMessages,
 };
 
 /**
@@ -2316,6 +2318,7 @@ export const ptBrMessages: Readonly<Record<string, string>> = {
     'Crie uma organização para convidar sua equipe.',
 
   ...adminPtBrMessages,
+  ...v13PtBrMessages,
 };
 
 const catalogs = new Map<string, Record<string, string>>([

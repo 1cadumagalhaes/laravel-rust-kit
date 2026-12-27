@@ -353,8 +353,9 @@ async fn test_01_unified_migrations_and_rls() {
             "expected 5 billing->accounts FKs, got {fk_rows:?}"
         );
 
-        // 3. Verify ENABLE + FORCE RLS on all 13 tenant tables (6 tenancy/RBAC + 4 billing
-        //    + 1 sample `projects` + 2 chat).
+        // 3. Verify ENABLE + FORCE RLS on all 15 tables (6 tenancy/RBAC + 5 billing
+        //    [incl. billing_public_leads] + 1 sample `projects` + 2 chat + 1 contact_submissions;
+        //    `admin` is not installed here so `kit_email_templates` is absent).
         let rls_tables = admin
             .query(
                 "SELECT c.relname, c.relrowsecurity, c.relforcerowsecurity \
@@ -378,10 +379,16 @@ async fn test_01_unified_migrations_and_rls() {
             );
             rls_names.push(name);
         }
+        for required in ["billing_public_leads", "contact_submissions"] {
+            assert!(
+                rls_names.iter().any(|name| name == required),
+                "RLS table {required} missing; got {rls_names:?}"
+            );
+        }
         assert_eq!(
             rls_names.len(),
-            13,
-            "expected exactly 13 ENABLE+FORCE RLS tables (6 tenancy/RBAC + 4 billing + 1 projects + 2 chat), got {rls_names:?}"
+            15,
+            "expected exactly 15 ENABLE+FORCE RLS tables (6 tenancy/RBAC + 5 billing + 1 projects + 2 chat + 1 contact_submissions), got {rls_names:?}"
         );
 
         // 4. Verify app_user is NOBYPASSRLS, NOINHERIT, DML-only on RLS tables, and 42501 on migrations ledger.
@@ -413,7 +420,7 @@ async fn test_01_unified_migrations_and_rls() {
             "app_user must get 42501 on migrations ledger, got {mig_err:?}"
         );
 
-        // 5. Unscoped app_user reads 0 rows across all 13 RLS tables.
+        // 5. Unscoped app_user reads 0 rows across all 15 RLS tables.
         let app_conn = db::connection("app")?;
         for table in &rls_names {
             let count = app_conn
@@ -1377,13 +1384,43 @@ async fn test_03_full_saas_e2e() {
         "refund webhook must revoke entitlement"
     );
 
-    // 7. Cross-tenant RLS isolation across ALL 13 RLS tables under app_user.
+    // 7. Cross-tenant RLS isolation across ALL 15 RLS tables under app_user.
     type RlsTableList = Vec<(String, String)>;
     let tenant_a_uuid = Uuid::parse_str(&tenant_a).expect("tenant A uuid");
     let tenant_b_uuid = Uuid::parse_str(&tenant_b).expect("tenant B uuid");
     let (rls_tables, tenant_b_role_ids) = db_check
         .scope(async || -> laravel::Result<(RlsTableList, Vec<Uuid>)> {
             let admin = db::connection("admin")?;
+            // Seed 1 row in each platform/public table so unscoped app_user 0-row checks are non-vacuous.
+            let seed_lead_id = Uuid::now_v7();
+            let seed_lead_hash = sha256_hex(format!("e2e-lead-{seed_lead_id}").as_bytes());
+            admin
+                .query(AssertSqlSafe(format!(
+                    "INSERT INTO billing_public_leads (
+                        id, email, name, plan_code, currency, amount_minor,
+                        pricing_mode, status, download_token_hash
+                    ) VALUES (
+                        '{seed_lead_id}'::uuid, 'e2e-lead@example.test', 'E2E Lead',
+                        'ebook', 'USD', 0, 'pay_what_you_want', 'granted', '{seed_lead_hash}'
+                    )"
+                )))
+                .statement()
+                .await?;
+            let seed_contact_id = Uuid::now_v7();
+            let seed_contact_ip_hash = sha256_hex(format!("e2e-contact-{seed_contact_id}").as_bytes());
+            admin
+                .query(AssertSqlSafe(format!(
+                    "INSERT INTO contact_submissions (
+                        id, name, email, subject, message, ip_hash, status
+                    ) VALUES (
+                        '{seed_contact_id}'::uuid, 'E2E Contact', 'e2e-contact@example.test',
+                        'RLS Isolation Check', 'Seeded contact submission for fail-closed RLS check.',
+                        '{seed_contact_ip_hash}', 'new'
+                    )"
+                )))
+                .statement()
+                .await?;
+
             let tables = admin
                 .query(
                     "SELECT c.relname FROM pg_class c \
@@ -1433,7 +1470,7 @@ async fn test_03_full_saas_e2e() {
         })
         .await
         .expect("list RLS tables");
-    assert_eq!(rls_tables.len(), 13, "expected 13 RLS tables: {rls_tables:?}");
+    assert_eq!(rls_tables.len(), 15, "expected 15 RLS tables: {rls_tables:?}");
 
     let app_user_db = db_app_as_app_user(db_name);
     let rls_table_count = app_user_db
@@ -1457,6 +1494,12 @@ async fn test_03_full_saas_e2e() {
                                 .unwrap_or(0);
                         }
                         Ok(Some(leaked))
+                    } else if col.is_empty() {
+                        tx.query(AssertSqlSafe(format!(
+                            "SELECT count(*) FROM \"{table}\""
+                        )))
+                        .scalar::<i64>()
+                        .await
                     } else {
                         tx.query(AssertSqlSafe(format!(
                             "SELECT count(*) FROM \"{table}\" WHERE \"{col}\" = '{tenant_b_uuid}'"

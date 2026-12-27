@@ -16,12 +16,12 @@ use ts_rs::{Config, TS};
 use crate::dto::{
     BillingIntervalDto, BillingOverviewPageProps, EntitlementDto, EntitlementSourceTypeDto,
     PayerMetadataFormDto, PaymentDto, PaymentKindDto, PaymentMethodKindDto, PaymentStatusDto,
-    PlanDto, PlanPriceDto, PricingModeDto, ProviderCapabilityDto, SubscriptionDto,
-    SubscriptionStatusDto,
+    PlanDto, PlanPriceDto, PricingModeDto, ProviderCapabilityDto, PublicCheckoutPageProps,
+    PublicCheckoutPlanDto, PublicLeadGrantDto, SubscriptionDto, SubscriptionStatusDto,
 };
 
 /// All `.ts` files exported by [`export_billing_types`], in alphabetical order.
-pub const BILLING_TYPE_FILES: [&str; 20] = [
+pub const BILLING_TYPE_FILES: [&str; 23] = [
     "BillingEnvironment.ts",
     "BillingIntervalDto.ts",
     "BillingOverviewPageProps.ts",
@@ -39,6 +39,9 @@ pub const BILLING_TYPE_FILES: [&str; 20] = [
     "PricingModeDto.ts",
     "ProviderCapabilities.ts",
     "ProviderCapabilityDto.ts",
+    "PublicCheckoutPageProps.ts",
+    "PublicCheckoutPlanDto.ts",
+    "PublicLeadGrantDto.ts",
     "SubscriptionDto.ts",
     "SubscriptionStatusDto.ts",
     "TaxIdPolicy.ts",
@@ -74,6 +77,9 @@ pub fn export_billing_types(out_dir: &Path) -> Result<Vec<String>, ExportError> 
     PricingModeDto::export(&config)?;
     ProviderCapabilities::export(&config)?;
     ProviderCapabilityDto::export(&config)?;
+    PublicCheckoutPageProps::export(&config)?;
+    PublicCheckoutPlanDto::export(&config)?;
+    PublicLeadGrantDto::export(&config)?;
     SubscriptionDto::export(&config)?;
     SubscriptionStatusDto::export(&config)?;
     TaxIdPolicy::export(&config)?;

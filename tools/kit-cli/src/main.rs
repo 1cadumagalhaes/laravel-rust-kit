@@ -35,7 +35,7 @@ enum Commands {
         /// Comma-separated billing providers (`stripe`, `abacate_pay`, `polar`, `woovi`).
         #[arg(long, value_delimiter = ',')]
         billing_providers: Vec<String>,
-        /// Default transactional mail driver (`log`, `smtp`, `resend`, or `ses`).
+        /// Default transactional mail driver (`log`, `smtp`, `resend`, `ses`, or `postmark`).
         #[arg(long, default_value = "log")]
         mail_driver: String,
         /// Frontend stack (`vue`, `react`, or `svelte`).
@@ -44,6 +44,9 @@ enum Commands {
         /// Embed the standalone `templates/landing` module and serve compiled SEO HTML at `/`.
         #[arg(long)]
         landing: bool,
+        /// Conversion mode for `--landing` (`waitlist`, `lead`, `sale`, or `pwyw`).
+        #[arg(long)]
+        landing_mode: Option<String>,
         /// Path to a local `laravel-rust-kit` repo root containing `crates/*`.
         #[arg(long)]
         kit_path: Option<PathBuf>,
@@ -130,6 +133,7 @@ fn main() {
             mail_driver,
             frontend,
             landing,
+            landing_mode,
             kit_path,
             dry_run,
             json,
@@ -142,6 +146,7 @@ fn main() {
                 mail_driver: mail_driver.clone(),
                 frontend: frontend.clone(),
                 landing: *landing,
+                landing_mode: landing_mode.clone(),
                 kit_path: kit_path.clone(),
                 dry_run: *dry_run,
             };
