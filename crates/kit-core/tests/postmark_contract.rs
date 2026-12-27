@@ -512,6 +512,13 @@ fn config_validation_rejects_bad_tokens_streams_origins_and_timeouts() {
         "ftp://api.postmarkapp.com",
         "https://",
         "https:///email",
+        "https://:8080",
+        "https://?foo",
+        "https://#frag",
+        "http://user@host",
+        "https://[::1",
+        "https://[]",
+        "https://example.test:abc",
         "http://",
         "https://api.postmarkapp.com/ path",
         "https://api.postmarkapp.com\n",
@@ -590,13 +597,21 @@ fn config_reads_a_laravel_env_and_defaults_the_optional_keys() {
     .collect();
     assert!(PostmarkConfig::from_laravel_env(&bad_url).is_err());
 
-    let bad_timeout: Env = [
-        ("POSTMARK_TOKEN", SERVER_TOKEN),
-        ("POSTMARK_TIMEOUT_SECS", "0"),
-    ]
-    .into_iter()
-    .collect();
-    assert!(PostmarkConfig::from_laravel_env(&bad_timeout).is_err());
+    for bad_timeout in ["0", "abc", "-5", "10s"] {
+        let env: Env = [
+            ("POSTMARK_TOKEN", SERVER_TOKEN),
+            ("POSTMARK_TIMEOUT_SECS", bad_timeout),
+        ]
+        .into_iter()
+        .collect();
+        assert!(
+            matches!(
+                PostmarkConfig::from_laravel_env(&env),
+                Err(PostmarkError::InvalidConfig(_))
+            ),
+            "timeout {bad_timeout:?} must fail closed"
+        );
+    }
 }
 
 #[test]
@@ -629,6 +644,105 @@ fn sanitize_error_message_redacts_the_token_and_caps_the_length() {
 
     let short = "x".repeat(512);
     assert_eq!(sanitize_error_message(&short, "").chars().count(), 512);
+}
+
+#[tokio::test]
+async fn transport_does_not_follow_redirects_or_leak_token() {
+    let secondary_hits = Arc::new(Mutex::new(0_usize));
+    let secondary_hits_clone = Arc::clone(&secondary_hits);
+    let secondary_listener = TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("secondary loopback port");
+    let secondary_addr = secondary_listener.local_addr().expect("secondary addr");
+    let secondary_task = tokio::spawn(async move {
+        if let Ok((mut stream, _)) = secondary_listener.accept().await {
+            *secondary_hits_clone.lock().expect("hit counter") += 1;
+            let _ = stream
+                .write_all(b"HTTP/1.1 200 OK\r\ncontent-length: 2\r\nconnection: close\r\n\r\n{}")
+                .await;
+        }
+    });
+
+    let redirect_location = format!("http://{secondary_addr}/steal");
+    let primary_listener = TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("primary loopback port");
+    let primary_addr = primary_listener.local_addr().expect("primary addr");
+    let primary_task = tokio::spawn(async move {
+        if let Ok((mut stream, _)) = primary_listener.accept().await {
+            let mut buf = [0_u8; 4096];
+            let _ = stream.read(&mut buf).await;
+            let body = format!("redirected with {SERVER_TOKEN}");
+            let response = format!(
+                "HTTP/1.1 302 Found\r\n\
+                 location: {redirect_location}\r\n\
+                 content-length: {}\r\n\
+                 connection: close\r\n\
+                 \r\n\
+                 {body}",
+                body.len()
+            );
+            let _ = stream.write_all(response.as_bytes()).await;
+            let _ = stream.flush().await;
+        }
+    });
+
+    let config = PostmarkConfig::new(SERVER_TOKEN).with_base_url(format!("http://{primary_addr}"));
+    let transport = PostmarkTransport::new(config).expect("valid config");
+    let email = rendered_email().await;
+
+    let error = send(&transport, &email)
+        .await
+        .expect_err("302 must not be followed");
+    assert!(!error.to_string().contains(SERVER_TOKEN));
+    assert!(!format!("{error:?}").contains(SERVER_TOKEN));
+    assert!(matches!(
+        error.downcast_ref::<PostmarkError>(),
+        Some(PostmarkError::Api { status: 302, .. })
+    ));
+    assert_eq!(*secondary_hits.lock().expect("hit counter"), 0);
+
+    primary_task.abort();
+    secondary_task.abort();
+}
+
+#[tokio::test]
+async fn transport_omits_text_body_for_html_only_and_joins_multiple_recipients() {
+    let mock = MockPostmark::start(|_| ok_response("multi-recipient")).await;
+    let transport = PostmarkTransport::new(mock.config()).expect("valid config");
+
+    let app = application();
+    let email = app
+        .scope(async || {
+            let fake = laravel::mail::fake();
+            laravel::mail::to(vec!["ada@example.test", "grace@example.test"])
+                .cc(vec!["c1@example.test", "c2@example.test"])
+                .bcc(vec!["b1@example.test", "b2@example.test"])
+                .send(
+                    Message::new()
+                        .from(Address::new("auth@example.test"))
+                        .subject("HTML Only")
+                        .html("<p>Hello</p>"),
+                )
+                .await
+                .expect("fake records email");
+            fake.sent::<Message>()
+                .first()
+                .map(|sent| Email::clone(sent))
+                .expect("one email recorded")
+        })
+        .await;
+
+    send(&transport, &email)
+        .await
+        .expect("Postmark accepted multi-recipient email");
+
+    let body = mock.last_request().json();
+    assert_eq!(body["To"], "ada@example.test, grace@example.test");
+    assert_eq!(body["Cc"], "c1@example.test, c2@example.test");
+    assert_eq!(body["Bcc"], "b1@example.test, b2@example.test");
+    assert!(body.get("TextBody").is_none(), "{body}");
+    assert_eq!(body["HtmlBody"], "<p>Hello</p>");
 }
 
 #[test]

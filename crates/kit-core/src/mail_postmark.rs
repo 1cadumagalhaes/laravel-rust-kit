@@ -197,12 +197,16 @@ impl PostmarkConfig {
                 std::env::var(POSTMARK_BASE_URL_ENV)
                     .unwrap_or_else(|_| DEFAULT_POSTMARK_BASE_URL.to_owned()),
             );
-        let config = match std::env::var(POSTMARK_TIMEOUT_SECS_ENV)
-            .ok()
-            .and_then(|raw| raw.trim().parse::<u64>().ok())
-        {
-            Some(timeout_secs) => config.with_timeout_secs(timeout_secs),
-            None => config,
+        let config = match std::env::var(POSTMARK_TIMEOUT_SECS_ENV).ok() {
+            Some(raw) if !raw.trim().is_empty() => {
+                let timeout_secs = raw.trim().parse::<u64>().map_err(|_| {
+                    PostmarkError::InvalidConfig(
+                        "POSTMARK_TIMEOUT_SECS must be a positive integer".to_owned(),
+                    )
+                })?;
+                config.with_timeout_secs(timeout_secs)
+            }
+            _ => config,
         };
         config.validate()?;
         Ok(config)
@@ -227,9 +231,16 @@ impl PostmarkConfig {
                 env.get::<String>(POSTMARK_BASE_URL_ENV)
                     .unwrap_or_else(|| DEFAULT_POSTMARK_BASE_URL.to_owned()),
             );
-        let config = match env.get::<u64>(POSTMARK_TIMEOUT_SECS_ENV) {
-            Some(timeout_secs) => config.with_timeout_secs(timeout_secs),
-            None => config,
+        let config = match env.get::<String>(POSTMARK_TIMEOUT_SECS_ENV) {
+            Some(raw) if !raw.trim().is_empty() => {
+                let timeout_secs = raw.trim().parse::<u64>().map_err(|_| {
+                    PostmarkError::InvalidConfig(
+                        "POSTMARK_TIMEOUT_SECS must be a positive integer".to_owned(),
+                    )
+                })?;
+                config.with_timeout_secs(timeout_secs)
+            }
+            _ => config,
         };
         config.validate()?;
         Ok(config)
@@ -254,19 +265,14 @@ fn validate_no_whitespace(field: &str, value: &str) -> Result<(), PostmarkError>
 }
 
 fn validate_base_url(value: &str) -> Result<(), PostmarkError> {
-    let host = value
+    let rest = value
         .strip_prefix("https://")
         .or_else(|| value.strip_prefix("http://"));
-    let Some(host) = host else {
+    let Some(rest) = rest else {
         return Err(PostmarkError::InvalidConfig(
             "base_url must start with `https://` or `http://`".to_owned(),
         ));
     };
-    if host.is_empty() || host.starts_with('/') {
-        return Err(PostmarkError::InvalidConfig(
-            "base_url must name a host after its scheme".to_owned(),
-        ));
-    }
     if value
         .chars()
         .any(|character| character.is_whitespace() || character.is_control())
@@ -274,6 +280,57 @@ fn validate_base_url(value: &str) -> Result<(), PostmarkError> {
         return Err(PostmarkError::InvalidConfig(
             "base_url must not contain whitespace or control characters".to_owned(),
         ));
+    }
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+    if authority.is_empty() {
+        return Err(PostmarkError::InvalidConfig(
+            "base_url must name a host after its scheme".to_owned(),
+        ));
+    }
+    if authority.contains('@') {
+        return Err(PostmarkError::InvalidConfig(
+            "base_url must not contain embedded credentials".to_owned(),
+        ));
+    }
+    if authority.starts_with(':') {
+        return Err(PostmarkError::InvalidConfig(
+            "base_url must name a host before its port".to_owned(),
+        ));
+    }
+    if let Some(after_open) = authority.strip_prefix('[') {
+        let Some((ipv6, tail)) = after_open.split_once(']') else {
+            return Err(PostmarkError::InvalidConfig(
+                "base_url has an unclosed IPv6 host".to_owned(),
+            ));
+        };
+        if ipv6.is_empty() {
+            return Err(PostmarkError::InvalidConfig(
+                "base_url must name a host after its scheme".to_owned(),
+            ));
+        }
+        if !tail.is_empty() {
+            let Some(port) = tail.strip_prefix(':') else {
+                return Err(PostmarkError::InvalidConfig(
+                    "base_url has an invalid authority".to_owned(),
+                ));
+            };
+            if port.is_empty() || !port.bytes().all(|byte| byte.is_ascii_digit()) {
+                return Err(PostmarkError::InvalidConfig(
+                    "base_url port must be numeric".to_owned(),
+                ));
+            }
+        }
+    } else if let Some((host, port)) = authority.split_once(':') {
+        if host.is_empty() {
+            return Err(PostmarkError::InvalidConfig(
+                "base_url must name a host before its port".to_owned(),
+            ));
+        }
+        if port.is_empty() || !port.bytes().all(|byte| byte.is_ascii_digit()) {
+            return Err(PostmarkError::InvalidConfig(
+                "base_url port must be numeric".to_owned(),
+            ));
+        }
     }
     Ok(())
 }
@@ -374,10 +431,10 @@ fn payload<'a>(email: &'a Email, message_stream: &'a str) -> PostmarkPayload<'a>
 
 #[derive(Debug, Deserialize)]
 struct PostmarkErrorBody {
-    #[serde(rename = "ErrorCode")]
-    error_code: i64,
-    #[serde(rename = "Message")]
-    message: String,
+    #[serde(default, rename = "ErrorCode")]
+    error_code: Option<i64>,
+    #[serde(default, rename = "Message")]
+    message: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -411,7 +468,7 @@ impl Transport for PostmarkTransport {
             let raw = response.text();
             let parsed = serde_json::from_str::<PostmarkErrorBody>(&raw).ok();
             let (error_code, message) = match parsed {
-                Some(body) => (Some(body.error_code), body.message),
+                Some(body) => (body.error_code, body.message.unwrap_or_else(|| raw.into_owned())),
                 None => (None, raw.into_owned()),
             };
             return Err(laravel::Error::new(

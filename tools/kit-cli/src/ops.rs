@@ -2179,9 +2179,13 @@ pub fn new_app(target_dir: &Path, opts: &NewOptions) -> Result<NewPlan, KitError
 /// else after the SMTP block (`SMTP_EHLO_NAME`), so the file keeps its
 /// mail-settings grouping.
 fn render_postmark_env_example(text: &str) -> String {
+    let has_postmark_token = text.lines().any(|line| {
+        line.trim_end_matches('\r')
+            .starts_with("POSTMARK_TOKEN=")
+    });
     let mut out = String::with_capacity(text.len() + 256);
     let mut driver_replaced = false;
-    let mut block_written = false;
+    let mut block_written = has_postmark_token;
     for line in text.split_inclusive('\n') {
         let trimmed = line.trim_end_matches(['\n', '\r']);
         if !driver_replaced && trimmed == "MAIL_MAILER=log" {
@@ -2198,6 +2202,15 @@ fn render_postmark_env_example(text: &str) -> String {
             out.push_str("# POSTMARK_BASE_URL=https://api.postmarkapp.com\n");
             block_written = true;
         }
+    }
+    if !block_written {
+        if !out.is_empty() && !out.ends_with('\n') {
+            out.push('\n');
+        }
+        out.push_str("\n# Postmark (kit-core). `POSTMARK_TOKEN` is required; one token per stream.\n");
+        out.push_str("POSTMARK_TOKEN=\n");
+        out.push_str("POSTMARK_MESSAGE_STREAM=outbound\n");
+        out.push_str("# POSTMARK_BASE_URL=https://api.postmarkapp.com\n");
     }
     out
 }

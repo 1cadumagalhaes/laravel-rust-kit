@@ -47,6 +47,9 @@ pub const ALL_ALLOWED_VARIABLES: [&str; 7] = [
     "support_email",
 ];
 
+const MAX_SUBJECT_LEN: usize = 200;
+const MAX_BODY_MARKDOWN_LEN: usize = 32_768;
+
 /// TypeScript filenames exported by mail-template DTOs.
 pub const MAIL_TEMPLATE_TYPE_FILES: [&str; 4] = [
     "AdminMailPageProps.ts",
@@ -495,7 +498,7 @@ pub fn render_template(
     let raw_subject = interpolate_raw(subject, variables);
     let clean_subject: String = raw_subject
         .chars()
-        .filter(|ch| !ch.is_control())
+        .filter(|ch| !ch.is_control() && !matches!(ch, '\u{2028}' | '\u{2029}'))
         .collect::<String>()
         .trim()
         .to_owned();
@@ -825,9 +828,40 @@ fn validate_subject(subject: &str) -> Result<String, AdminError> {
             "subject must not be empty".to_owned(),
         ));
     }
-    if trimmed.chars().any(char::is_control) {
+    if trimmed.chars().count() > MAX_SUBJECT_LEN {
+        return Err(AdminError::InvalidInput(format!(
+            "subject must be at most {MAX_SUBJECT_LEN} characters"
+        )));
+    }
+    if trimmed
+        .chars()
+        .any(|ch| ch.is_control() || matches!(ch, '\u{2028}' | '\u{2029}'))
+    {
         return Err(AdminError::InvalidInput(
             "subject must not contain control characters".to_owned(),
+        ));
+    }
+    Ok(trimmed.to_owned())
+}
+
+fn validate_body_markdown(body: &str) -> Result<String, AdminError> {
+    let trimmed = body.trim();
+    if trimmed.is_empty() {
+        return Err(AdminError::InvalidInput(
+            "bodyMarkdown must not be empty".to_owned(),
+        ));
+    }
+    if trimmed.chars().count() > MAX_BODY_MARKDOWN_LEN {
+        return Err(AdminError::InvalidInput(format!(
+            "bodyMarkdown must be at most {MAX_BODY_MARKDOWN_LEN} characters"
+        )));
+    }
+    if trimmed
+        .chars()
+        .any(|ch| ch.is_control() && !matches!(ch, '\n' | '\r' | '\t'))
+    {
+        return Err(AdminError::InvalidInput(
+            "bodyMarkdown must not contain disallowed control characters".to_owned(),
         ));
     }
     Ok(trimmed.to_owned())
@@ -853,7 +887,11 @@ fn validate_recipient_email(raw: &str) -> Result<String, AdminError> {
             "recipient email must contain `@`".to_owned(),
         ));
     };
-    if local.is_empty() || domain.is_empty() || domain.contains('@') {
+    let domain_valid = domain.contains('.')
+        && domain
+            .split('.')
+            .all(|label| !label.is_empty() && !label.starts_with('-') && !label.ends_with('-'));
+    if local.is_empty() || domain.is_empty() || domain.contains('@') || !domain_valid {
         return Err(AdminError::InvalidInput(
             "recipient email is invalid".to_owned(),
         ));
@@ -894,8 +932,8 @@ mod postgres_impl {
         PERM_MAIL_READ, PreviewEmailTemplateInput, RenderedEmail, SUPPORTED_LOCALES,
         SUPPORTED_TEMPLATE_KEYS, SendTestEmailInput, SendTestEmailResultDto,
         UpsertEmailTemplateInput, allowed_variables_for, builtin_default, builtin_defaults,
-        find_unknown_variables, render_template, sample_variables_for, validate_key_and_locale,
-        validate_recipient_email, validate_subject,
+        find_unknown_variables, render_template, sample_variables_for, validate_body_markdown,
+        validate_key_and_locale, validate_recipient_email, validate_subject,
     };
 
     #[derive(Debug, db::FromRow)]
@@ -1081,13 +1119,8 @@ mod postgres_impl {
             let actor_id = require_platform_admin(actor, PERM_MAIL_MANAGE)?;
             let (key, locale) = validate_key_and_locale(&input.template_key, &input.locale)?;
             let subject = validate_subject(&input.subject)?;
-            let body_markdown = input.body_markdown.trim();
-            if body_markdown.is_empty() {
-                return Err(AdminError::InvalidInput(
-                    "bodyMarkdown must not be empty".to_owned(),
-                ));
-            }
-            let unknown = find_unknown_variables(key, &subject, body_markdown)?;
+            let body_owned = validate_body_markdown(&input.body_markdown)?;
+            let unknown = find_unknown_variables(key, &subject, &body_owned)?;
             if !unknown.is_empty() {
                 return Err(AdminError::InvalidInput(format!(
                     "unknown template variables: {}",
@@ -1100,7 +1133,6 @@ mod postgres_impl {
             let updated_by = actor_id.as_uuid();
             let key_owned = key.to_owned();
             let locale_owned = locale.to_owned();
-            let body_owned = body_markdown.to_owned();
             let target_id = format!("{key}:{locale}");
 
             let (row, event) = with_platform_admin_tx(actor, async |tx| {
@@ -1197,11 +1229,16 @@ mod postgres_impl {
                 .as_deref()
                 .or_else(|| stored.as_ref().map(|row| row.subject.as_str()))
                 .unwrap_or(default.subject);
-            let body_markdown = input
-                .body_markdown
-                .as_deref()
-                .or_else(|| stored.as_ref().map(|row| row.body_markdown.as_str()))
-                .unwrap_or(default.body_markdown);
+            let body_markdown = match input.body_markdown.as_deref() {
+                Some(custom) => {
+                    let _ = validate_body_markdown(custom)?;
+                    custom
+                }
+                None => stored
+                    .as_ref()
+                    .map(|row| row.body_markdown.as_str())
+                    .unwrap_or(default.body_markdown),
+            };
 
             let unknown = find_unknown_variables(key, subject, body_markdown)?;
             if !unknown.is_empty() {
@@ -1226,13 +1263,7 @@ mod postgres_impl {
                 .text(rendered.text.as_str())
                 .html(rendered.html.as_str());
 
-            let sent = laravel::mail::to(to.as_str())
-                .send(message)
-                .await
-                .map_err(|error| AdminError::Database(format!("mail delivery failed: {error}")))?;
-            let message_id = sent.id().map(ToOwned::to_owned);
             let target_id = format!("{key}:{locale}");
-
             emit_admin_audit(
                 self.audit.as_ref(),
                 actor_id,
@@ -1244,10 +1275,15 @@ mod postgres_impl {
                     "template_key": key,
                     "locale": locale,
                     "to": to,
-                    "message_id": message_id,
                 }),
             )
             .await?;
+
+            let sent = laravel::mail::to(to.as_str())
+                .send(message)
+                .await
+                .map_err(|error| AdminError::Database(format!("mail delivery failed: {error}")))?;
+            let message_id = sent.id().map(ToOwned::to_owned);
 
             Ok(SendTestEmailResultDto {
                 to,
@@ -1732,6 +1768,28 @@ mod tests {
             .expect("result");
         assert!(result.contains("messageId: string | null"), "{result}");
     }
+
+    #[test]
+    fn validation_hardening_rejects_nul_oversized_unicode_separators_and_bad_domains() {
+        assert!(validate_body_markdown("hello\0world").is_err());
+        assert!(validate_body_markdown("hello\nworld\t!").is_ok());
+        assert!(validate_body_markdown(&"a".repeat(MAX_BODY_MARKDOWN_LEN + 1)).is_err());
+
+        assert!(validate_subject(&"s".repeat(MAX_SUBJECT_LEN + 1)).is_err());
+        assert!(validate_subject("hi\u{2028}there").is_err());
+        assert!(validate_subject("hi\u{2029}there").is_err());
+
+        let vars = BTreeMap::from([("user_name".to_owned(), "Ada\u{2028}Lovelace\u{2029}!".to_owned())]);
+        let rendered = render_template("welcome", "Hi {{user_name}}", "Body", &vars).expect("render");
+        assert!(!rendered.subject.contains('\u{2028}'));
+        assert!(!rendered.subject.contains('\u{2029}'));
+        assert_eq!(rendered.subject, "Hi AdaLovelace!");
+
+        for bad in ["a@b", "a@-x.test", "a@x-.test", "a@.test", "a@test."] {
+            assert!(validate_recipient_email(bad).is_err(), "{bad:?} must be rejected");
+        }
+        assert!(validate_recipient_email("ada@example.test").is_ok());
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -1760,6 +1818,7 @@ mod pg_tests {
     };
 
     const TEST_DB: &str = "kit_admin_mail_templates_test";
+    static PG_TEST_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
     fn pg_port() -> String {
         std::env::var("KIT_PG_PORT")
@@ -1894,6 +1953,7 @@ mod pg_tests {
     #[tokio::test]
     #[ignore = "requires PostgreSQL on KIT_PG_PORT"]
     async fn rls_enforces_admin_writes_and_enabled_only_runtime_reads() {
+        let _guard = PG_TEST_LOCK.lock().await;
         let app = test_app();
         setup_db(&app).await;
 
@@ -2051,6 +2111,7 @@ mod pg_tests {
     #[tokio::test]
     #[ignore = "requires PostgreSQL on KIT_PG_PORT"]
     async fn service_authz_upsert_audit_preview_and_test_send() {
+        let _guard = PG_TEST_LOCK.lock().await;
         let app = test_app();
         setup_db(&app).await;
 
