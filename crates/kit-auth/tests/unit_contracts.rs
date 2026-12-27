@@ -858,6 +858,7 @@ async fn provider_boot_fails_closed_for_unregistered_custom_mail_driver() {
         smtp: None,
         resend_api_key: None,
         ses_region: None,
+        postmark_token: None,
     };
     let provider = kit_auth::AuthServiceProvider::new()
         .with_config(valid_config())

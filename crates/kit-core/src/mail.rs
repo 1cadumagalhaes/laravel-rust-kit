@@ -25,6 +25,8 @@ pub enum AuthMailDriver {
     Ses,
     /// SMTP (implemented by `kit-mail-smtp`).
     Smtp,
+    /// Postmark (implemented by [`crate::mail_postmark`]).
+    Postmark,
     /// A custom mailer name configured by the application.
     Custom(String),
 }
@@ -38,6 +40,7 @@ impl AuthMailDriver {
             Self::Resend => "resend",
             Self::Ses => "ses",
             Self::Smtp => "smtp",
+            Self::Postmark => crate::mail_postmark::POSTMARK_DRIVER_NAME,
             Self::Custom(name) => name.as_str(),
         }
     }
@@ -392,10 +395,24 @@ mod tests {
         assert_eq!(AuthMailDriver::Resend.mailer_name(), "resend");
         assert_eq!(AuthMailDriver::Ses.mailer_name(), "ses");
         assert_eq!(AuthMailDriver::Smtp.mailer_name(), "smtp");
+        assert_eq!(AuthMailDriver::Postmark.mailer_name(), "postmark");
         assert_eq!(
-            AuthMailDriver::Custom("postmark".to_owned()).mailer_name(),
-            "postmark"
+            AuthMailDriver::Custom("mailgun".to_owned()).mailer_name(),
+            "mailgun"
         );
+    }
+
+    #[test]
+    fn postmark_driver_serializes_as_postmark() {
+        let json = serde_json::to_string(&AuthMailDriver::Postmark).unwrap();
+        assert_eq!(json, "\"postmark\"");
+        let parsed: AuthMailDriver = serde_json::from_str("\"postmark\"").unwrap();
+        assert_eq!(parsed, AuthMailDriver::Postmark);
+
+        // `Custom` keeps the tagged form, so a caller cannot smuggle a built-in
+        // driver name past the `Custom` arm.
+        let custom = serde_json::to_string(&AuthMailDriver::Custom("mailgun".to_owned())).unwrap();
+        assert_eq!(custom, "{\"custom\":\"mailgun\"}");
     }
 
     #[test]
@@ -420,7 +437,7 @@ mod tests {
             assert!(config.validate().is_err(), "{invalid:?} must be rejected");
         }
 
-        for invalid_custom in ["", "   ", "\t", "post mark", "postmark\n", "post\0mark"] {
+        for invalid_custom in ["", "   ", "\t", "mail gun", "mailgun\n", "mail\0gun"] {
             let config = AuthMailConfig::new(
                 AuthMailDriver::Custom(invalid_custom.to_owned()),
                 "auth@example.test",
@@ -455,7 +472,7 @@ mod tests {
         }
 
         let custom = AuthMailConfig::new(
-            AuthMailDriver::Custom("postmark".to_owned()),
+            AuthMailDriver::Custom("mailgun".to_owned()),
             "auth@example.test",
         );
         assert!(custom.validate().is_ok());
