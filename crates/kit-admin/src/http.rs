@@ -21,7 +21,7 @@ use uuid::Uuid;
 
 use crate::authz::{
     PERM_BILLING_MANAGE, PERM_FLAGS_MANAGE, PERM_FLAGS_READ, PERM_JOBS_MANAGE, PERM_LEADS_EXPORT,
-    PERM_USERS_MANAGE, require_platform_admin,
+    PERM_LEADS_READ, PERM_USERS_MANAGE, require_platform_admin,
 };
 use crate::dto::{AccountsFilter, AuditFilter, BillingFilter, JobsFilter, LeadsFilter, UsersFilter};
 use crate::error::AdminError;
@@ -279,7 +279,7 @@ async fn jobs_index(service: Inject<AdminService>, request: Request) -> Response
 }
 
 async fn leads_index(service: Inject<AdminService>, request: Request) -> Response {
-    let actor = match require_actor(&request) {
+    let actor = match require_admin(&request, PERM_LEADS_READ) {
         Ok(actor) => actor,
         Err(response) => return response,
     };

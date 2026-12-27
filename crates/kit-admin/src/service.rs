@@ -2026,14 +2026,17 @@ pub fn escape_ilike_pattern(raw: &str) -> String {
 
 /// Neutralize one CSV cell against spreadsheet formula injection.
 ///
-/// A cell that a spreadsheet would evaluate (`=`, `+`, `-`, `@`, or a control
-/// character hiding one of them) is prefixed with `'`, so the value is shown
-/// as text instead of run as a formula.
+/// A cell that a spreadsheet would evaluate (`=`, `+`, `-`, `@`, or leading
+/// control characters, Unicode whitespace, or a UTF-8 BOM hiding one of them)
+/// is prefixed with `'`, so the value is shown as text instead of run as a
+/// formula.
 #[must_use]
 pub fn sanitize_csv_cell(raw: &str) -> String {
-    let leading_control_stripped = raw.trim_start_matches(|character: char| character.is_control());
+    let leading_stripped = raw.trim_start_matches(|character: char| {
+        character.is_control() || character.is_whitespace() || character == '\u{FEFF}'
+    });
     if raw.starts_with(CSV_INJECTION_PREFIXES)
-        || leading_control_stripped.starts_with(CSV_INJECTION_PREFIXES)
+        || leading_stripped.starts_with(CSV_INJECTION_PREFIXES)
     {
         format!("'{raw}")
     } else {
@@ -2058,7 +2061,21 @@ mod tests {
 
     #[test]
     fn csv_formula_prefixes_are_neutralized() {
-        for raw in ["=SUM(A1)", "+cmd", "-1+1", "@SUM", "\t=1", "\r=1", "\u{1}=1"] {
+        for raw in [
+            "=SUM(A1)",
+            "+cmd",
+            "-1+1",
+            "@SUM",
+            "\t=1",
+            "\r=1",
+            "\u{1}=1",
+            " =SUM(A1)",
+            " +cmd",
+            " \t=1",
+            "\u{00A0}=1",
+            "\u{FEFF}=SUM(A1)",
+            "\n=1",
+        ] {
             let sanitized = sanitize_csv_cell(raw);
             assert!(sanitized.starts_with('\''), "{raw:?} -> {sanitized:?}");
         }

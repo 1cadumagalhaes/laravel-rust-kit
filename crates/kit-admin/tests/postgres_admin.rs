@@ -3413,6 +3413,33 @@ async fn test_27_public_leads_page_filters_and_csv_export() {
             .await;
         assert_eq!(without_leads_read.status(), StatusCode::FORBIDDEN);
 
+        let without_leads_read_invalid_query = app
+            .get("/admin/leads?page=0")
+            .header("x-test-user-id", admin_header())
+            .header("x-test-platform-admin", "true")
+            .header("x-test-permissions", PERM_AUDIT_READ)
+            .header("x-inertia", "true")
+            .await;
+        assert_eq!(
+            without_leads_read_invalid_query.status(),
+            StatusCode::FORBIDDEN,
+            "authorization must run before query validation on /admin/leads"
+        );
+
+        let tenant_owner_invalid_query = app
+            .get("/admin/leads?page=0")
+            .header("x-test-user-id", user_id(OWNER_SEED).to_string())
+            .header("x-test-permissions", PERMISSIONS_ALL)
+            .header("x-test-account-id", account_id(ACCOUNT_ONE).to_string())
+            .header("x-test-role", "owner")
+            .header("x-inertia", "true")
+            .await;
+        assert_eq!(
+            tenant_owner_invalid_query.status(),
+            StatusCode::FORBIDDEN,
+            "non-admin callers sending invalid query params must get 403, not 400"
+        );
+
         let reader_only = app
             .get("/admin/leads")
             .header("x-test-user-id", admin_header())
