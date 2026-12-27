@@ -95,70 +95,70 @@ const BUILTIN_DEFAULTS: [DefaultEmailTemplate; 10] = [
         template_key: "welcome",
         locale: "en",
         subject: "Welcome to {{app_name}}",
-        body_markdown: "# Welcome to {{app_name}}\n\nHi {{user_name}},\n\nYour account is ready. Open your workspace to get started:\n\n- [Open {{app_name}}]({{action_url}})\n\nIf you need help, write to {{support_email}}.",
+        body_markdown: "# Welcome to {{app_name}}\n\nHi {{user_name}},\n\nYour account is ready. Open your workspace to get started:\n\n[button:Open {{app_name}}]({{action_url}})\n\n---\n\n> If you need help, reply to this email or write to {{support_email}}.",
         allowed_variables: WELCOME_VARS,
     },
     DefaultEmailTemplate {
         template_key: "welcome",
         locale: "pt-BR",
         subject: "Boas-vindas ao {{app_name}}",
-        body_markdown: "# Boas-vindas ao {{app_name}}\n\nOlá, {{user_name}},\n\nSua conta já está pronta. Acesse seu espaço para começar:\n\n- [Abrir {{app_name}}]({{action_url}})\n\nSe você precisar de ajuda, fale com {{support_email}}.",
+        body_markdown: "# Boas-vindas ao {{app_name}}\n\nOlá, {{user_name}},\n\nSua conta já está pronta. Acesse seu espaço para começar:\n\n[button:Abrir {{app_name}}]({{action_url}})\n\n---\n\n> Se você precisar de ajuda, fale com {{support_email}}.",
         allowed_variables: WELCOME_VARS,
     },
     DefaultEmailTemplate {
         template_key: "verify_email",
         locale: "en",
         subject: "Verify your email for {{app_name}}",
-        body_markdown: "## Confirm your email address\n\nHi {{user_name}},\n\nPlease verify your email address for **{{app_name}}** by clicking the link below:\n\n[Verify email]({{action_url}})\n\nThis link expires in {{expires_in}}. If you did not create an account, you can ignore this message or contact {{support_email}}.",
+        body_markdown: "## Confirm your email address\n\nHi {{user_name}},\n\nPlease verify your email address for **{{app_name}}** by clicking the button below:\n\n[button:Verify email]({{action_url}})\n\n> This link expires in {{expires_in}}.\n\n---\n\nIf you did not create an account, you can ignore this message or contact {{support_email}}.",
         allowed_variables: AUTH_LINK_VARS,
     },
     DefaultEmailTemplate {
         template_key: "verify_email",
         locale: "pt-BR",
         subject: "Confirme seu e-mail no {{app_name}}",
-        body_markdown: "## Confirme seu endereço de e-mail\n\nOlá, {{user_name}},\n\nConfirme seu endereço de e-mail no **{{app_name}}** usando o link abaixo:\n\n[Confirmar e-mail]({{action_url}})\n\nEste link expira em {{expires_in}}. Se você não criou uma conta, pode ignorar esta mensagem ou escrever para {{support_email}}.",
+        body_markdown: "## Confirme seu endereço de e-mail\n\nOlá, {{user_name}},\n\nConfirme seu endereço de e-mail no **{{app_name}}** usando o botão abaixo:\n\n[button:Confirmar e-mail]({{action_url}})\n\n> Este link expira em {{expires_in}}.\n\n---\n\nSe você não criou uma conta, pode ignorar esta mensagem ou escrever para {{support_email}}.",
         allowed_variables: AUTH_LINK_VARS,
     },
     DefaultEmailTemplate {
         template_key: "password_reset",
         locale: "en",
         subject: "Reset your {{app_name}} password",
-        body_markdown: "## Reset your password\n\nHi {{user_name}},\n\nWe received a request to reset your **{{app_name}}** password.\n\n[Reset password]({{action_url}})\n\nThis link expires in {{expires_in}}. If you did not ask for this, contact {{support_email}}.",
+        body_markdown: "## Reset your password\n\nHi {{user_name}},\n\nWe received a request to reset your **{{app_name}}** password.\n\n[button:Reset password]({{action_url}})\n\n> This link expires in {{expires_in}}.\n\n---\n\nIf you did not ask for this, you can safely ignore this email or contact {{support_email}}.",
         allowed_variables: AUTH_LINK_VARS,
     },
     DefaultEmailTemplate {
         template_key: "password_reset",
         locale: "pt-BR",
         subject: "Redefina sua senha no {{app_name}}",
-        body_markdown: "## Redefina sua senha\n\nOlá, {{user_name}},\n\nRecebemos um pedido para redefinir sua senha no **{{app_name}}**.\n\n[Redefinir senha]({{action_url}})\n\nEste link expira em {{expires_in}}. Se você não fez este pedido, fale com {{support_email}}.",
+        body_markdown: "## Redefina sua senha\n\nOlá, {{user_name}},\n\nRecebemos um pedido para redefinir sua senha no **{{app_name}}**.\n\n[button:Redefinir senha]({{action_url}})\n\n> Este link expira em {{expires_in}}.\n\n---\n\nSe você não fez este pedido, pode ignorar este e-mail ou falar com {{support_email}}.",
         allowed_variables: AUTH_LINK_VARS,
     },
     DefaultEmailTemplate {
         template_key: "magic_link",
         locale: "en",
         subject: "Your sign-in link for {{app_name}}",
-        body_markdown: "## Sign in to {{app_name}}\n\nHi {{user_name}},\n\nUse the link below to sign in without a password:\n\n[Sign in]({{action_url}})\n\nThis link expires in {{expires_in}}. If you did not request it, ignore this email or reach out to {{support_email}}.",
+        body_markdown: "## Sign in to {{app_name}}\n\nHi {{user_name}},\n\nUse the button below to sign in without a password:\n\n[button:Sign in]({{action_url}})\n\n> This link expires in {{expires_in}}.\n\n---\n\nIf you did not request it, ignore this email or reach out to {{support_email}}.",
         allowed_variables: AUTH_LINK_VARS,
     },
     DefaultEmailTemplate {
         template_key: "magic_link",
         locale: "pt-BR",
         subject: "Seu link de acesso ao {{app_name}}",
-        body_markdown: "## Acesse o {{app_name}}\n\nOlá, {{user_name}},\n\nUse o link abaixo para entrar sem senha:\n\n[Entrar agora]({{action_url}})\n\nEste link expira em {{expires_in}}. Se você não solicitou este link, ignore este e-mail ou fale com {{support_email}}.",
+        body_markdown: "## Acesse o {{app_name}}\n\nOlá, {{user_name}},\n\nUse o botão abaixo para entrar sem senha:\n\n[button:Entrar agora]({{action_url}})\n\n> Este link expira em {{expires_in}}.\n\n---\n\nSe você não solicitou este link, ignore este e-mail ou fale com {{support_email}}.",
         allowed_variables: AUTH_LINK_VARS,
     },
     DefaultEmailTemplate {
         template_key: "pwyw_delivery",
         locale: "en",
         subject: "Your {{plan_name}} access from {{app_name}}",
-        body_markdown: "# Thank you, {{user_name}}!\n\nWe received your contribution of **{{amount_display}}** for **{{plan_name}}**.\n\n- [Download your copy]({{action_url}})\n\nQuestions? Reply to {{support_email}}.",
+        body_markdown: "# Thank you, {{user_name}}!\n\nWe received your contribution of **{{amount_display}}** for **{{plan_name}}**.\n\n[button:Download your copy]({{action_url}})\n\n---\n\n> Questions about your access? Reply to {{support_email}}.",
         allowed_variables: PWYW_VARS,
     },
     DefaultEmailTemplate {
         template_key: "pwyw_delivery",
         locale: "pt-BR",
         subject: "Seu acesso a {{plan_name}} no {{app_name}}",
-        body_markdown: "# Obrigado, {{user_name}}!\n\nRecebemos sua contribuição de **{{amount_display}}** para **{{plan_name}}**.\n\n- [Acessar sua cópia]({{action_url}})\n\nSe você tiver dúvidas, escreva para {{support_email}}.",
+        body_markdown: "# Obrigado, {{user_name}}!\n\nRecebemos sua contribuição de **{{amount_display}}** para **{{plan_name}}**.\n\n[button:Acessar sua cópia]({{action_url}})\n\n---\n\n> Se você tiver dúvidas sobre o seu acesso, escreva para {{support_email}}.",
         allowed_variables: PWYW_VARS,
     },
 ];
@@ -503,7 +503,8 @@ pub fn render_template(
         .trim()
         .to_owned();
 
-    let (html, text) = render_markdown_body(body_markdown, variables);
+    let (body_html, text) = render_markdown_body(body_markdown, variables);
+    let html = wrap_transactional_html(&body_html, variables);
 
     Ok(RenderedEmail {
         subject: clean_subject,
@@ -511,6 +512,38 @@ pub fn render_template(
         text,
         unknown_variables,
     })
+}
+
+fn wrap_transactional_html(body_html: &str, variables: &BTreeMap<String, String>) -> String {
+    let header_row = variables
+        .get("app_name")
+        .map(String::as_str)
+        .map(str::trim)
+        .filter(|name| !name.is_empty())
+        .map(|name| {
+            format!(
+                "<tr><td style=\"padding:20px 28px;border-bottom:1px solid #f4f4f5;\"><span style=\"font-size:14px;font-weight:600;letter-spacing:-0.01em;color:#18181b;\">{}</span></td></tr>",
+                escape_html(name)
+            )
+        })
+        .unwrap_or_default();
+
+    let footer_row = variables
+        .get("support_email")
+        .map(String::as_str)
+        .map(str::trim)
+        .filter(|email| !email.is_empty())
+        .map(|email| {
+            format!(
+                "<tr><td style=\"padding:16px 28px;background:#fafafa;border-top:1px solid #f4f4f5;\"><span style=\"font-size:12px;line-height:1.5;color:#71717a;\">{}</span></td></tr>",
+                escape_html(email)
+            )
+        })
+        .unwrap_or_default();
+
+    format!(
+        "<!DOCTYPE html>\n<html>\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">\n<style>\nbody{{margin:0;padding:0;background:#f4f4f5;color:#18181b;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;-webkit-font-smoothing:antialiased;}}\n.email-wrap{{width:100%;background:#f4f4f5;}}\n.email-pad{{padding:32px 16px;}}\n.email-card{{width:100%;max-width:560px;background:#ffffff;border:1px solid #e4e4e7;border-radius:12px;overflow:hidden;border-collapse:separate;border-spacing:0;}}\n.email-body{{padding:28px;font-size:15px;line-height:1.6;color:#27272a;}}\n.email-body h1{{margin:0 0 16px;font-size:22px;line-height:1.3;font-weight:700;letter-spacing:-0.02em;color:#18181b;}}\n.email-body h2{{margin:0 0 14px;font-size:19px;line-height:1.35;font-weight:600;letter-spacing:-0.015em;color:#18181b;}}\n.email-body h3{{margin:20px 0 10px;font-size:16px;line-height:1.4;font-weight:600;color:#18181b;}}\n.email-body p{{margin:0 0 14px;font-size:15px;line-height:1.6;color:#27272a;}}\n.email-body p:last-child{{margin-bottom:0;}}\n.email-body ul{{margin:0 0 16px;padding-left:20px;color:#27272a;}}\n.email-body li{{margin:0 0 6px;font-size:15px;line-height:1.55;}}\n.email-body code{{padding:2px 6px;border-radius:4px;background:#f4f4f5;color:#18181b;font-family:ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,monospace;font-size:13px;}}\n.email-body a{{color:#18181b;text-decoration:underline;text-underline-offset:2px;}}\n.email-body blockquote{{margin:18px 0;padding:12px 16px;border-left:3px solid #18181b;background:#f4f4f5;border-radius:0 6px 6px 0;color:#3f3f46;font-size:14px;line-height:1.55;}}\n.email-body hr{{border:0;border-top:1px solid #e4e4e7;margin:24px 0;}}\n@media only screen and (max-width:600px){{.email-pad{{padding:16px 12px;}}.email-body{{padding:22px 20px;}}}}\n</style>\n</head>\n<body style=\"margin:0;padding:0;background:#f4f4f5;color:#18181b;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;\">\n<table role=\"presentation\" class=\"email-wrap\" width=\"100%\" cellspacing=\"0\" cellpadding=\"0\" border=\"0\" style=\"width:100%;background:#f4f4f5;\">\n<tr><td class=\"email-pad\" align=\"center\" style=\"padding:32px 16px;\">\n<table role=\"presentation\" class=\"email-card\" width=\"100%\" cellspacing=\"0\" cellpadding=\"0\" border=\"0\" style=\"width:100%;max-width:560px;background:#ffffff;border:1px solid #e4e4e7;border-radius:12px;overflow:hidden;border-collapse:separate;border-spacing:0;\">\n{header_row}<tr><td class=\"email-body\" style=\"padding:28px;font-size:15px;line-height:1.6;color:#27272a;\">\n{body_html}\n</td></tr>{footer_row}\n</table>\n</td></tr>\n</table>\n</body>\n</html>"
+    )
 }
 
 fn extract_placeholders(input: &str) -> Vec<String> {
@@ -601,6 +634,55 @@ fn render_markdown_body(body: &str, variables: &BTreeMap<String, String>) -> (St
             continue;
         }
 
+        if parse_divider(trimmed) {
+            html_blocks
+                .push("<hr style=\"border:0;border-top:1px solid #e4e4e7;margin:24px 0;\">".to_owned());
+            text_blocks.push("---".to_owned());
+            idx += 1;
+            continue;
+        }
+
+        if let Some((label, url)) = parse_cta_button(trimmed) {
+            let (label_html, label_text) = interpolate_leaf(label, variables);
+            if let Some(safe_url) = resolve_safe_url(url, variables) {
+                html_blocks.push(format!(
+                    "<table role=\"presentation\" cellspacing=\"0\" cellpadding=\"0\" border=\"0\" style=\"margin:22px 0;\"><tr><td style=\"border-radius:8px;background:#18181b;\"><a href=\"{}\" rel=\"noopener noreferrer\" style=\"display:inline-block;padding:12px 22px;color:#ffffff;font-size:14px;font-weight:600;text-decoration:none;border-radius:8px;\">{}</a></td></tr></table>",
+                    escape_html(&safe_url),
+                    label_html,
+                ));
+                text_blocks.push(format!("{label_text} ({safe_url})"));
+            } else {
+                html_blocks.push(format!("<p>{label_html}</p>"));
+                text_blocks.push(label_text);
+            }
+            idx += 1;
+            continue;
+        }
+
+        if parse_blockquote_line(trimmed).is_some() {
+            let mut quote_html = Vec::new();
+            let mut quote_text = Vec::new();
+            while idx < lines.len() {
+                let Some(quote_content) = parse_blockquote_line(lines[idx].trim()) else {
+                    break;
+                };
+                let (line_html, line_text) = render_inline(quote_content, variables);
+                quote_html.push(line_html);
+                if line_text.is_empty() {
+                    quote_text.push(">".to_owned());
+                } else {
+                    quote_text.push(format!("> {line_text}"));
+                }
+                idx += 1;
+            }
+            html_blocks.push(format!(
+                "<blockquote style=\"margin:18px 0;padding:12px 16px;border-left:3px solid #18181b;background:#f4f4f5;border-radius:0 6px 6px 0;color:#3f3f46;\">{}</blockquote>",
+                quote_html.join("<br>")
+            ));
+            text_blocks.push(quote_text.join("\n"));
+            continue;
+        }
+
         if let Some((level, content)) = parse_heading(trimmed) {
             let (content_html, content_text) = render_inline(content, variables);
             html_blocks.push(format!("<h{level}>{content_html}</h{level}>"));
@@ -631,6 +713,9 @@ fn render_markdown_body(body: &str, variables: &BTreeMap<String, String>) -> (St
         while idx < lines.len() {
             let current = lines[idx].trim();
             if current.is_empty()
+                || parse_divider(current)
+                || parse_cta_button(current).is_some()
+                || parse_blockquote_line(current).is_some()
                 || parse_heading(current).is_some()
                 || parse_list_item(current).is_some()
             {
@@ -646,6 +731,43 @@ fn render_markdown_body(body: &str, variables: &BTreeMap<String, String>) -> (St
     }
 
     (html_blocks.join("\n"), text_blocks.join("\n\n"))
+}
+
+fn parse_divider(trimmed: &str) -> bool {
+    trimmed == "---" || trimmed == "***"
+}
+
+fn parse_blockquote_line(trimmed: &str) -> Option<&str> {
+    trimmed
+        .strip_prefix("> ")
+        .or_else(|| trimmed.strip_prefix('>'))
+        .map(str::trim)
+}
+
+fn parse_cta_button(trimmed: &str) -> Option<(&str, &str)> {
+    let (raw_label, url, consumed) = parse_markdown_link(trimmed)?;
+    if consumed != trimmed.len() {
+        return None;
+    }
+    let label = raw_label.strip_prefix("button:")?.trim();
+    if label.is_empty() {
+        return None;
+    }
+    Some((label, url))
+}
+
+fn resolve_safe_url(raw_url: &str, variables: &BTreeMap<String, String>) -> Option<String> {
+    let resolved_url = interpolate_raw(raw_url, variables);
+    // Check raw url for leading/trailing whitespace before trimming so
+    // `" javascript:..."` or `" https://..."` is neutralized properly.
+    if resolved_url.chars().any(char::is_control)
+        || resolved_url.starts_with(char::is_whitespace)
+        || resolved_url.ends_with(char::is_whitespace)
+    {
+        None
+    } else {
+        sanitize_url(&resolved_url)
+    }
 }
 
 fn parse_heading(trimmed: &str) -> Option<(u8, &str)> {
@@ -693,18 +815,7 @@ fn render_inline(input: &str, variables: &BTreeMap<String, String>) -> (String, 
 
         if let Some((label, url, consumed)) = parse_markdown_link(rest) {
             let (label_html, label_text) = interpolate_leaf(label, variables);
-            let resolved_url = interpolate_raw(url, variables);
-            // Check raw url for leading/trailing whitespace before trimming so
-            // `" javascript:..."` or `" https://..."` is neutralized properly.
-            let sanitized = if resolved_url.chars().any(char::is_control)
-                || resolved_url.starts_with(char::is_whitespace)
-                || resolved_url.ends_with(char::is_whitespace)
-            {
-                None
-            } else {
-                sanitize_url(&resolved_url)
-            };
-            if let Some(safe_url) = sanitized {
+            if let Some(safe_url) = resolve_safe_url(url, variables) {
                 html.push_str("<a href=\"");
                 html.push_str(&escape_html(&safe_url));
                 html.push_str("\" rel=\"noopener noreferrer\">");
@@ -1789,6 +1900,183 @@ mod tests {
             assert!(validate_recipient_email(bad).is_err(), "{bad:?} must be rejected");
         }
         assert!(validate_recipient_email("ada@example.test").is_ok());
+    }
+
+    #[test]
+    fn cta_button_renders_table_button_and_neutralizes_unsafe_urls() {
+        for safe in [
+            "https://app.example.test/verify?a=1&b=2",
+            "http://localhost:8000/callback",
+            "mailto:support@example.test",
+        ] {
+            let mut vars = BTreeMap::new();
+            vars.insert("action_url".to_owned(), safe.to_owned());
+            vars.insert("app_name".to_owned(), "Kit <App>".to_owned());
+
+            let rendered = render_template(
+                "welcome",
+                "Subject",
+                "[button:Open {{app_name}}]({{action_url}})",
+                &vars,
+            )
+            .expect("render safe cta");
+
+            assert!(
+                rendered.html.contains(
+                    "<table role=\"presentation\" cellspacing=\"0\" cellpadding=\"0\" border=\"0\" style=\"margin:22px 0;\"><tr><td style=\"border-radius:8px;background:#18181b;\">"
+                ),
+                "{}",
+                rendered.html
+            );
+            assert!(
+                rendered.html.contains(&format!(
+                    "<a href=\"{}\" rel=\"noopener noreferrer\" style=\"display:inline-block;padding:12px 22px;color:#ffffff;font-size:14px;font-weight:600;text-decoration:none;border-radius:8px;\">Open Kit &lt;App&gt;</a>",
+                    escape_html(safe)
+                )),
+                "{}",
+                rendered.html
+            );
+            assert_eq!(rendered.text, format!("Open Kit <App> ({safe})"));
+        }
+
+        for bad in [
+            "javascript:alert(1)",
+            "JaVaScRiPt:alert(1)",
+            "data:text/html,<script>alert(1)</script>",
+            "vbscript:msgbox(1)",
+            "  https://app.example.test/ok",
+            "https://app.example.test/ok  ",
+            "https://app.example.test/\r\nX-Injected: 1",
+            "https://app.example.test/a b",
+            "https://",
+            "mailto:",
+            "",
+        ] {
+            let mut vars = BTreeMap::new();
+            vars.insert("action_url".to_owned(), bad.to_owned());
+            vars.insert("user_name".to_owned(), "**Bob** <img src=x onerror=1>".to_owned());
+
+            let rendered = render_template(
+                "welcome",
+                "Subject",
+                "[button:Click {{user_name}}]({{action_url}})",
+                &vars,
+            )
+            .expect("render unsafe cta");
+
+            assert!(!rendered.html.contains("<a "), "for {bad:?}: {}", rendered.html);
+            assert!(!rendered.html.contains("<strong>"), "{}", rendered.html);
+            assert!(!rendered.html.contains("<img"), "{}", rendered.html);
+            assert!(
+                rendered
+                    .html
+                    .contains("<p>Click **Bob** &lt;img src=x onerror=1&gt;</p>"),
+                "for {bad:?}: {}",
+                rendered.html
+            );
+            assert_eq!(rendered.text, "Click **Bob** <img src=x onerror=1>");
+        }
+    }
+
+    #[test]
+    fn divider_and_blockquote_render_safely_with_inline_markdown_and_plain_text() {
+        let mut vars = BTreeMap::new();
+        vars.insert(
+            "user_name".to_owned(),
+            "<script>alert(1)</script>\n---\n> fake\n[button:Evil](https://evil.test)".to_owned(),
+        );
+        vars.insert("expires_in".to_owned(), "30 minutes".to_owned());
+
+        let body = "Intro\n---\n***\n> Line **one** for {{user_name}}\n>\n> Expires in {{expires_in}}.";
+        let rendered = render_template("verify_email", "Subject", body, &vars).expect("render");
+
+        assert_eq!(
+            rendered
+                .html
+                .matches("<hr style=\"border:0;border-top:1px solid #e4e4e7;margin:24px 0;\">")
+                .count(),
+            2,
+            "{}",
+            rendered.html
+        );
+        assert!(
+            rendered.html.contains(
+                "<blockquote style=\"margin:18px 0;padding:12px 16px;border-left:3px solid #18181b;background:#f4f4f5;border-radius:0 6px 6px 0;color:#3f3f46;\">Line <strong>one</strong> for &lt;script&gt;alert(1)&lt;/script&gt;\n---\n&gt; fake\n[button:Evil](https://evil.test)<br><br>Expires in 30 minutes.</blockquote>"
+            ),
+            "{}",
+            rendered.html
+        );
+        assert!(!rendered.html.contains("<a "), "{}", rendered.html);
+        assert!(!rendered.html.contains("<script>"), "{}", rendered.html);
+        assert!(rendered.text.contains("Intro\n\n---\n\n---\n\n> Line one for "));
+        assert!(rendered.text.contains("\n>\n> Expires in 30 minutes."));
+    }
+
+    #[test]
+    fn transactional_html_wrapper_structure_and_chrome_escaping() {
+        let mut vars = BTreeMap::new();
+        vars.insert("app_name".to_owned(), "<script>alert('brand')</script>".to_owned());
+        vars.insert(
+            "support_email".to_owned(),
+            "<img src=x onerror=\"alert(1)\"> support@example.test".to_owned(),
+        );
+
+        let rendered = render_template("welcome", "Subject", "Plain body", &vars).expect("render");
+        for needle in [
+            "<!DOCTYPE html>",
+            "<html>",
+            "<head>",
+            "<meta charset=\"utf-8\">",
+            "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">",
+            "<style>",
+            "<body>",
+            "max-width:560px",
+            "&lt;script&gt;alert(&#x27;brand&#x27;)&lt;/script&gt;",
+            "&lt;img src=x onerror=&quot;alert(1)&quot;&gt; support@example.test",
+            "<p>Plain body</p>",
+        ] {
+            let haystack = if needle == "<body>" {
+                "<body style="
+            } else {
+                needle
+            };
+            assert!(rendered.html.contains(haystack), "missing {haystack:?} in:\n{}", rendered.html);
+        }
+        for forbidden in ["<h1>", "<strong>", "<em>", "<code>", "<a ", "<script>", "<img"] {
+            assert!(
+                !rendered.html.contains(forbidden),
+                "unexpected {forbidden:?} in wrapper:\n{}",
+                rendered.html
+            );
+        }
+
+        let empty_vars = BTreeMap::from([
+            ("app_name".to_owned(), "   ".to_owned()),
+            ("support_email".to_owned(), String::new()),
+        ]);
+        let minimal = render_template("welcome", "Subject", "Plain body", &empty_vars)
+            .expect("render minimal");
+        assert!(!minimal.html.contains("border-bottom:1px solid #f4f4f5;"));
+        assert!(!minimal.html.contains("border-top:1px solid #f4f4f5;"));
+    }
+
+    #[test]
+    fn builtin_defaults_render_responsive_shell_with_cta_callout_and_divider() {
+        for key in SUPPORTED_TEMPLATE_KEYS {
+            for locale in SUPPORTED_LOCALES {
+                let tpl = builtin_default(key, locale).expect("default");
+                let vars = sample_variables_for(key, locale);
+                let rendered = render_template(key, tpl.subject, tpl.body_markdown, &vars)
+                    .expect("render default");
+                assert!(rendered.unknown_variables.is_empty(), "{key}/{locale}");
+                assert!(rendered.html.contains("<!DOCTYPE html>"), "{key}/{locale}");
+                assert!(rendered.html.contains("border-radius:8px;background:#18181b;"), "{key}/{locale}");
+                assert!(rendered.html.contains("<blockquote "), "{key}/{locale}");
+                assert!(rendered.html.contains("<hr "), "{key}/{locale}");
+                assert!(rendered.html.contains("Kit App"), "{key}/{locale}");
+                assert!(rendered.html.contains("support@example.test"), "{key}/{locale}");
+            }
+        }
     }
 }
 
