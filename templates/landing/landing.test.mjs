@@ -1746,3 +1746,31 @@ test('hero microcopyByMode resolves pwyw click trigger across themes and preserv
     /<p class="hero-micro">Pay \$0 to evaluate · Full source owned<\/p>/,
   );
 });
+
+test('headerCtaLabel overrides mode default with HTML escaping and preserves fallback when blank', () => {
+  const customCfg = structuredClone(DEFAULT_CONFIG);
+  customCfg.theme = 'precision';
+  customCfg.mode = 'pwyw';
+  customCfg.headerCtaLabel = '  Escolher meu preço <agora> & já  ';
+  const customHtml = renderPage(customCfg);
+  assert.match(
+    customHtml,
+    /<a class="btn btn-primary header-cta" href="#conversion">Escolher meu preço &lt;agora&gt; &amp; já<\/a>/,
+  );
+
+  for (const blank of [undefined, '', '   ']) {
+    const fallbackCfg = structuredClone(DEFAULT_CONFIG);
+    fallbackCfg.theme = 'precision';
+    fallbackCfg.mode = 'pwyw';
+    if (blank === undefined) {
+      delete fallbackCfg.headerCtaLabel;
+    } else {
+      fallbackCfg.headerCtaLabel = blank;
+    }
+    const fallbackHtml = renderPage(fallbackCfg);
+    assert.match(
+      fallbackHtml,
+      /<a class="btn btn-primary header-cta" href="#conversion">Choose your price<\/a>/,
+    );
+  }
+});

@@ -83,7 +83,10 @@ function filterActiveLinks(links, activeSectionSet) {
   });
 }
 
-function resolveHeaderCtaLabel(mode) {
+function resolveHeaderCtaLabel(mode, customLabel) {
+  if (typeof customLabel === 'string' && customLabel.trim()) {
+    return customLabel.trim();
+  }
   if (mode === 'sale') return 'See pricing';
   if (mode === 'lead') return 'Walkthrough';
   if (mode === 'pwyw') return 'Choose your price';
@@ -1605,7 +1608,7 @@ export function renderPage(rawConfig, options = {}) {
           </svg>
           <span data-scheme-label>Dark</span>
         </button>
-        <a class="btn btn-primary header-cta" href="#conversion">${escapeHtml(resolveHeaderCtaLabel(config.mode))}</a>
+        <a class="btn btn-primary header-cta" href="#conversion">${escapeHtml(resolveHeaderCtaLabel(config.mode, config.headerCtaLabel))}</a>
       </div>
     </div>
   </header>

@@ -1137,7 +1137,7 @@ async function submitCheckout(): Promise<void> {
             <Card
               v-for="card in displayedMainPlanCards"
               :key="card.plan.id"
-              class="flex flex-col"
+              class="flex min-w-0 flex-col"
               :class="
                 isFeaturedPlan(card.plan)
                   ? 'border-primary shadow-none ring-1 ring-primary/20'
@@ -1224,6 +1224,7 @@ async function submitCheckout(): Promise<void> {
               <CardFooter class="mt-auto flex-col items-stretch gap-2">
                 <Button
                   v-if="card.price && !card.plan.isFree"
+                  class="h-auto min-h-10 w-full whitespace-normal py-2 text-center leading-snug"
                   :variant="isFeaturedPlan(card.plan) ? 'default' : 'outline'"
                   :disabled="!canOpenCard(card) || (!isPwywPrice(card.price) && isCurrentPlan(card.plan))"
                   @click="openCheckout(card.plan)"
@@ -1231,10 +1232,20 @@ async function submitCheckout(): Promise<void> {
                   {{ checkoutButtonLabel(card) }}
                   <span class="sr-only">{{ card.plan.name }}</span>
                 </Button>
-                <Button v-else-if="card.plan.isFree" variant="outline" disabled>
+                <Button
+                  v-else-if="card.plan.isFree"
+                  class="h-auto min-h-10 w-full whitespace-normal py-2 text-center leading-snug"
+                  variant="outline"
+                  disabled
+                >
                   {{ t('billing.common.included') }}
                 </Button>
-                <Button v-else variant="outline" disabled>
+                <Button
+                  v-else
+                  class="h-auto min-h-10 w-full whitespace-normal py-2 text-center leading-snug"
+                  variant="outline"
+                  disabled
+                >
                   {{ t('billing.common.unavailable') }}
                 </Button>
                 <p

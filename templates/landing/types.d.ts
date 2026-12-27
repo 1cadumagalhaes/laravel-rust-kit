@@ -67,6 +67,8 @@ export interface HeroThemeCopy {
   primaryCtaByMode?: Partial<Record<ConversionMode, string>>;
   secondaryCta?: CtaConfig;
   microcopy?: string;
+  /** Optional per-conversion-mode hero microcopy resolved before microcopy. */
+  microcopyByMode?: Partial<Record<ConversionMode, string>>;
 }
 
 export interface HeroConfig {
@@ -320,6 +322,8 @@ export interface FaqConfig {
 export interface LandingConfig {
   theme: LandingTheme;
   mode: ConversionMode;
+  /** Optional override for the header primary CTA label. */
+  headerCtaLabel?: string;
   defaultScheme: ColorScheme;
   sections: SectionId[];
   brand: BrandConfig;
