@@ -5,13 +5,16 @@ artifact is one OCI image with a statically-known process contract, one PostgreS
 environment variables. It runs on a single VPS, Docker Swarm, Kubernetes, Fly.io or Cloud Run without
 Laravel Cloud, Vercel, Redis, or any managed platform.
 
-Verified against the integrated `v1.0` tree (`main` with all Phase 4 workstreams integrated):
-`laravel-rust = "=0.4.0"`, PostgreSQL 17, Debian trixie runtime,
-`uid=10001(app)`. Numbers quoted here come from
+Verified against the integrated `v1.3` tree (`feat/v1.3-integrate@9d7a46d`):
+`laravel-rust = "=0.7.0"`, `mimalloc 3`, PostgreSQL 17, Debian trixie runtime,
+`uid=10001(app)`. Historical container size/timing benchmarks below come from
 [`docs/phase-2/06-integration.md`](../phase-2/06-integration.md) and
-[`docs/phase-3/03-matrix-integration.md`](../phase-3/03-matrix-integration.md).
+[`docs/phase-3/03-matrix-integration.md`](../phase-3/03-matrix-integration.md) unless noted.
 
-Related: [customization and upgrades](./customization-and-upgrades.md),
+Related: [VPS Docker Compose playbook](./deploy-docker-vps.md),
+[Fly.io & Cloud Run playbook](./deploy-fly-and-cloud-run.md),
+[engineering patterns](../PATTERNS.md),
+[customization and upgrades](./customization-and-upgrades.md),
 [supported vs deferred capabilities](./supported-vs-deferred.md), [ARCHITECTURE.md](../../ARCHITECTURE.md).
 
 Environment variables are marked **[.env.example](../../templates/vue-shell/.env.example)** when that
@@ -225,12 +228,11 @@ for the migrate-time workflow and the RLS template for new tables.
 
 ### 4.1 Verified isolation and privilege proofs (PostgreSQL 17)
 
-The Phase 4 adversarial suite (`crates/kit-integration-tests/tests/phase4_security_audit_health.rs`,
+The adversarial suite (`crates/kit-integration-tests/tests/phase4_security_audit_health.rs`,
 `phase4_replay_storage.rs`) runs against a real PostgreSQL 17 cluster as `app_user`, and these are the
 verified numbers worth quoting in a review:
 
-- **RLS coverage and cross-tenant isolation:** all **`21`** RLS tables are seeded for two tenants with
-  their `ENABLE` + `FORCE ROW LEVEL SECURITY` policies in place. Bidirectional checks report **`0`**
+- **RLS coverage and cross-tenant isolation:** in `v1.3` full SaaS, all **`26`** `ENABLE` + `FORCE ROW LEVEL SECURITY` tables (**`23`** tenant-scoped + **`3`** platform/public: `billing_public_leads`, `contact_submissions`, `kit_email_templates`) are verified under `app_user` (`15` tables in the core tenancy + billing + projects + chat + contact stack). Bidirectional checks on tenant tables report **`0`**
   unscoped rows and **`0`** cross-tenant rows in either direction (including `role_has_permissions`,
   which is reached through the `roles` join). A cross-tenant `INSERT` fails with `SQLSTATE 42501`, a
   cross-tenant `UPDATE`/`DELETE` affects `0` rows, and a nested cross-tenant `with_tenant_tx` inside an
@@ -330,7 +332,7 @@ below except the last two aborts with a non-zero exit before the listener binds:
 
 ### 5.4 `APP_KEY`: lazy, fail-closed encryption
 
-`templates/vue-shell/src/app.rs` resolves the encrypter lazily, and `laravel-rust 0.4.0` has no
+`templates/vue-shell/src/app.rs` resolves the encrypter lazily, and `laravel-rust 0.7.0` has no
 hard-coded or zero-byte fallback. With `APP_KEY` missing or malformed, `serve` still starts, but `Application::encrypter()` returns
 `Err(...)` (`KeyError::Missing` when unset), and every encrypted
 cookie/session route answers HTTP `500` with **`0` `Set-Cookie` headers** — a login attempt cannot
@@ -406,7 +408,7 @@ returns `200` while `/ready` returns `503` with `{"status":"degraded","database"
 ## 7. Mail drivers
 
 `MAIL_MAILER` [.env.example] selects the transactional auth-mail path. All transports are pure Rust
-(`lettre` + `rustls` + `aws-lc-rs`), so no OpenSSL is linked.
+(`rustls` + `aws-lc-rs`), so no OpenSSL is linked.
 
 | `MAIL_MAILER` | Needed variables | Notes |
 |---|---|---|
@@ -414,17 +416,17 @@ returns `200` while `/ready` returns `503` with `{"status":"degraded","database"
 | `smtp` | `SMTP_HOST`, `SMTP_PORT`, `SMTP_TLS`, `SMTP_USERNAME`, `SMTP_PASSWORD`, `SMTP_EHLO_NAME` | `SMTP_TLS` ∈ `starttls` (default when unset), `implicit_tls`, `none`; any other value fails closed at boot with a non-zero exit (§5.3). Credentials are only sent when `SMTP_USERNAME` is set. Port `587` default. Delivered by `kit-mail-smtp`. |
 | `resend` | `RESEND_API_KEY` | Boot fails with `resend driver requires an API key` when the key is empty. |
 | `ses` | `AWS_REGION` (default `us-east-1`) | **Requires the `ses` Cargo feature.** Without it the framework substitutes an explicit "SES unavailable" transport, so boot succeeds and every send fails — see below. |
+| `postmark` | `POSTMARK_TOKEN`, `POSTMARK_MESSAGE_STREAM` (default `outbound`), `POSTMARK_BASE_URL` (default `https://api.postmarkapp.com`), `POSTMARK_TIMEOUT_SECS` (default `10`, `1..=300`) | Pure-Rust HTTP driver in `kit_core::mail_postmark` (`POST /email`). Redirects are disabled (`Policy::none`) and tokens are redacted in `Debug` and error bodies. `POSTMARK_TOKEN` and `POSTMARK_MESSAGE_STREAM` are in `.env.example`; `POSTMARK_BASE_URL` is emitted commented by `kit-cli new --mail-driver postmark`; `POSTMARK_TIMEOUT_SECS` is `[crate]`-supported. |
 
 Shared: `MAIL_FROM_ADDRESS` [.env.example], `MAIL_FROM_NAME` [.env.example]. `MAIL_FROM_NAME` is used
 as the SMTP sender name; when it is unset the SMTP `MAIL FROM` name falls back to `APP_NAME`.
-An unknown `MAIL_MAILER` value fails boot with
-`unsupported MAIL_MAILER '<x>' (expected log, smtp, resend, or ses)`.
+An unknown `MAIL_MAILER` value fails boot with an unsupported-mailer error (expected `log`, `smtp`, `resend`, `ses`, or `postmark`).
 
 If you pick `ses`, add the feature to the dependency line — the generated template enables only
 `database-postgres` and `inertia`:
 
 ```toml
-laravel-rust = { version = "=0.4.0", features = ["database-postgres", "inertia", "ses"] }
+laravel-rust = { version = "=0.7.0", features = ["database-postgres", "inertia", "ses"] }
 ```
 
 The SES transport authenticates through the AWS SDK credential chain (role, profile, or environment),
@@ -516,7 +518,7 @@ deliberately:
 
 ```toml
 # Cargo.toml — add the feature to the existing dependency line
-laravel-rust = { version = "=0.4.0", features = ["database-postgres", "inertia", "reverb"] }
+laravel-rust = { version = "=0.7.0", features = ["database-postgres", "inertia", "reverb"] }
 ```
 
 ```shell
@@ -713,6 +715,34 @@ Traces only, OTLP/HTTP protobuf. The SDK turns itself on when
 this pipeline — collect them separately (structured logs already go to `stderr` via `LOG_CHANNEL`),
 and note that the optional Reverb server is uninstrumented.
 
+### 10.8 `v1.3` launch, legal, telemetry, auth, and AI chat variables
+
+All variables below match `templates/vue-shell/.env.example` and the application source (`templates/vue-shell/src/config/telemetry.rs`, `templates/vue-shell/src/http/handlers/public_pages.rs`, `templates/vue-shell/src/modules/chat.rs`, `crates/kit-auth/src/config.rs`, `crates/kit-core/src/mail_postmark.rs`):
+
+| Variable | Level | Default | Notes |
+|---|---|---|---|
+| `ASSET_URL` | [.env.example] | empty | Optional CDN origin for built Vite assets; empty serves from `APP_URL`. |
+| `AUTH_REGISTRATION_ENABLED` | [.env.example] | `true` | Turns public self-service registration on/off; non-boolean values fail closed (`AuthConfig::registration_enabled_from_env`). Exposed as `registrationEnabled` in Inertia shell props. |
+| `POSTMARK_TOKEN` | [.env.example] | empty | Postmark server token (`X-Postmark-Server-Token`) when `MAIL_MAILER=postmark`. |
+| `POSTMARK_MESSAGE_STREAM` | [.env.example] | `outbound` | Postmark message stream (`outbound`, `broadcast`, etc.). |
+| `POSTMARK_BASE_URL` | [crate] | `https://api.postmarkapp.com` | Optional Postmark API origin override (commented out when emitted by `kit-cli new --mail-driver postmark`). |
+| `POSTMARK_TIMEOUT_SECS` | [crate] | `10` | HTTP request timeout in seconds (`1..=300`). |
+| `LEGAL_COMPANY_NAME` | [.env.example] | `APP_NAME` | Operating legal entity displayed on `/terms` and `/privacy`. |
+| `LEGAL_CONTACT_EMAIL` | [.env.example] | `privacy@example.com` | Privacy/DPO and legal contact email used on `/terms`, `/privacy`, and `/contact`. |
+| `LEGAL_UPDATED_AT` | [.env.example] | `2026-12-27` | Effective revision date shown on `/terms` and `/privacy`. |
+| `SENTRY_DSN` | [.env.example] | empty | Validated `https://` Sentry DSN; withheld until explicit `kit_consent` opt-in. |
+| `SENTRY_ENVIRONMENT` | [.env.example] | `APP_ENV` / `production` | Environment tag sent to Sentry when consented and configured. |
+| `SENTRY_TRACES_SAMPLE_RATE` | [.env.example] | `0.0` | Clamped to `0.0..=1.0`; `NaN`/`inf`/invalid values become `0.0`. |
+| `ANALYTICS_PROVIDER` | [.env.example] | `none` | `none`, `plausible`, `posthog`, or `umami`; unknown values normalize to `none`. |
+| `ANALYTICS_SCRIPT_URL` | [.env.example] | empty | Validated `https://` script URL (no embedded credentials). |
+| `ANALYTICS_SITE_ID` | [.env.example] | empty | Required when `ANALYTICS_PROVIDER` is `plausible` or `umami`; optional for `posthog`. |
+| `CONSENT_POLICY_VERSION` | [.env.example] | `2026-12` | Policy version stamped onto the shared `telemetry` Inertia prop. |
+| `AI_CHAT_ENABLED` | [.env.example] | `false` | Opt-in flag (`1`/`true`/`yes`) for `LaravelAiChatResponder`; also requires compiling with `--features ai`, otherwise falls back to zero-key `WorkspaceChatResponder`. |
+| `AI_PROVIDER` | [.env.example, commented] | unset | Optional provider name (e.g. `openai`) for `LaravelAiChatResponder`. |
+| `AI_MODEL` | [.env.example, commented] | unset | Optional model id for `LaravelAiChatResponder`. |
+
+Note on `/status`: `GET /status` (`templates/vue-shell/src/http/handlers/status.rs`) returns HTTP `200` with component health (`app`, `database`, `cache`, `mail`) in Inertia or JSON (`?format=json` / `Accept: application/json`). `check_mail_readiness` inspects `from` email shape plus `SMTP_HOST` (or `MAIL_HOST`) for `smtp` and `RESEND_API_KEY` for `resend`.
+
 ---
 
 ## 11. Key-rotation procedures
@@ -800,7 +830,7 @@ header.
 **Secrets and keys**
 
 - [ ] `APP_KEY` generated with `key:generate --show` and stored in the secret manager (never in git). Never ship a zero-byte or default key: `compose.yaml` refuses to boot without it, and the binary fails closed per request with `500` / `0` `Set-Cookie` headers (§5.4).
-- [ ] `DATABASE_URL`, `DATABASE_ADMIN_URL`, SMTP/Resend/SES, billing and storage credentials come
+- [ ] `DATABASE_URL`, `DATABASE_ADMIN_URL`, SMTP/Resend/SES/Postmark, billing and storage credentials come
       from the secret manager, not from a committed `.env` (`.env*` is git- and docker-ignored).
 - [ ] `BILLING_PII_KEY` + `BILLING_PII_HASH_KEY` set together when billing is active (leaving both absent omits `BillingService`, so `/billing*` and `/webhooks/billing/*` fail DI resolution).
 - [ ] `OAUTH_ENCRYPTION_KEY` set (32-byte base64) if the `oauth` module is compiled in.
