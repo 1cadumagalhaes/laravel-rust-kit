@@ -32,6 +32,7 @@ import {
 } from '@/components/ui';
 import { useI18n } from '@/hooks/useI18n';
 import { useShell } from '@/hooks/useShell';
+import PublicLayout from '@/layouts/PublicLayout';
 import { minorUnitExponent } from '@/lib/i18n';
 import { cn } from '@/lib/utils';
 import { isValidEmail } from '@/lib/validation';
