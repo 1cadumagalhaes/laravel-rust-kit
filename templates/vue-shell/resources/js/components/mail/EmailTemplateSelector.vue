@@ -162,7 +162,7 @@ function formatLocaleLabel(loc: string): string {
       <div
         role="group"
         :aria-label="t('admin.mail.studio.templatesAria')"
-        class="flex flex-wrap items-center gap-1.5"
+        class="flex min-w-0 flex-wrap items-center gap-1.5 py-0.5 lg:flex-nowrap lg:overflow-x-auto"
       >
         <button
           v-for="item in props.templates"
@@ -171,7 +171,7 @@ function formatLocaleLabel(loc: string): string {
           :aria-pressed="props.selectedKey === item.key"
           :title="`${item.label} — ${item.statusLabel}`"
           :class="[
-            'inline-flex min-h-9 items-center gap-2 rounded-lg border px-3 py-1.5 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background',
+            'inline-flex min-h-9 shrink-0 items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background',
             props.selectedKey === item.key
               ? 'border-primary/40 bg-primary/10 text-foreground shadow-sm'
               : 'border-transparent bg-muted/60 text-muted-foreground hover:border-border hover:bg-accent/60 hover:text-foreground',
@@ -190,7 +190,7 @@ function formatLocaleLabel(loc: string): string {
       <div class="flex shrink-0 flex-wrap items-center gap-3">
         <!-- Status dot legend -->
         <div
-          class="hidden items-center gap-3 text-[11px] text-muted-foreground sm:flex"
+          class="hidden items-center gap-3 text-[11px] text-muted-foreground 2xl:flex"
           aria-hidden="true"
         >
           <span class="inline-flex items-center gap-1.5">

@@ -555,10 +555,10 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <AppLayout>
+  <AppLayout max-width="full">
     <Head :title="t('admin.mail.title')" />
 
-    <div class="flex flex-col gap-4">
+    <div class="flex flex-col gap-5">
       <!-- Read-only notice -->
       <Alert v-if="!canManage" variant="info" role="status">
         <Info class="mt-0.5 size-4 shrink-0 text-info" aria-hidden="true" />
@@ -638,12 +638,12 @@ onBeforeUnmount(() => {
       </div>
 
       <!-- Split Studio Workspace -->
-      <div class="grid items-start gap-4 xl:grid-cols-12">
+      <div class="grid items-stretch gap-5 xl:grid-cols-12">
         <div
           id="mail-studio-pane-composer"
           :class="[
-            'min-w-0 xl:col-span-6 xl:block',
-            activePane === 'composer' ? 'block' : 'hidden',
+            'min-w-0 xl:col-span-6 xl:flex xl:flex-col',
+            activePane === 'composer' ? 'flex flex-col' : 'hidden',
           ]"
         >
           <EmailComposerPane
@@ -668,8 +668,8 @@ onBeforeUnmount(() => {
         <div
           id="mail-studio-pane-preview"
           :class="[
-            'min-w-0 xl:col-span-6 xl:block',
-            activePane === 'preview' ? 'block' : 'hidden',
+            'min-w-0 xl:col-span-6 xl:flex xl:flex-col',
+            activePane === 'preview' ? 'flex flex-col' : 'hidden',
           ]"
         >
           <EmailPreviewPane

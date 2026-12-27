@@ -10,6 +10,20 @@ import ChatWidget from '@/components/chat/ChatWidget.vue';
 import { useI18n } from '@/composables/useI18n';
 import { useShell } from '@/composables/useShell';
 
+const props = withDefaults(
+  defineProps<{ maxWidth?: '5xl' | '6xl' | '7xl' | 'full' }>(),
+  { maxWidth: '5xl' },
+);
+
+const MAX_WIDTH_CLASS: Record<'5xl' | '6xl' | '7xl' | 'full', string> = {
+  '5xl': 'max-w-5xl',
+  '6xl': 'max-w-6xl',
+  '7xl': 'max-w-[1440px]',
+  full: 'max-w-none',
+};
+
+const maxWidthClass = computed(() => MAX_WIDTH_CLASS[props.maxWidth]);
+
 const { t } = useI18n();
 const { page, user, activeToast, dismissToast } = useShell();
 
@@ -112,7 +126,7 @@ const isExternalToastHref = computed(
           tabindex="-1"
           class="flex-1 px-4 py-6 focus-visible:outline-none sm:px-6 lg:px-8"
         >
-          <div class="mx-auto w-full max-w-5xl">
+          <div :class="['mx-auto w-full', maxWidthClass]">
             <slot />
           </div>
         </main>

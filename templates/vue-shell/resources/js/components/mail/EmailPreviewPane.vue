@@ -120,18 +120,18 @@ async function copyOutput(target: 'text' | 'source', content: string): Promise<v
 
 <template>
   <section
-    class="flex min-w-0 flex-col overflow-hidden rounded-xl border border-border bg-card shadow-[var(--shadow-card)]"
+    class="@container flex h-full min-w-0 flex-1 flex-col overflow-hidden rounded-xl border border-border bg-card shadow-[var(--shadow-card)]"
     :aria-label="t('admin.mail.previewHeading')"
   >
     <!-- Preview Controls Bar -->
     <div
-      class="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-muted/35 px-3 py-2.5"
+      class="flex flex-wrap items-center justify-between gap-2 border-b border-border bg-muted/35 px-3 py-2.5 @[580px]:flex-nowrap"
     >
       <!-- Output Mode Segmented Tabs -->
       <div
         role="tablist"
         :aria-label="t('admin.mail.studio.modeLabel')"
-        class="inline-flex flex-wrap items-center gap-0.5 rounded-lg bg-muted p-0.5"
+        class="inline-flex shrink-0 flex-wrap items-center gap-0.5 rounded-lg bg-muted p-0.5 @[580px]:flex-nowrap"
       >
         <button
           v-for="tab in modeTabs"
@@ -142,7 +142,7 @@ async function copyOutput(target: 'text' | 'source', content: string): Promise<v
           :aria-selected="mode === tab.id"
           :aria-controls="`mail-preview-panel-${tab.id}`"
           :class="[
-            'inline-flex min-h-8 items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background',
+            'inline-flex min-h-8 items-center gap-1.5 whitespace-nowrap rounded-md px-2.5 py-1 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background',
             mode === tab.id
               ? 'bg-background text-foreground shadow-sm'
               : 'text-muted-foreground hover:text-foreground',
@@ -155,11 +155,11 @@ async function copyOutput(target: 'text' | 'source', content: string): Promise<v
       </div>
 
       <!-- Status Pill + Viewport Switcher + Manual Refresh -->
-      <div class="flex flex-wrap items-center gap-2">
+      <div class="flex shrink-0 flex-wrap items-center gap-2 @[580px]:flex-nowrap">
         <span
           role="status"
           :class="[
-            'inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-medium leading-none',
+            'inline-flex items-center gap-1.5 whitespace-nowrap rounded-full border px-2.5 py-1 text-[11px] font-medium leading-none',
             statusMeta.pillClass,
           ]"
         >
@@ -265,10 +265,10 @@ async function copyOutput(target: 'text' | 'source', content: string): Promise<v
     </div>
 
     <!-- Preview Body Area -->
-    <div class="flex-1 bg-muted/40 p-3 sm:p-4">
+    <div class="flex flex-1 flex-col bg-muted/35 p-3 sm:p-5">
       <div
         v-if="!props.preview && props.status === 'loading'"
-        class="flex h-[520px] flex-col items-center justify-center gap-2 rounded-lg border border-dashed border-border bg-background px-6 text-center"
+        class="flex min-h-[600px] flex-1 flex-col items-center justify-center gap-2 rounded-lg border border-dashed border-border bg-background px-6 text-center"
       >
         <Loader2 class="size-6 animate-spin text-muted-foreground" aria-hidden="true" />
         <p class="text-sm text-muted-foreground">
@@ -278,7 +278,7 @@ async function copyOutput(target: 'text' | 'source', content: string): Promise<v
 
       <div
         v-else-if="!props.preview"
-        class="flex h-[520px] flex-col items-center justify-center gap-2 rounded-lg border border-dashed border-border bg-background px-6 text-center"
+        class="flex min-h-[600px] flex-1 flex-col items-center justify-center gap-2 rounded-lg border border-dashed border-border bg-background px-6 text-center"
       >
         <Mail class="size-6 text-muted-foreground" aria-hidden="true" />
         <p class="text-sm text-muted-foreground">{{ t('admin.mail.previewEmpty') }}</p>
@@ -291,20 +291,21 @@ async function copyOutput(target: 'text' | 'source', content: string): Promise<v
           id="mail-preview-panel-visual"
           role="tabpanel"
           aria-labelledby="mail-preview-tab-visual"
+          class="flex flex-1 flex-col"
         >
           <div
             :class="[
-              'overflow-hidden bg-white transition-[max-width] duration-200',
+              'flex flex-1 flex-col overflow-hidden bg-white transition-[max-width] duration-200',
               viewport === 'mobile'
                 ? 'mx-auto w-[375px] max-w-full rounded-2xl border-2 border-border shadow-md'
-                : 'w-full rounded-lg border border-border shadow-sm',
+                : 'mx-auto w-full rounded-lg border border-border shadow-sm',
             ]"
           >
             <iframe
               sandbox=""
               :srcdoc="props.preview.html"
               :title="t('admin.mail.previewFrameTitle')"
-              class="block h-[520px] w-full border-0 bg-white"
+              class="block min-h-[600px] w-full flex-1 border-0 bg-white"
             />
           </div>
         </div>
@@ -315,7 +316,7 @@ async function copyOutput(target: 'text' | 'source', content: string): Promise<v
           id="mail-preview-panel-text"
           role="tabpanel"
           aria-labelledby="mail-preview-tab-text"
-          class="grid gap-2"
+          class="flex flex-1 flex-col gap-2"
         >
           <div class="flex items-center justify-between gap-2">
             <span class="text-xs font-medium text-muted-foreground">
@@ -345,7 +346,7 @@ async function copyOutput(target: 'text' | 'source', content: string): Promise<v
           </p>
           <pre
             v-if="props.preview.text"
-            class="h-[480px] overflow-auto whitespace-pre-wrap break-words rounded-lg border border-border bg-background p-4 font-mono text-xs leading-relaxed text-foreground"
+            class="min-h-[560px] flex-1 overflow-auto whitespace-pre-wrap break-words rounded-lg border border-border bg-background p-4 font-mono text-xs leading-relaxed text-foreground"
             tabindex="0"
           >{{ props.preview.text }}</pre>
           <p v-else class="rounded-lg border border-dashed border-border bg-background p-6 text-center text-xs text-muted-foreground">
@@ -359,7 +360,7 @@ async function copyOutput(target: 'text' | 'source', content: string): Promise<v
           id="mail-preview-panel-source"
           role="tabpanel"
           aria-labelledby="mail-preview-tab-source"
-          class="grid gap-2"
+          class="flex flex-1 flex-col gap-2"
         >
           <div class="flex items-center justify-between gap-2">
             <span class="text-xs font-medium text-muted-foreground">
@@ -389,7 +390,7 @@ async function copyOutput(target: 'text' | 'source', content: string): Promise<v
           </p>
           <pre
             v-if="props.preview.html"
-            class="h-[480px] overflow-auto whitespace-pre-wrap break-words rounded-lg border border-border bg-background p-4 font-mono text-xs leading-relaxed text-foreground"
+            class="min-h-[560px] flex-1 overflow-auto whitespace-pre-wrap break-words rounded-lg border border-border bg-background p-4 font-mono text-xs leading-relaxed text-foreground"
             tabindex="0"
           >{{ props.preview.html }}</pre>
           <p v-else class="rounded-lg border border-dashed border-border bg-background p-6 text-center text-xs text-muted-foreground">

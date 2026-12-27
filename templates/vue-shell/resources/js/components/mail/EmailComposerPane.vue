@@ -358,7 +358,7 @@ const toolbarButtons = computed(() => [
 
 <template>
   <section
-    class="flex min-w-0 flex-col gap-4 rounded-xl border border-border bg-card p-4 shadow-[var(--shadow-card)] sm:p-5"
+    class="flex h-full min-w-0 flex-1 flex-col gap-5 rounded-xl border border-border bg-card p-5 shadow-[var(--shadow-card)]"
     :aria-label="t('admin.mail.editorHeading')"
   >
     <!-- Subject field -->
@@ -432,7 +432,7 @@ const toolbarButtons = computed(() => [
                 })
           "
           :class="[
-            'inline-flex min-h-8 items-center gap-1.5 rounded-md border px-2 py-1 font-mono text-xs transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background disabled:cursor-not-allowed disabled:opacity-50',
+            'inline-flex min-h-8 items-center gap-1.5 rounded-md border px-2.5 py-1 font-mono text-xs transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background disabled:cursor-not-allowed disabled:opacity-50',
             isVariableUsed(varName)
               ? 'border-success/40 bg-success/10 text-foreground hover:bg-success/15'
               : 'border-border bg-background text-foreground hover:bg-accent hover:text-accent-foreground',
@@ -455,7 +455,7 @@ const toolbarButtons = computed(() => [
     </div>
 
     <!-- Markdown Composer (Toolbar + Textarea + Footer Stats/Hints) -->
-    <div class="grid gap-1.5">
+    <div class="flex flex-1 flex-col gap-1.5">
       <div class="flex items-center justify-between gap-2">
         <Label for="mail-body" class="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
           {{ t('admin.mail.bodyLabel') }}
@@ -470,7 +470,7 @@ const toolbarButtons = computed(() => [
         </span>
       </div>
 
-      <div class="overflow-hidden rounded-lg border border-input bg-background focus-within:ring-2 focus-within:ring-ring focus-within:ring-offset-2 focus-within:ring-offset-background">
+      <div class="flex flex-1 flex-col overflow-hidden rounded-lg border border-input bg-background focus-within:ring-2 focus-within:ring-ring focus-within:ring-offset-2 focus-within:ring-offset-background">
         <!-- Rich Formatting Toolbar -->
         <div
           role="toolbar"
@@ -513,7 +513,7 @@ const toolbarButtons = computed(() => [
           :maxlength="props.maxBodyLength"
           :disabled="!props.canManage"
           :placeholder="t('admin.mail.studio.bodyPlaceholder')"
-          class="block min-h-[320px] w-full resize-y border-0 bg-transparent px-3.5 py-3 font-mono text-sm leading-relaxed text-foreground placeholder:text-muted-foreground focus:outline-none disabled:cursor-not-allowed disabled:opacity-60"
+          class="block min-h-[360px] w-full flex-1 resize-y border-0 bg-transparent px-3.5 py-3 font-mono text-sm leading-relaxed text-foreground placeholder:text-muted-foreground focus:outline-none disabled:cursor-not-allowed disabled:opacity-60"
           @focus="emit('focus-field', 'body')"
           @keydown="onBodyKeydown"
         />
