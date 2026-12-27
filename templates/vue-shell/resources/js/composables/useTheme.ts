@@ -195,12 +195,11 @@ function isLandingEnabled(): boolean {
   if (typeof document === 'undefined') {
     return false;
   }
-  const root = document.documentElement;
-  return root.hasAttribute('data-lp-theme') || root.hasAttribute('data-default-scheme');
+  return document.documentElement.hasAttribute('data-lp-theme');
 }
 
 function readDefaultScheme(): ThemePreference {
-  if (typeof document === 'undefined') {
+  if (!isLandingEnabled()) {
     return 'system';
   }
   const attr = document.documentElement.getAttribute('data-default-scheme');

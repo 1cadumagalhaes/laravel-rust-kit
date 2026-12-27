@@ -1861,6 +1861,7 @@ pub struct StatusReport {
     pub mail_driver: String,
     pub billing_providers: Vec<String>,
     pub installed_modules: Vec<String>,
+    pub landing: bool,
     pub managed_files_clean: bool,
     pub managed_files: BTreeMap<String, ManagedFileStatus>,
     pub available_modules: Vec<String>,
@@ -2933,6 +2934,7 @@ pub fn status(app_dir: &Path) -> Result<StatusReport, KitError> {
         mail_driver: manifest.mail_driver,
         billing_providers: manifest.billing_providers,
         installed_modules,
+        landing: manifest.landing,
         managed_files_clean,
         managed_files,
         available_modules: available_module_ids(),
@@ -4330,6 +4332,37 @@ pub fn doctor(app_dir: &Path) -> DoctorReport {
         },
         details: None,
     });
+
+    if manifest_opt.as_ref().is_some_and(|manifest| manifest.landing) {
+        let build_script_present = app_dir.join("landing/build.mjs").is_file();
+        let index_html_present = app_dir.join("public/landing/index.html").is_file();
+        let (status, message) = if !build_script_present {
+            (
+                DoctorStatus::Error,
+                "landing/build.mjs is missing".to_owned(),
+            )
+        } else if !index_html_present {
+            (
+                DoctorStatus::Warn,
+                "landing/build.mjs is present, but public/landing/index.html has not been built yet (run `npm run build`)"
+                    .to_owned(),
+            )
+        } else {
+            (
+                DoctorStatus::Ok,
+                "landing/build.mjs and public/landing/index.html are present".to_owned(),
+            )
+        };
+        checks.push(DoctorCheck {
+            id: "landing_page".to_owned(),
+            status,
+            message,
+            details: Some(json!({
+                "buildScriptPresent": build_script_present,
+                "indexHtmlPresent": index_html_present,
+            })),
+        });
+    }
 
     let error_count = checks
         .iter()

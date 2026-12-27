@@ -17,7 +17,7 @@ cargo run -p kit-cli -- new my-app \
 
 ### What `--landing` generates
 
-- **Standalone sources under `landing/`**: all files from `templates/landing/` are embedded into `kit-cli` at compile time and copied into `landing/` without running Node during `kit new`.
+- **Standalone sources under `landing/`**: only the standalone LP compiler and assets from `templates/landing/` (excluding the `originals/` design gallery and `*.test.mjs` tests) are embedded into `kit-cli` at compile time and copied into `landing/` without running Node during `kit new`.
 - **npm build scripts (`package.json`)**:
   - `build:landing`: `node landing/build.mjs public/landing --asset-base /landing/`
   - `build:landing:showcase`: `node landing/build.mjs public/landing --asset-base /landing/ --showcase` (opt-in `noindex, nofollow` 3×3 preview; never run by default)
