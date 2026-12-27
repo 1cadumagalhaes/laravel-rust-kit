@@ -34,12 +34,25 @@ pub enum AnalyticsProvider {
     /// No analytics script is loaded (default).
     #[default]
     None,
+    /// Google Analytics 4 (`gtag.js`).
+    Ga4,
     /// Plausible Analytics.
     Plausible,
     /// PostHog.
     Posthog,
     /// Umami Analytics.
     Umami,
+    /// Custom first-party or third-party adapter registered on the frontend.
+    Custom,
+}
+
+/// Deduplicated, sorted HTTPS origins extracted for CSP directives.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct TelemetryCspSources {
+    /// Origins allowed in `script-src`.
+    pub script_origins: Vec<String>,
+    /// Origins allowed in `connect-src`.
+    pub connect_origins: Vec<String>,
 }
 
 /// Server-side parsed telemetry settings.
@@ -59,14 +72,18 @@ pub struct TelemetryConfig {
     pub analytics_script_url: Option<String>,
     /// Analytics site/project identifier, if configured.
     pub analytics_site_id: Option<String>,
+    /// Validated `https://<host>[:<port>]` analytics API host origin, if configured.
+    pub analytics_api_host: Option<String>,
 }
 
-/// Public, consent-gated telemetry configuration safe to share via Inertia.
+/// Public, consent-gated telemetry configuration safe to share via Inertia or JSON.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TelemetryPublicDto {
     /// Whether telemetry may initialize for the current visitor.
     pub enabled: bool,
+    /// Whether at least one telemetry subsystem is validly configured on the server.
+    pub configured: bool,
     /// Active consent policy version.
     pub consent_policy_version: String,
     /// Sentry DSN (only when enabled and validly configured).
@@ -81,7 +98,20 @@ pub struct TelemetryPublicDto {
     pub analytics_script_url: Option<String>,
     /// Analytics site ID (only when enabled and analytics is configured).
     pub analytics_site_id: Option<String>,
+    /// Analytics API host origin (only when enabled and analytics is configured).
+    pub analytics_api_host: Option<String>,
 }
+
+const DEFAULT_PLAUSIBLE_SCRIPT_URL: &str = "https://plausible.io/js/script.js";
+const POSTHOG_US_API_HOST: &str = "https://us.i.posthog.com";
+const POSTHOG_EU_API_HOST: &str = "https://eu.i.posthog.com";
+const POSTHOG_US_ASSETS_HOST: &str = "https://us-assets.i.posthog.com";
+const POSTHOG_EU_ASSETS_HOST: &str = "https://eu-assets.i.posthog.com";
+const GA4_CONNECT_ORIGINS: &[&str] = &[
+    "https://www.google-analytics.com",
+    "https://region1.google-analytics.com",
+    "https://analytics.google.com",
+];
 
 impl Default for TelemetryConfig {
     fn default() -> Self {
@@ -93,6 +123,7 @@ impl Default for TelemetryConfig {
             analytics_provider: AnalyticsProvider::None,
             analytics_script_url: None,
             analytics_site_id: None,
+            analytics_api_host: None,
         }
     }
 }
@@ -139,6 +170,10 @@ impl TelemetryConfig {
             .and_then(clean_non_empty)
             .filter(|id| id.chars().count() <= 256);
 
+        let analytics_api_host = lookup("ANALYTICS_API_HOST")
+            .as_deref()
+            .and_then(validate_https_origin);
+
         Self {
             consent_policy_version,
             sentry_dsn,
@@ -147,6 +182,7 @@ impl TelemetryConfig {
             analytics_provider,
             analytics_script_url,
             analytics_site_id,
+            analytics_api_host,
         }
     }
 
@@ -159,9 +195,11 @@ impl TelemetryConfig {
     /// Build the public DTO gated on explicit LGPD consent and valid config.
     #[must_use]
     pub fn to_public_dto(&self, consent_granted: bool) -> TelemetryPublicDto {
-        if !consent_granted || !self.is_configured() {
+        let configured = self.is_configured();
+        if !consent_granted || !configured {
             return TelemetryPublicDto {
                 enabled: false,
+                configured,
                 consent_policy_version: self.consent_policy_version.clone(),
                 sentry_dsn: None,
                 sentry_environment: None,
@@ -169,6 +207,7 @@ impl TelemetryConfig {
                 analytics_provider: AnalyticsProvider::None,
                 analytics_script_url: None,
                 analytics_site_id: None,
+                analytics_api_host: None,
             };
         }
 
@@ -177,6 +216,7 @@ impl TelemetryConfig {
 
         TelemetryPublicDto {
             enabled: true,
+            configured: true,
             consent_policy_version: self.consent_policy_version.clone(),
             sentry_dsn: if sentry_active {
                 self.sentry_dsn.clone()
@@ -199,7 +239,7 @@ impl TelemetryConfig {
                 AnalyticsProvider::None
             },
             analytics_script_url: if analytics_active {
-                self.analytics_script_url.clone()
+                self.resolved_analytics_script_url()
             } else {
                 None
             },
@@ -208,14 +248,141 @@ impl TelemetryConfig {
             } else {
                 None
             },
+            analytics_api_host: if analytics_active {
+                self.resolved_analytics_api_host()
+            } else {
+                None
+            },
+        }
+    }
+
+    /// Compute deduplicated, sorted HTTPS origins required by CSP for configured telemetry.
+    #[must_use]
+    pub fn csp_sources(&self) -> TelemetryCspSources {
+        use std::collections::BTreeSet;
+
+        let mut script_set = BTreeSet::new();
+        let mut connect_set = BTreeSet::new();
+
+        if let Some(dsn) = self.sentry_dsn.as_deref() {
+            insert_origin(&mut connect_set, extract_sentry_dsn_origin(dsn));
+        }
+
+        if self.analytics_configured() {
+            let script_origin = self
+                .resolved_analytics_script_url()
+                .as_deref()
+                .and_then(extract_https_origin);
+            let api_origin = self
+                .resolved_analytics_api_host()
+                .as_deref()
+                .and_then(validate_https_origin);
+
+            insert_origin(&mut script_set, script_origin.clone());
+
+            match self.analytics_provider {
+                AnalyticsProvider::Ga4 => {
+                    for origin in GA4_CONNECT_ORIGINS {
+                        insert_origin(&mut connect_set, Some((*origin).to_owned()));
+                    }
+                    insert_origin(&mut connect_set, api_origin);
+                }
+                AnalyticsProvider::Posthog
+                | AnalyticsProvider::Plausible
+                | AnalyticsProvider::Umami
+                | AnalyticsProvider::Custom => {
+                    insert_origin(&mut connect_set, api_origin);
+                    insert_origin(&mut connect_set, script_origin);
+                }
+                AnalyticsProvider::None => {}
+            }
+        }
+
+        TelemetryCspSources {
+            script_origins: script_set.into_iter().collect(),
+            connect_origins: connect_set.into_iter().collect(),
         }
     }
 
     fn analytics_configured(&self) -> bool {
-        self.analytics_provider != AnalyticsProvider::None
-            && self.analytics_script_url.is_some()
-            && (self.analytics_provider == AnalyticsProvider::Posthog
-                || self.analytics_site_id.is_some())
+        match self.analytics_provider {
+            AnalyticsProvider::None => false,
+            AnalyticsProvider::Ga4 => self
+                .analytics_site_id
+                .as_deref()
+                .is_some_and(is_valid_ga4_measurement_id),
+            AnalyticsProvider::Posthog => {
+                self.analytics_script_url.is_some() || self.analytics_site_id.is_some()
+            }
+            AnalyticsProvider::Plausible => self.analytics_site_id.is_some(),
+            AnalyticsProvider::Umami => {
+                self.analytics_site_id.is_some() && self.analytics_script_url.is_some()
+            }
+            AnalyticsProvider::Custom => true,
+        }
+    }
+
+    fn resolved_analytics_script_url(&self) -> Option<String> {
+        if let Some(url) = self
+            .analytics_script_url
+            .as_deref()
+            .and_then(validate_https_url)
+        {
+            return Some(url);
+        }
+
+        match self.analytics_provider {
+            AnalyticsProvider::Ga4 => self
+                .analytics_site_id
+                .as_deref()
+                .filter(|id| is_valid_ga4_measurement_id(id))
+                .map(|id| format!("https://www.googletagmanager.com/gtag/js?id={id}")),
+            AnalyticsProvider::Posthog => {
+                if self.analytics_site_id.is_none() {
+                    return None;
+                }
+                match self
+                    .analytics_api_host
+                    .as_deref()
+                    .and_then(validate_https_origin)
+                    .as_deref()
+                {
+                    Some(POSTHOG_EU_API_HOST) => {
+                        Some(format!("{POSTHOG_EU_ASSETS_HOST}/static/array.js"))
+                    }
+                    None | Some(POSTHOG_US_API_HOST) => {
+                        Some(format!("{POSTHOG_US_ASSETS_HOST}/static/array.js"))
+                    }
+                    Some(custom_origin) => Some(format!("{custom_origin}/static/array.js")),
+                }
+            }
+            AnalyticsProvider::Plausible => Some(DEFAULT_PLAUSIBLE_SCRIPT_URL.to_owned()),
+            AnalyticsProvider::Umami | AnalyticsProvider::Custom | AnalyticsProvider::None => None,
+        }
+    }
+
+    fn resolved_analytics_api_host(&self) -> Option<String> {
+        if let Some(host) = self
+            .analytics_api_host
+            .as_deref()
+            .and_then(validate_https_origin)
+        {
+            return Some(host);
+        }
+
+        if self.analytics_provider == AnalyticsProvider::Posthog {
+            let script_origin = self
+                .resolved_analytics_script_url()
+                .as_deref()
+                .and_then(extract_https_origin)?;
+            return match script_origin.as_str() {
+                POSTHOG_US_ASSETS_HOST => Some(POSTHOG_US_API_HOST.to_owned()),
+                POSTHOG_EU_ASSETS_HOST => Some(POSTHOG_EU_API_HOST.to_owned()),
+                _ => Some(script_origin),
+            };
+        }
+
+        None
     }
 }
 
@@ -246,11 +413,64 @@ fn parse_analytics_provider(raw: Option<&str>) -> AnalyticsProvider {
         return AnalyticsProvider::None;
     };
     match raw.trim().to_ascii_lowercase().as_str() {
+        "ga4" | "google_analytics" => AnalyticsProvider::Ga4,
         "plausible" => AnalyticsProvider::Plausible,
         "posthog" => AnalyticsProvider::Posthog,
         "umami" => AnalyticsProvider::Umami,
+        "custom" => AnalyticsProvider::Custom,
         _ => AnalyticsProvider::None,
     }
+}
+
+fn is_valid_ga4_measurement_id(id: &str) -> bool {
+    let Some(suffix) = id.strip_prefix("G-") else {
+        return false;
+    };
+    (4..=32).contains(&suffix.len()) && suffix.bytes().all(|b| b.is_ascii_alphanumeric())
+}
+
+fn insert_origin(set: &mut std::collections::BTreeSet<String>, origin: Option<String>) {
+    if let Some(valid) = origin.as_deref().and_then(validate_https_origin) {
+        set.insert(valid);
+    }
+}
+
+fn extract_sentry_dsn_origin(raw: &str) -> Option<String> {
+    let valid = validate_sentry_dsn(raw)?;
+    let rest = strip_https_prefix(&valid)?;
+    let (_userinfo, host_and_path) = rest.split_once('@')?;
+    let (authority, _path) = host_and_path.split_once('/')?;
+    if !is_valid_authority(authority) {
+        return None;
+    }
+    Some(format!("https://{}", authority.to_ascii_lowercase()))
+}
+
+fn validate_https_origin(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.chars().any(|c| c.is_control() || c.is_whitespace()) {
+        return None;
+    }
+    let rest = strip_https_prefix(trimmed)?;
+    let authority = rest.strip_suffix('/').unwrap_or(rest);
+    if !is_valid_authority(authority) {
+        return None;
+    }
+    Some(format!("https://{}", authority.to_ascii_lowercase()))
+}
+
+fn extract_https_origin(raw: &str) -> Option<String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.chars().any(|c| c.is_control() || c.is_whitespace()) {
+        return None;
+    }
+    let rest = strip_https_prefix(trimmed)?;
+    let authority_end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+    let authority = &rest[..authority_end];
+    if !is_valid_authority(authority) {
+        return None;
+    }
+    Some(format!("https://{}", authority.to_ascii_lowercase()))
 }
 
 fn validate_sentry_dsn(raw: &str) -> Option<String> {
@@ -339,16 +559,20 @@ mod tests {
             DEFAULT_CONSENT_POLICY_VERSION
         );
         assert_eq!(config.analytics_provider, AnalyticsProvider::None);
+        assert_eq!(config.analytics_api_host, None);
         assert_eq!(config.sentry_dsn, None);
         assert_eq!(config.sentry_traces_sample_rate, 0.0);
 
         let dto = config.to_public_dto(true);
         assert!(!dto.enabled);
+        assert!(!dto.configured);
         assert_eq!(dto.sentry_dsn, None);
         assert_eq!(dto.sentry_environment, None);
         assert_eq!(dto.analytics_provider, AnalyticsProvider::None);
         assert_eq!(dto.analytics_script_url, None);
         assert_eq!(dto.analytics_site_id, None);
+        assert_eq!(dto.analytics_api_host, None);
+        assert_eq!(config.csp_sources(), TelemetryCspSources::default());
     }
 
     #[test]
@@ -363,12 +587,14 @@ mod tests {
                 "https://plausible.example/js/script.js",
             ),
             ("ANALYTICS_SITE_ID", "example.com"),
+            ("ANALYTICS_API_HOST", "https://events.example"),
             ("CONSENT_POLICY_VERSION", "2027-01"),
         ]));
         assert!(config.is_configured());
 
         let denied = config.to_public_dto(false);
         assert!(!denied.enabled);
+        assert!(denied.configured);
         assert_eq!(denied.consent_policy_version, "2027-01");
         assert_eq!(denied.sentry_dsn, None);
         assert_eq!(denied.sentry_environment, None);
@@ -376,9 +602,11 @@ mod tests {
         assert_eq!(denied.analytics_provider, AnalyticsProvider::None);
         assert_eq!(denied.analytics_script_url, None);
         assert_eq!(denied.analytics_site_id, None);
+        assert_eq!(denied.analytics_api_host, None);
 
         let granted = config.to_public_dto(true);
         assert!(granted.enabled);
+        assert!(granted.configured);
         assert_eq!(
             granted.sentry_dsn.as_deref(),
             Some("https://abc123@o1.ingest.sentry.io/42")
@@ -391,6 +619,10 @@ mod tests {
             Some("https://plausible.example/js/script.js")
         );
         assert_eq!(granted.analytics_site_id.as_deref(), Some("example.com"));
+        assert_eq!(
+            granted.analytics_api_host.as_deref(),
+            Some("https://events.example")
+        );
     }
 
     #[test]
@@ -492,10 +724,246 @@ mod tests {
         assert!(posthog_no_site.is_configured());
         let dto = posthog_no_site.to_public_dto(true);
         assert!(dto.enabled);
+        assert!(dto.configured);
         assert_eq!(dto.analytics_provider, AnalyticsProvider::Posthog);
         assert_eq!(dto.sentry_dsn, None);
         assert_eq!(dto.sentry_environment, None);
         assert_eq!(dto.analytics_site_id, None);
+        assert_eq!(
+            dto.analytics_api_host.as_deref(),
+            Some("https://us.i.posthog.example")
+        );
+    }
+
+    #[test]
+    fn ga4_validates_id_defaults_script_url_and_builds_csp() {
+        let valid = TelemetryConfig::from_lookup(lookup_from(&[
+            ("ANALYTICS_PROVIDER", "google_analytics"),
+            ("ANALYTICS_SITE_ID", "G-ABC1234567"),
+        ]));
+        assert!(valid.is_configured());
+        let dto = valid.to_public_dto(true);
+        assert_eq!(dto.analytics_provider, AnalyticsProvider::Ga4);
+        assert_eq!(
+            dto.analytics_script_url.as_deref(),
+            Some("https://www.googletagmanager.com/gtag/js?id=G-ABC1234567")
+        );
+        assert_eq!(dto.analytics_site_id.as_deref(), Some("G-ABC1234567"));
+        assert_eq!(
+            valid.csp_sources(),
+            TelemetryCspSources {
+                script_origins: vec!["https://www.googletagmanager.com".to_owned()],
+                connect_origins: vec![
+                    "https://analytics.google.com".to_owned(),
+                    "https://region1.google-analytics.com".to_owned(),
+                    "https://www.google-analytics.com".to_owned(),
+                ],
+            }
+        );
+
+        let custom_url = TelemetryConfig::from_lookup(lookup_from(&[
+            ("ANALYTICS_PROVIDER", "ga4"),
+            ("ANALYTICS_SITE_ID", "G-1234"),
+            ("ANALYTICS_SCRIPT_URL", "https://metrics.example/gtag/js"),
+            ("ANALYTICS_API_HOST", "https://collect.example/"),
+        ]));
+        let custom_dto = custom_url.to_public_dto(true);
+        assert_eq!(
+            custom_dto.analytics_script_url.as_deref(),
+            Some("https://metrics.example/gtag/js")
+        );
+        assert_eq!(
+            custom_dto.analytics_api_host.as_deref(),
+            Some("https://collect.example")
+        );
+        assert_eq!(
+            custom_url.csp_sources(),
+            TelemetryCspSources {
+                script_origins: vec!["https://metrics.example".to_owned()],
+                connect_origins: vec![
+                    "https://analytics.google.com".to_owned(),
+                    "https://collect.example".to_owned(),
+                    "https://region1.google-analytics.com".to_owned(),
+                    "https://www.google-analytics.com".to_owned(),
+                ],
+            }
+        );
+
+        for bad_id in [
+            "UA-12345",
+            "G-123",
+            "g-12345",
+            "G-12_34",
+            "G-123456789012345678901234567890123",
+        ] {
+            let invalid = TelemetryConfig::from_lookup(lookup_from(&[
+                ("ANALYTICS_PROVIDER", "ga4"),
+                ("ANALYTICS_SITE_ID", bad_id),
+            ]));
+            assert!(
+                !invalid.is_configured(),
+                "GA4 id should be rejected: {bad_id}"
+            );
+            assert_eq!(invalid.csp_sources(), TelemetryCspSources::default());
+        }
+    }
+
+    #[test]
+    fn posthog_derives_us_eu_and_custom_hosts_and_csp() {
+        let us = TelemetryConfig::from_lookup(lookup_from(&[
+            ("ANALYTICS_PROVIDER", "posthog"),
+            ("ANALYTICS_SITE_ID", "phc_us_key"),
+        ]));
+        assert!(us.is_configured());
+        let us_dto = us.to_public_dto(true);
+        assert_eq!(
+            us_dto.analytics_script_url.as_deref(),
+            Some("https://us-assets.i.posthog.com/static/array.js")
+        );
+        assert_eq!(
+            us_dto.analytics_api_host.as_deref(),
+            Some("https://us.i.posthog.com")
+        );
+        assert_eq!(
+            us.csp_sources(),
+            TelemetryCspSources {
+                script_origins: vec!["https://us-assets.i.posthog.com".to_owned()],
+                connect_origins: vec![
+                    "https://us-assets.i.posthog.com".to_owned(),
+                    "https://us.i.posthog.com".to_owned(),
+                ],
+            }
+        );
+
+        let eu = TelemetryConfig::from_lookup(lookup_from(&[
+            ("ANALYTICS_PROVIDER", "posthog"),
+            ("ANALYTICS_SITE_ID", "phc_eu_key"),
+            ("ANALYTICS_API_HOST", "https://eu.i.posthog.com"),
+        ]));
+        let eu_dto = eu.to_public_dto(true);
+        assert_eq!(
+            eu_dto.analytics_script_url.as_deref(),
+            Some("https://eu-assets.i.posthog.com/static/array.js")
+        );
+        assert_eq!(
+            eu_dto.analytics_api_host.as_deref(),
+            Some("https://eu.i.posthog.com")
+        );
+        assert_eq!(
+            eu.csp_sources(),
+            TelemetryCspSources {
+                script_origins: vec!["https://eu-assets.i.posthog.com".to_owned()],
+                connect_origins: vec![
+                    "https://eu-assets.i.posthog.com".to_owned(),
+                    "https://eu.i.posthog.com".to_owned(),
+                ],
+            }
+        );
+
+        let custom = TelemetryConfig::from_lookup(lookup_from(&[
+            ("ANALYTICS_PROVIDER", "posthog"),
+            ("ANALYTICS_SITE_ID", "phc_self_hosted"),
+            ("ANALYTICS_API_HOST", "https://PH.Example.Test:8443/"),
+        ]));
+        let custom_dto = custom.to_public_dto(true);
+        assert_eq!(
+            custom_dto.analytics_script_url.as_deref(),
+            Some("https://ph.example.test:8443/static/array.js")
+        );
+        assert_eq!(
+            custom_dto.analytics_api_host.as_deref(),
+            Some("https://ph.example.test:8443")
+        );
+        assert_eq!(
+            custom.csp_sources(),
+            TelemetryCspSources {
+                script_origins: vec!["https://ph.example.test:8443".to_owned()],
+                connect_origins: vec!["https://ph.example.test:8443".to_owned()],
+            }
+        );
+    }
+
+    #[test]
+    fn plausible_default_umami_custom_and_api_host_validation() {
+        let plausible = TelemetryConfig::from_lookup(lookup_from(&[
+            ("ANALYTICS_PROVIDER", "plausible"),
+            ("ANALYTICS_SITE_ID", "example.com"),
+        ]));
+        assert!(plausible.is_configured());
+        let p_dto = plausible.to_public_dto(true);
+        assert_eq!(
+            p_dto.analytics_script_url.as_deref(),
+            Some("https://plausible.io/js/script.js")
+        );
+        assert_eq!(
+            plausible.csp_sources(),
+            TelemetryCspSources {
+                script_origins: vec!["https://plausible.io".to_owned()],
+                connect_origins: vec!["https://plausible.io".to_owned()],
+            }
+        );
+
+        let umami = TelemetryConfig::from_lookup(lookup_from(&[
+            ("ANALYTICS_PROVIDER", "umami"),
+            ("ANALYTICS_SITE_ID", "site-uuid"),
+            ("ANALYTICS_SCRIPT_URL", "https://umami.example/script.js"),
+        ]));
+        assert!(umami.is_configured());
+        assert_eq!(
+            umami.csp_sources(),
+            TelemetryCspSources {
+                script_origins: vec!["https://umami.example".to_owned()],
+                connect_origins: vec!["https://umami.example".to_owned()],
+            }
+        );
+
+        let custom = TelemetryConfig::from_lookup(lookup_from(&[("ANALYTICS_PROVIDER", "custom")]));
+        assert!(custom.is_configured());
+        assert!(!custom.to_public_dto(false).enabled);
+        assert!(custom.to_public_dto(false).configured);
+        let c_dto = custom.to_public_dto(true);
+        assert!(c_dto.enabled);
+        assert_eq!(c_dto.analytics_provider, AnalyticsProvider::Custom);
+        assert_eq!(c_dto.analytics_script_url, None);
+        assert_eq!(c_dto.analytics_site_id, None);
+        assert_eq!(c_dto.analytics_api_host, None);
+        assert_eq!(custom.csp_sources(), TelemetryCspSources::default());
+
+        for bad_origin in [
+            "http://api.example",
+            "https://user:pass@api.example",
+            "https://api.example/v1",
+            "https://api.example?a=1",
+            "https://api.example#frag",
+            "https://*.example.com",
+            "https://api.example//",
+            "https://api.example\nfoo",
+        ] {
+            assert_eq!(
+                validate_https_origin(bad_origin),
+                None,
+                "origin should be rejected: {bad_origin:?}"
+            );
+        }
+        assert_eq!(
+            validate_https_origin("https://API.Example:443/"),
+            Some("https://api.example:443".to_owned())
+        );
+    }
+
+    #[test]
+    fn sentry_csp_strips_userinfo_and_keeps_script_src_empty() {
+        let config = TelemetryConfig::from_lookup(lookup_from(&[(
+            "SENTRY_DSN",
+            "https://secretkey@o123.ingest.sentry.io/456789",
+        )]));
+        let csp = config.csp_sources();
+        assert!(csp.script_origins.is_empty());
+        assert_eq!(
+            csp.connect_origins,
+            vec!["https://o123.ingest.sentry.io".to_owned()]
+        );
+        assert!(!csp.connect_origins[0].contains("secretkey"));
     }
 
     #[test]

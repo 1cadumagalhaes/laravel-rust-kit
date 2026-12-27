@@ -5,7 +5,7 @@
 //! variables with neutral fallbacks.
 
 use kit_core::ActorContext;
-use laravel::http::{IntoResponse, Request, Response};
+use laravel::http::{IntoResponse, Json, Request, Response, StatusCode};
 use laravel::inertia;
 use serde::Serialize;
 
@@ -127,6 +127,17 @@ pub async fn privacy(request: Request) -> laravel::Result<Response> {
     let locale = resolve_locale(&request);
     let props = build_privacy_props(&meta, &locale);
     Ok(inertia::render("Public/Privacy", props).into_response())
+}
+
+/// Returns public, consent-gated telemetry configuration as JSON (`GET /telemetry/config.json`).
+pub async fn telemetry_config(request: Request) -> Response {
+    let consent = crate::config::telemetry::has_telemetry_consent_cookie(request.header("cookie"));
+    let dto = crate::config::telemetry::TelemetryConfig::from_env().to_public_dto(consent);
+    Json(dto)
+        .into_response()
+        .with_status(StatusCode::OK)
+        .with_header("cache-control", "no-store")
+        .with_header("vary", "cookie")
 }
 
 /// Build localized Terms of Service props.

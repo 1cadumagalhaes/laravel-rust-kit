@@ -1,6 +1,6 @@
 # SaaS Starter — Implementation roadmap
 
-Date: 2026-12-27 | Status: Phases 0–6 complete on `main`; Phase 7 (`v1.3`) full 3-shell parity integrated on `feat/v1.3-integrate`
+Date: 2026-12-27 | Status: Phases 0–7 + UX Waves 1–3 + Wave 4 Analytics on `main` (`v1.3`)
 
 See PRODUCT.md and ARCHITECTURE.md. These are dependency-ordered continuous delivery waves (`v0.1` → `v0.2` → `v1.0`) toward a full reusable starter kit, not release dates. Stabilize serial core contracts first so independent modules, billing adapters and frontends can be built in parallel without rework, rather than stopping at a minimal `v0.1`. Sequencing may change based on upstream support and implementation evidence.
 

@@ -5,7 +5,7 @@ artifact is one OCI image with a statically-known process contract, one PostgreS
 environment variables. It runs on a single VPS, Docker Swarm, Kubernetes, Fly.io or Cloud Run without
 Laravel Cloud, Vercel, Redis, or any managed platform.
 
-Verified against the integrated `v1.3` tree (`feat/v1.3-integrate`, full 3-shell parity):
+Verified against `main` (`v1.3` + UX Waves 1–3 + Wave 4 Analytics, full 3-shell parity):
 `laravel-rust = "=0.7.0"`, `mimalloc 3`, PostgreSQL 17, Debian trixie runtime,
 `uid=10001(app)`. Historical container size/timing benchmarks below come from
 [`docs/phase-2/06-integration.md`](../phase-2/06-integration.md) and
@@ -691,7 +691,7 @@ img-src 'self' data: https:; font-src 'self' data: https://fonts.bunny.net; conn
 frame-ancestors 'self'; base-uri 'self'; form-action 'self'; object-src 'none'
 ```
 
-Production is `script-src 'self'` with **no nonce and no `'unsafe-inline'`**. Only when
+Production is `script-src 'self'` and `connect-src 'self'` with **no nonce and no `'unsafe-inline'`** when telemetry is unconfigured. When `SENTRY_DSN` or `ANALYTICS_*` is validly configured, `security_headers.rs` automatically appends only the exact deduplicated `https://<host>[:<port>]` origins returned by `TelemetryConfig::csp_sources()` (never wildcards and never Sentry DSN userinfo) to `script-src` and `connect-src`. Only when
 `APP_DEBUG=true` does the middleware mint a per-request CSPRNG nonce and register it with
 `laravel::view::use_csp_nonce`, so Vite's dev client and React Fast Refresh inline scripts carry
 `nonce="…"` (and `style-src`/`connect-src` additionally allow `http://127.0.0.1:5174` and
@@ -730,16 +730,19 @@ All variables below match `templates/vue-shell/.env.example` and the application
 | `LEGAL_COMPANY_NAME` | [.env.example] | `APP_NAME` | Operating legal entity displayed on `/terms` and `/privacy`. |
 | `LEGAL_CONTACT_EMAIL` | [.env.example] | `privacy@example.com` | Privacy/DPO and legal contact email used on `/terms`, `/privacy`, and `/contact`. |
 | `LEGAL_UPDATED_AT` | [.env.example] | `2026-12-27` | Effective revision date shown on `/terms` and `/privacy`. |
-| `SENTRY_DSN` | [.env.example] | empty | Validated `https://` Sentry DSN; withheld until explicit `kit_consent` opt-in. |
+| `SENTRY_DSN` | [.env.example] | empty | Validated `https://` Sentry DSN; withheld until explicit `kit_consent` opt-in. Its host origin (userinfo stripped) is added automatically to CSP `connect-src`. |
 | `SENTRY_ENVIRONMENT` | [.env.example] | `APP_ENV` / `production` | Environment tag sent to Sentry when consented and configured. |
 | `SENTRY_TRACES_SAMPLE_RATE` | [.env.example] | `0.0` | Clamped to `0.0..=1.0`; `NaN`/`inf`/invalid values become `0.0`. |
-| `ANALYTICS_PROVIDER` | [.env.example] | `none` | `none`, `plausible`, `posthog`, or `umami`; unknown values normalize to `none`. |
-| `ANALYTICS_SCRIPT_URL` | [.env.example] | empty | Validated `https://` script URL (no embedded credentials). |
-| `ANALYTICS_SITE_ID` | [.env.example] | empty | Required when `ANALYTICS_PROVIDER` is `plausible` or `umami`; optional for `posthog`. |
-| `CONSENT_POLICY_VERSION` | [.env.example] | `2026-12` | Policy version stamped onto the shared `telemetry` Inertia prop. |
+| `ANALYTICS_PROVIDER` | [.env.example] | `none` | `none`, `ga4` (alias `google_analytics`), `posthog`, `plausible`, `umami`, or `custom`; unknown values normalize to `none`. |
+| `ANALYTICS_SCRIPT_URL` | [.env.example] | empty | Validated `https://` script URL (no embedded credentials). Optional for `ga4` (defaults to `https://www.googletagmanager.com/gtag/js?id=<SITE_ID>`), `plausible` (`https://plausible.io/js/script.js`), `posthog` (derived from `ANALYTICS_API_HOST`), and `custom`; required for `umami`. |
+| `ANALYTICS_SITE_ID` | [.env.example] | empty | GA4 measurement ID (`G-` + `4..=32` alphanumeric chars), PostHog project key, Plausible domain, Umami website ID, or optional custom identifier. |
+| `ANALYTICS_API_HOST` | [.env.example] | empty | Strict `https://<host>[:<port>]` origin (no path, query, fragment, userinfo, or wildcard). Used for PostHog EU/US/self-hosted derivation (`https://eu.i.posthog.com`, `https://us.i.posthog.com`, or custom), GA4/Plausible/Umami/Custom collect endpoints, and automatic CSP `connect-src`. |
+| `CONSENT_POLICY_VERSION` | [.env.example] | `2026-12` | Policy version stamped onto the shared `telemetry` Inertia prop and `GET /telemetry/config.json`. |
 | `AI_CHAT_ENABLED` | [.env.example] | `false` | Opt-in flag (`1`/`true`/`yes`) for `LaravelAiChatResponder`; also requires compiling with `--features ai`, otherwise falls back to zero-key `WorkspaceChatResponder`. |
 | `AI_PROVIDER` | [.env.example, commented] | unset | Optional provider name (e.g. `openai`) for `LaravelAiChatResponder`. |
 | `AI_MODEL` | [.env.example, commented] | unset | Optional model id for `LaravelAiChatResponder`. |
+
+Note on `/telemetry/config.json`: `GET /telemetry/config.json` (`templates/vue-shell/src/http/handlers/public_pages.rs`) returns the same consent-gated `TelemetryPublicDto` as the shared Inertia prop with `cache-control: no-store` and `vary: cookie` so non-Inertia pages and lazy analytics loaders can inspect `enabled`, `configured`, and resolved provider URLs/origins without caching across consent states. When `ANALYTICS_PROVIDER` or `SENTRY_DSN` is configured, `security_headers.rs` automatically derives exact `https://<host>[:<port>]` origins for `script-src` and `connect-src`: `ga4` allows the script origin plus `https://analytics.google.com`, `https://region1.google-analytics.com`, `https://www.google-analytics.com`, and `ANALYTICS_API_HOST`; `posthog` allows the resolved asset script origin plus API host origin; `plausible`, `umami`, and `custom` allow their configured script and API host origins; Sentry adds its DSN origin to `connect-src` with userinfo stripped.
 
 Note on `/status`: `GET /status` (`templates/vue-shell/src/http/handlers/status.rs`) returns HTTP `200` with component health (`app`, `database`, `cache`, `mail`) in Inertia or JSON (`?format=json` / `Accept: application/json`). `check_mail_readiness` inspects `from` email shape plus `SMTP_HOST` (or `MAIL_HOST`) for `smtp`, `RESEND_API_KEY` for `resend`, and `POSTMARK_TOKEN` for `postmark`.
 

@@ -151,9 +151,22 @@ The source-owned chat module (`templates/vue-shell/src/modules/chat.rs`) provide
 `templates/vue-shell/src/config/telemetry.rs` enforces privacy-by-default telemetry:
 
 - Everything defaults **off** (`ANALYTICS_PROVIDER=none`, `SENTRY_DSN` empty, `SENTRY_TRACES_SAMPLE_RATE=0.0`, `CONSENT_POLICY_VERSION=2026-12`).
-- `TelemetryConfig::from_env()` strictly validates `SENTRY_DSN` (`https://` with userinfo and numeric/non-empty project path), clamps `SENTRY_TRACES_SAMPLE_RATE` to `0.0..=1.0` (rejecting `NaN`/`inf`), validates `ANALYTICS_SCRIPT_URL` (`https://` without userinfo), and accepts only `none`, `plausible`, `posthog`, or `umami` for `ANALYTICS_PROVIDER` (`plausible` and `umami` also require `ANALYTICS_SITE_ID`).
-- `HandleInertiaRequests` checks the `kit_consent` cookie (`granted`, `true`, or `1`) via `has_telemetry_consent_cookie`. Until **both** explicit consent is granted **and** a subsystem is validly configured, the shared `telemetry` prop returns `enabled: false` with every DSN, script URL, and site ID omitted (`null` / `none` / `0.0`).
+- `TelemetryConfig::from_env()` strictly validates `SENTRY_DSN` (`https://` with userinfo and numeric/non-empty project path), clamps `SENTRY_TRACES_SAMPLE_RATE` to `0.0..=1.0` (rejecting `NaN`/`inf`), validates `ANALYTICS_SCRIPT_URL` (`https://` without userinfo), validates `ANALYTICS_API_HOST` as a strict `https://<host>[:<port>]` origin (no paths, queries, fragments, userinfo, or wildcards), and accepts `none`, `ga4` (alias `google_analytics`), `posthog`, `plausible`, `umami`, or `custom` for `ANALYTICS_PROVIDER`.
+- Provider defaults: `ga4` validates `G-` + `4..=32` alphanumeric chars and defaults `ANALYTICS_SCRIPT_URL` to `https://www.googletagmanager.com/gtag/js?id=<SITE_ID>`; `posthog` accepts either `ANALYTICS_SCRIPT_URL` or `ANALYTICS_SITE_ID` and derives EU/US/custom script and API hosts; `plausible` requires `ANALYTICS_SITE_ID` and defaults `ANALYTICS_SCRIPT_URL` to `https://plausible.io/js/script.js`; `umami` requires both `ANALYTICS_SITE_ID` and `ANALYTICS_SCRIPT_URL`; `custom` always counts as configured with optional URL/ID/host.
+- Both `HandleInertiaRequests` (shared `telemetry` prop) and `GET /telemetry/config.json` (`cache-control: no-store`, `vary: cookie`) check the `kit_consent` cookie (`granted`, `true`, or `1`) via `has_telemetry_consent_cookie`. Until **both** explicit consent is granted **and** a subsystem is validly configured, the DTO returns `enabled: false` (while preserving `configured` and `consentPolicyVersion`) with every DSN, script URL, site ID, and API host omitted (`null` / `none` / `0.0`).
+- **Automatic dynamic CSP:** `security_headers` keeps production `script-src 'self'` and `connect-src 'self'` pure when unconfigured, and appends deduplicated, sorted HTTPS origins from `TelemetryConfig::csp_sources()` (stripping userinfo from `SENTRY_DSN`) when telemetry is configured.
 - Frontend `ConsentBanner` LGPD opt-in UI is shipped across Vue, React, and Svelte (`templates/{vue,react,svelte}-shell/resources/js/components/privacy/ConsentBanner.*`), mounted in `AppLayout`, `AuthLayout`, and `PublicLayout`. It reads the shared `telemetry` prop and sets the `kit_consent` cookie on explicit opt-in.
+
+### Analytics & Custom Tracking
+
+Frontend shells expose a provider-agnostic, consent-gated analytics API in `templates/{vue,react,svelte}-shell/resources/js/lib/telemetry.ts` (integrated alongside this backend change in Wave 4), backed by `GET /telemetry/config.json` (`cache-control: no-store`, `vary: cookie`) and automatic dynamic CSP headers:
+
+- **`trackEvent(name, props?)`:** records a named product event through the active adapter (`ga4`, `posthog`, `plausible`, `umami`, or `custom`); becomes a no-op before explicit `kit_consent` opt-in.
+- **`trackPageView(path?, title?)`:** sends a pageview with path redaction applied so sensitive route tokens or identifiers are never leaked to third-party vendors.
+- **`identifyAnalyticsUser(id, traits?)` / `resetAnalyticsUser()`:** binds or clears the pseudonymous user identity on sign-in, account switch, or sign-out.
+- **`registerAnalyticsAdapter(adapter)`:** registers an additional/custom adapter (invoked alongside built-in dispatch) and returns an unsubscribe function (`() => void`).
+- **PII scrubbing & path redaction:** event properties and URLs strip emails, tokens, secrets, and sensitive path segments before forwarding to any provider or custom adapter.
+- **No static CSP edits:** setting `ANALYTICS_PROVIDER`, `ANALYTICS_SCRIPT_URL`, `ANALYTICS_SITE_ID`, `ANALYTICS_API_HOST`, or `SENTRY_DSN` automatically updates `script-src` and `connect-src` in `security_headers.rs` without wildcards or DSN userinfo exposure.
 
 ---
 

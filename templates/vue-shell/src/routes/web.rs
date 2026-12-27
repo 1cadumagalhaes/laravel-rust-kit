@@ -13,6 +13,7 @@ pub fn routes(route: &mut Router) {
     );
     route.get("/terms", public_pages::terms);
     route.get("/privacy", public_pages::privacy);
+    route.get("/telemetry/config.json", public_pages::telemetry_config);
     route.get("/contact", contact::show);
     route.post("/contact", contact::submit);
     route.get("/status", status::show);

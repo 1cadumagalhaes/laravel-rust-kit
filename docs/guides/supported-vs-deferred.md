@@ -1,6 +1,6 @@
 # Supported vs Deferred Capabilities
 
-Status: `v1.3` (Phases 0–7 integrated on `feat/v1.3-integrate` with full 3-shell parity; `laravel-rust = "=0.7.0"`, `mimalloc 3`) | 2026-12-27
+Status: `v1.3` (Phases 0–7 + UX Waves 1–3 + Wave 4 Analytics on `main`; `laravel-rust = "=0.7.0"`, `mimalloc 3`) | 2026-12-27
 
 This guide states honestly what `laravel-rust-kit` supports, how each capability was verified, what is explicitly **not** claimed as verified, and what is deliberately deferred. It complements [PRODUCT.md](../../PRODUCT.md), [ARCHITECTURE.md](../../ARCHITECTURE.md), [ROADMAP.md](../../ROADMAP.md), and [PATTERNS.md](../PATTERNS.md).
 
@@ -22,7 +22,7 @@ This guide states honestly what `laravel-rust-kit` supports, how each capability
 | Mail drivers & templates | `5` drivers: `log`, `smtp`, `resend`, `ses`, `postmark` + `kit_email_templates` | `postmark` is pure-Rust HTTP (`kit_core::mail_postmark`, redirects disabled, token redacted); `/admin/mail*` editor/preview/test with `5` keys × `2` locales (`en`, `pt-BR`) and XSS-proof markdown rendering |
 | Platform Admin | `15` `admin.*` permissions, `9` nav entries | Adds `/admin/jobs` failed-job retry (`admin.jobs.manage`), `/admin/leads` + formula-safe `/admin/leads/export.csv` (`admin.leads.export`), and `/admin/mail*` (`admin.mail.{read,manage}`) |
 | Public, legal & SEO | `/terms`, `/privacy`, `/contact`, `/status`, `/sitemap.xml`, `/robots.txt` | Parameterized via `APP_NAME`, `APP_URL`, `LEGAL_*`; `/contact` honeypot (`website`), rate-limit, salted IP hash; `/status` JSON/Inertia always HTTP `200`; XML/CRLF-escaped SEO |
-| LGPD telemetry consent | `templates/vue-shell/src/config/telemetry.rs` + `ConsentBanner` UI | `SENTRY_*`, `ANALYTICS_*`, `CONSENT_POLICY_VERSION`; defaults **off** until explicit `kit_consent` cookie (`granted`, `true`, `1`); `ConsentBanner` opt-in UI shipped across Vue, React, and Svelte |
+| LGPD telemetry consent & analytics | `templates/vue-shell/src/config/telemetry.rs`, `GET /telemetry/config.json`, `ConsentBanner` UI | Supports `ga4`, `posthog`, `plausible`, `umami`, and `custom` with `ANALYTICS_API_HOST`, `trackEvent()` client API, automatic dynamic CSP derivation (exact HTTPS origins, no wildcards/userinfo), and defaults **off** until explicit `kit_consent` cookie (`granted`, `true`, `1`) |
 | TLS | Pure-Rust `rustls` + `aws-lc-rs` | Zero `libssl` / `libcrypto` linkage, zero `native-tls` / `openssl-sys` / `ring` dependencies |
 | Unsafe code | **`19/19`** workspace members forbid it | `unsafe_code = "forbid"` under root `[workspace.lints.rust]`, plus `#![forbid(unsafe_code)]` in all `18` `crates/*/src/lib.rs` and `tools/kit-cli/src/{lib,main}.rs`; **`0`** real `unsafe` blocks repo-wide |
 | Storage | `local`, `s3` (SSE/KMS/StorageClass), `gcs` (`IamSignBlobSigner`), plus `custom` via `StorageDriver` | Private access, signed URLs, upload caps, deletion policy; `STORAGE_S3_{SSE,KMS_KEY_ID,BUCKET_KEY,STORAGE_CLASS}` signed on `PUT` only; `custom` must be supplied in code |
