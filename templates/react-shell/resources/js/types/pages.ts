@@ -51,6 +51,30 @@ export type ThemePreference = 'light' | 'dark' | 'system';
 /** Curated color-theme preset identifier applied via `data-theme` on `<html>`. */
 export type ThemePreset = 'default' | 'zinc' | 'emerald' | 'amber' | 'rose';
 
+/** Theme Studio style pack applied through the eight `data-*` axes. */
+export type ThemeStyle = 'default' | 'precision' | 'editorial' | 'forest' | 'brutal' | 'soft';
+
+/** Corner radius axis applied via `data-radius` on `<html>`. */
+export type ThemeRadius = 'sharp' | 'compact' | 'default' | 'soft' | 'pill';
+
+/** Elevation axis applied via `data-shadow` on `<html>`. */
+export type ThemeShadow = 'flat' | 'subtle' | 'elevated' | 'brutal';
+
+/** Border weight and contrast axis applied via `data-border` on `<html>`. */
+export type ThemeBorder = 'subtle' | 'crisp' | 'strong';
+
+/** Typeface axis applied via `data-font` on `<html>`. */
+export type ThemeFont = 'instrument' | 'editorial' | 'system' | 'mono';
+
+/** Spacing axis applied via `data-density` on `<html>`. */
+export type ThemeDensity = 'compact' | 'comfortable' | 'spacious';
+
+/** Sidebar treatment axis applied via `data-sidebar` on `<html>`. */
+export type ThemeSidebar = 'tinted' | 'canvas' | 'inverted';
+
+/** Lucide icon stroke-weight axis applied via `data-icon-stroke` on `<html>`. */
+export type ThemeIconStroke = 'thin' | 'regular' | 'bold';
+
 /** Pagination metadata shared by list pages. */
 export interface PaginationMetaDto {
   currentPage: number;
@@ -250,6 +274,22 @@ export interface AppearanceSettingsPageProps {
   currentTheme?: ThemePreference | null;
   /** Color theme preset stored for the actor, when persisted server-side. */
   currentThemePreset?: ThemePreset | null;
+  /** Theme Studio style pack stored for the actor, when persisted server-side. */
+  currentThemeStyle?: ThemeStyle | null;
+  /** Corner radius axis stored for the actor, when persisted server-side. */
+  currentThemeRadius?: ThemeRadius | null;
+  /** Elevation axis stored for the actor, when persisted server-side. */
+  currentThemeShadow?: ThemeShadow | null;
+  /** Border axis stored for the actor, when persisted server-side. */
+  currentThemeBorder?: ThemeBorder | null;
+  /** Typeface axis stored for the actor, when persisted server-side. */
+  currentThemeFont?: ThemeFont | null;
+  /** Density axis stored for the actor, when persisted server-side. */
+  currentThemeDensity?: ThemeDensity | null;
+  /** Sidebar axis stored for the actor, when persisted server-side. */
+  currentThemeSidebar?: ThemeSidebar | null;
+  /** Icon stroke axis stored for the actor, when persisted server-side. */
+  currentThemeIconStroke?: ThemeIconStroke | null;
   /** One-request status message. */
   status?: string | null;
 }
