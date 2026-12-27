@@ -46,8 +46,6 @@ function persist(analytics: boolean, errorReporting: boolean): void {
   if ((record.analytics || record.errorReporting) && telemetry.value?.enabled !== true) {
     router.reload({
       only: ['telemetry'],
-      preserveScroll: true,
-      preserveState: true,
     });
   } else {
     applyTelemetry(telemetry.value, record);

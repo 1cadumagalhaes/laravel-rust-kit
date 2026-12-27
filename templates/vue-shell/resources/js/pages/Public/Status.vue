@@ -59,7 +59,6 @@ function refreshStatus(): void {
     return;
   }
   router.reload({
-    preserveScroll: true,
     onStart: () => {
       refreshing.value = true;
     },

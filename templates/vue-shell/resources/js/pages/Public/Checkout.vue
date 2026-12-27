@@ -286,11 +286,8 @@ function isSafeExternalOrLocalUrl(raw: unknown): raw is string {
   if (trimmed === '' || trimmed.includes('\\') || /[\u0000-\u001f\u007f]/.test(trimmed)) {
     return false;
   }
-  if (isSafeLocalPath(trimmed)) {
-    return true;
-  }
-  if (trimmed.startsWith('//')) {
-    return false;
+  if (trimmed.startsWith('/')) {
+    return isSafeLocalPath(trimmed);
   }
   try {
     const parsed = new URL(trimmed);

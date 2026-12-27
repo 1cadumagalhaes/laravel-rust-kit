@@ -153,8 +153,6 @@ async function confirmRetry(): Promise<void> {
     retrySuccess.value = t('admin.jobs.retrySuccess', { jobId: job.jobId });
     router.reload({
       only: ['jobs', 'failedJobs', 'jobsPagination', 'failedJobsPagination'],
-      preserveScroll: true,
-      preserveState: true,
     });
   } catch {
     retryError.value = t('admin.jobs.retryError', { jobId: job.jobId });

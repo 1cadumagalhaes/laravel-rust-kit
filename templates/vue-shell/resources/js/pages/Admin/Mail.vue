@@ -263,8 +263,6 @@ async function saveTemplate(): Promise<void> {
     saveStatus.value = t('admin.mail.savedSuccess');
     router.reload({
       only: ['templates'],
-      preserveScroll: true,
-      preserveState: true,
     });
   } catch {
     errorMessage.value = t('admin.mail.errorSave');
